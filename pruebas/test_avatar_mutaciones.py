@@ -254,6 +254,8 @@ PAGINA = [
      "test_cerrar_el_canto_a_media_cancion_corta_el_audio"),
     ("al recargar se repiten las órdenes viejas", "avatar.js",
      "seq = (await json(\"/v1/ordenes\")).seq;", "seq = 0;", "test_una_pagina_recargada_no_repite_las_ordenes_viejas"),
+    ("una canción terminada reporta el cursor donde iba", "avatar.js",
+     "c.fase === \"terminado\" ? tope : dibujando", "dibujando", "test_una_cancion_terminada_reporta_su_cursor_en_el_final"),
     ("la cara cambia con un segundo y medio de retraso", "motor.js",
      "if (e.desde_ms <= ms) cara = e.expresion;", "if (e.desde_ms <= ms - 1500) cara = e.expresion;", CANTA),
     ("el balanceo va al doble de BPM", "motor.js",

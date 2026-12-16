@@ -406,6 +406,17 @@ def test_la_boca_por_envolvente_vuelve_a_la_boca_de_la_voz_al_terminar(pagina):
     assert pagina.foto()["pagina"]["errores"] == []
 
 
+def test_una_cancion_terminada_reporta_su_cursor_en_el_final(pagina):
+    """El audio avisa que terminó unos milisegundos antes de que el reloj llegue a la duración (en GitHub salió 8997 de 9000):
+    una canción «terminada» reporta el cursor en su final, sin depender de ese margen."""
+    p = pagina.abrir(espiar=True)
+    pagina.orden(tipo="cantar", clave="c-final", plan=pagina.plan())
+    esperar(lambda: (pagina.foto().get("canto") or {}).get("cursor_ms", 0) > 1500, 8)
+    ev(p, "window.avatarPrueba.pagina.canto.fase = 'terminado'")           # el aviso del audio llega antes que el reloj
+    assert ev(p, "window.avatarPrueba.pagina.foto().canto.cursor_ms") == DURACION_MS
+    assert ev(p, "window.avatarPrueba.pagina.foto().canto.estado") == "terminado"
+
+
 def test_una_cancion_nunca_vuelve_a_empezar(pagina):
     p = pagina.abrir(espiar=True)
     corta = pagina.plan(mezcla="canciones/corta.wav", mezcla_sha256=pagina.hashes["corta"], boca_por="mezcla", guia=None, guia_sha256=None,
