@@ -32,6 +32,7 @@ falsos. No toca el sistema que hoy transmite.
 | Con poca gente responde cada mensaje y desarrolla cada cosa; con mucha, elige a quién responder y deja ir lo que esperó demasiado (nunca lo serio ni al manager) | `ritmo.py` + `contexto()` + Programador | `test_ritmo_y_redacciones.py` |
 | Nada de frases exactas: las recetas describen y el Cerebro escribe; si no llega a tiempo suena el respaldo, nunca silencio | `improvisar` + `redacciones.py` + fila | `test_ritmo_y_redacciones.py`, simulación sin Cerebro |
 | «Gracias por la sub, Pedrito»: lo improvisado tiene que decir el nombre | `redacciones.cumplir()` | `test_ritmo_y_redacciones.py` |
+| Las canciones se piden en lenguaje natural («quiero que cantes X de Y»); sin duplicados, 5 min entre pedidos y 2 pendientes por fan | `pedidos.py` | `test_pedidos_naturales.py` |
 | A quien regresa se le vuelve a saludar, con tope y nunca con mucha gente; un «hola» a secas no se contesta dos veces | `saludos.py` + trigger en `regresos` | `test_regresos_y_chat.py` |
 | Si habla de su Instagram, el link se pega en el chat al terminar la frase; un link cada 3 min; nada de links ajenos ni al aire apagado | `chat.py` + triggers en `mensajes_chat` | `test_regresos_y_chat.py`, simulación |
 | El motor no conoce a ningún personaje | — | `test_el_motor_no_menciona_a_ningun_personaje` |

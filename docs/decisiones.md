@@ -131,6 +131,21 @@ Instagram y pegas el link en el chat». El Director ya lo hacía (`_chat_send`,
 | Envío | Lo hace la ingesta (tiene la conexión al chat): toma con lease, uno a la vez por red, 1.5 s entre mensajes, 3 reintentos y alarma; lo que no salió en 2 min caduca | Twitch corta a quien manda muy seguido; un link de hace 5 min ya no sirve |
 | Redes | Solo Twitch por ahora (`redes: [twitch]`) | Cada mensaje en YouTube gasta cuota de su API; se activa con una línea |
 
+## Pedidos de canción en lenguaje natural (2026-12-16)
+
+El sistema actual ya no usa comandos: desde el 2026-12-08 «canta X» o «quisiera
+escuchar X» crean el pedido (Pilates y Eres mía se perdieron en vivo antes de
+eso). v2 hace lo mismo en `vtshow/nucleo/pedidos.py`.
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| Comandos | No hacen falta; `!cancion X` sigue sirviendo porque el «!» se ignora | El chat pide como habla; nadie lee las reglas |
+| Detección | Determinista: palabras de canto con frontera de palabra («cantes», «cántame», «te avientas», «quiero escuchar», «cover de»…) y limpieza de relleno («porfa», el nombre del personaje) | Gratis, funciona aunque el Cerebro no vea el mensaje (chat concurrido) y se prueba caso por caso |
+| Lo que no es pedido | «me encanta cómo cantas», «esa canción es hermosa», «canta algo», «canta una de Juan Gabriel» siguen como plática: el Cerebro responde y pregunta cuál | Mejor preguntar que cocinar una canción que nadie pidió |
+| Duplicados | Si ya va en camino: «ya está en la fila». Si ya la cantó hoy: «pídeme otra». Si está cocinada de otro día: se canta sin volver a cocinarla | Reglas del Director; la cocina es lo caro |
+| Límites | 5 min entre pedidos (en silencio) y a lo más 2 pendientes por fan; el manager y el equipo sin límites | Igual que el sistema actual |
+| Sin aprobación | Como se decidió para v2: el pedido va directo a la cocina | El Director pedía clic del manager; v2 es automático |
+
 ## Pendientes de verificar antes del primer stream real
 
 - Los nombres reales de las escenas de OBS en `personajes/pixela/escenas.yaml`.

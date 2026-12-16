@@ -110,8 +110,8 @@ def test_cortar_el_stream_lleva_a_la_despedida(nucleo, p, reloj, mundo):
 
 def test_dos_cocineros_y_solo_uno_cocina(nucleo, p, reloj):
     en_vivo(p, reloj)
-    chat(p, "ana", "!cancion Una de Alguien")
-    chat(p, "beto", "!cancion Otra de Alguien")
+    chat(p, "ana", "!cancion Cielito lindo de Alguien")
+    chat(p, "beto", "!cancion Bésame mucho de Alguien")
     a = nucleo.anfitrion.cocina_tomar("pc-1")
     b = nucleo.anfitrion.cocina_tomar("pc-2")
     assert a is not None and b is None
@@ -123,7 +123,7 @@ def test_dos_cocineros_y_solo_uno_cocina(nucleo, p, reloj):
 
 def test_cocina_que_deja_de_latir_se_reintenta(nucleo, p, reloj):
     en_vivo(p, reloj)
-    chat(p, "ana", "!cancion Una de Alguien")
+    chat(p, "ana", "!cancion Cielito lindo de Alguien")
     t = nucleo.anfitrion.cocina_tomar("pc-1")
     reloj.avanzar(COCINA_LEASE_MS + SEGUNDO)
     nucleo.anfitrion.cocina_recuperar()
@@ -145,7 +145,7 @@ def test_cancion_lista_entra_a_la_fila_y_se_canta(nucleo, p, reloj, mundo):
 
 def test_si_no_la_encuentra_pide_el_link_y_lo_espera(nucleo, p, reloj, mundo):
     en_vivo(p, reloj)
-    chat(p, "ana", "!cancion Una rarísima de Nadie")
+    chat(p, "ana", "!cancion Rarísima de Nadie")
     t = nucleo.anfitrion.cocina_tomar("pc")
     nucleo.cocina_resultado(t["id"], "pc", ok=False, no_encontrada=True)
     assert p.db.valor("SELECT estado FROM pedidos_cancion") == "espera_link"
@@ -157,7 +157,7 @@ def test_si_no_la_encuentra_pide_el_link_y_lo_espera(nucleo, p, reloj, mundo):
 
 def test_resultado_sin_archivo_no_cuenta_como_lista(nucleo, p, reloj):
     en_vivo(p, reloj)
-    chat(p, "ana", "!cancion Una de Alguien")
+    chat(p, "ana", "!cancion Cielito lindo de Alguien")
     t = nucleo.anfitrion.cocina_tomar("pc")
     with pytest.raises(InvarianteRota):
         nucleo.cocina_resultado(t["id"], "pc", ok=True, archivo_ref=None, sha256=None, duracion_ms=None)
