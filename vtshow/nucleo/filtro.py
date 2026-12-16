@@ -33,7 +33,8 @@ class Veredicto:
 class FiltroSalida:
     def __init__(self, terminos_protegidos: Iterable[str] = (), terminos_internos: Iterable[str] = (),
                  restricciones: Callable[[], list[dict]] = lambda: []):
-        self._protegidos = [_patron_palabra(t) for t in terminos_protegidos if t and t.strip()]
+        self.terminos_protegidos = [t for t in terminos_protegidos if t and t.strip()]   # para quien debe cambiarlos
+        self._protegidos = [_patron_palabra(t) for t in self.terminos_protegidos]
         self._internos = [_patron_palabra(t) for t in terminos_internos if t and t.strip()]
         self._restricciones = restricciones
 

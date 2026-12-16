@@ -10,6 +10,7 @@
       avatar.yaml       expresiones y parámetros del avatar
       chat.yaml         (opcional) lo que escribe en el chat: links de sus redes y candados
       canto.yaml        (opcional) cómo canta: expresiones por género, balanceo, voz guía
+      cerebro.yaml      (opcional) el LLM: modelo, precios, presupuesto, memoria de streams
       recetas/*.md      secciones del show
 
 Nunca entran al paquete: secretos, datos vivos ni binarios (solo su SHA-256).
@@ -20,12 +21,15 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
 from pathlib import Path
+from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
+from ..errores import Rechazado
 from ..recetas import Receta, RecetaInvalida, cargar as cargar_receta, validar as validar_receta, variables_de
+from ..voz import filtros as _filtros_de_voz
 from . import biblia as _biblia
 from .biblia import Biblia
 
@@ -88,10 +92,29 @@ class Horario(BaseModel):
         return v
 
 
+class AjustesVoz(BaseModel):
+    """Los ajustes de la voz en ElevenLabs. Sin ellos vale lo que la voz trae guardado allá."""
+    estabilidad: float = Field(0.5, ge=0, le=1)
+    similitud: float = Field(0.75, ge=0, le=1)
+    estilo: float = Field(0.0, ge=0, le=1)
+    potenciar_hablante: bool = True
+    velocidad: float = Field(1.0, ge=0.7, le=1.2)
+
+
 class Voz(BaseModel):
-    proveedor: str = "elevenlabs"
+    proveedor: Literal["elevenlabs", "local"] = "elevenlabs"   # sin key de ElevenLabs suena la local de pruebas
     modelo: str | None = None
     secreto_voz_id: str = Field(description="Nombre de la clave en el archivo de secretos")
+    ajustes: AjustesVoz | None = None
+    pronunciaciones: dict[str, str] = {}      # «como está escrito» → «como se dice»; se aplica antes de sintetizar
+
+    @field_validator("pronunciaciones")
+    @classmethod
+    def _pronunciaciones(cls, v: dict[str, str]) -> dict[str, str]:
+        for escrito, dicho in v.items():
+            if not str(escrito).strip() or not str(dicho).strip():
+                raise ValueError("cada pronunciación necesita lo escrito y cómo se dice, sin dejarlos vacíos")
+        return v
 
 
 class PersonajeYaml(BaseModel):
@@ -218,6 +241,127 @@ class CantoYaml(BaseModel):
             {k for k in self.balanceo if k != "por_defecto"} | {self.expresion_final}
 
 
+RAZONAMIENTOS = {"none", "low", "medium", "high", "xhigh", "max"}
+
+
+class Precio(BaseModel):
+    """Lo que cobra el modelo. Se copia de la página de precios de OpenAI; el código no lo adivina."""
+    entrada: float = Field(ge=0)          # USD por millón de tokens de entrada
+    cacheada: float = Field(ge=0)         # entrada que ya estaba en la caché del prompt
+    salida: float = Field(ge=0)           # incluye los tokens de razonamiento
+
+    @model_validator(mode="after")
+    def _cacheada_no_cuesta_mas(self):
+        if self.cacheada > self.entrada:
+            raise ValueError("la entrada cacheada no puede costar más que la normal")
+        return self
+
+
+class PresupuestoYaml(BaseModel):
+    """Topes duros del gasto en el LLM. Se cuentan en la base del personaje: reiniciar no los borra."""
+    diario_usd: float = Field(1.0, gt=0)
+    mensual_usd: float = Field(15.0, gt=0)
+    llamadas_por_minuto: int = Field(15, ge=1)       # cada intento HTTP cuenta, también los fallidos
+    llamadas_por_hora: int = Field(500, ge=1)
+    tokens_entrada_max: int = Field(16_000, ge=500)  # un prompt más grande no se manda
+    alarma_en: float = Field(0.8, gt=0, lt=1)        # avisa al manager al llegar a esta fracción
+
+    @model_validator(mode="after")
+    def _coherente(self):
+        if self.diario_usd > self.mensual_usd:
+            raise ValueError("cerebro.yaml: el tope diario no puede pasar del mensual")
+        if self.llamadas_por_minuto > self.llamadas_por_hora:
+            raise ValueError("cerebro.yaml: las llamadas por minuto no pueden pasar de las de la hora")
+        return self
+
+
+class CortaCircuitoYaml(BaseModel):
+    """Si OpenAI falla seguido, se deja de llamar un rato (y cada vez más) en vez de insistir."""
+    fallas_seguidas: int = Field(4, ge=1)
+    pausa_s: int = Field(60, ge=1)
+    pausa_maxima_s: int = Field(900, ge=1)
+
+
+class MemoriaYaml(BaseModel):
+    """Memoria de streams y de fans: qué se importa, cuándo se consulta y cuánto le llega al LLM."""
+    activa: bool = True
+    tipos: list[str] = ["stream"]             # «stream», «bitacora»; el canon ya vive en la Biblia
+    k: int = Field(3, ge=0, le=8)             # recuerdos por turno, como máximo
+    largo_fragmento: int = Field(700, ge=200, le=3000)
+    largo_total: int = Field(1800, ge=200, le=6000)
+    coincidencias_minimas: int = Field(2, ge=1, le=6)   # palabras del mensaje que debe tener el recuerdo
+    por_persona: bool = True                  # lo que pasó con quien escribe, si su nombre está en la memoria
+    nombre_minimo: int = Field(4, ge=2)       # nombres más cortos dan coincidencias falsas
+    disparadores: list[str] = [               # lo que «huele a recuerdo» (sobre el texto sin acentos)
+        r"te acuerdas|te acordas|recuerdas|te recuerdas|te acuerdes",
+        r"\bayer\b|anoche|antier|la semana pasada|el otro dia|la otra vez|aquella vez|esa vez",
+        r"la ultima vez|stream (?:pasado|anterior|de ayer)|el stream de",
+        r"cuando (?:hiciste|cantaste|dijiste|jugaste|estuvo|vino)|la primera vez",
+    ]
+    excluir: list[str] = [                    # un fragmento con esto no se importa nunca
+        r"\bDMs?\b", r"mensajes? directos?", r"mensajes? privados?",
+        r"contrase[ñn]a|password|token|api[ _-]?key|sk-[A-Za-z0-9_-]{8,}",
+    ]
+
+    @field_validator("tipos")
+    @classmethod
+    def _tipos(cls, v: list[str]) -> list[str]:
+        raros = set(v) - {"stream", "bitacora"}
+        if raros:
+            raise ValueError(f"tipos de memoria desconocidos {sorted(raros)}; usa «stream» o «bitacora»")
+        return v
+
+    @field_validator("disparadores", "excluir")
+    @classmethod
+    def _regex(cls, v: list[str]) -> list[str]:
+        for patron in v:
+            try:
+                re.compile(patron)
+            except re.error as e:
+                raise ValueError(f"expresión regular inválida «{patron}»: {e}") from e
+        return v
+
+
+class CerebroYaml(BaseModel):
+    """El LLM del personaje. Sin precio para el modelo no arranca: nunca se gasta a ciegas."""
+    modelo: str = "gpt-6-luna"
+    razonamiento: str | None = "low"          # reasoning.effort; null = no se manda
+    temperatura: float | None = Field(None, ge=0, le=2)   # null = no se manda (hay modelos que no la aceptan)
+    max_salida_tokens: int = Field(500, ge=50, le=4000)
+    espera_max_s: float = Field(20, gt=0, le=120)
+    intentos_por_mensaje: int = Field(2, ge=1, le=4)  # llamadas al LLM por el mismo grupo de mensajes
+    tema_cada_min: int = Field(10, ge=1)              # con el mismo tema del manager y sin chat
+    poll_s: float = Field(3, ge=0.5, le=60)
+    precios_al: str = "2026-12-16"
+    precios: dict[str, Precio] = {
+        "gpt-6-luna": Precio(entrada=0.10, cacheada=0.01, salida=0.50),
+        "gpt-4o-mini": Precio(entrada=0.15, cacheada=0.075, salida=0.60),
+    }
+    presupuesto: PresupuestoYaml = PresupuestoYaml()
+    corta_circuito: CortaCircuitoYaml = CortaCircuitoYaml()
+    memoria: MemoriaYaml = MemoriaYaml()
+
+    @field_validator("razonamiento")
+    @classmethod
+    def _razonamiento(cls, v: str | None) -> str | None:
+        if v is not None and v not in RAZONAMIENTOS:
+            raise ValueError(f"razonamiento «{v}» desconocido; usa {sorted(RAZONAMIENTOS)} o null")
+        return v
+
+    @model_validator(mode="after")
+    def _con_precio(self):
+        if self.modelo not in self.precios:
+            raise ValueError(f"cerebro.yaml: el modelo «{self.modelo}» no tiene precio en «precios»; "
+                             "sin precio no se puede llevar el gasto")
+        if self.corta_circuito.pausa_maxima_s < self.corta_circuito.pausa_s:
+            raise ValueError("cerebro.yaml: la pausa máxima del corta-circuito no puede ser menor que la inicial")
+        return self
+
+    @property
+    def precio(self) -> Precio:
+        return self.precios[self.modelo]
+
+
 class EscenasYaml(BaseModel):
     escenas: dict[str, str]
 
@@ -270,6 +414,7 @@ class Paquete:
     recetas: dict[str, Receta] = field(default_factory=dict)
     chat: ChatYaml = field(default_factory=ChatYaml)
     canto: CantoYaml = field(default_factory=CantoYaml)
+    cerebro: CerebroYaml = field(default_factory=CerebroYaml)
 
     @property
     def slug(self) -> str:
@@ -337,6 +482,7 @@ def _cargar_sin_validar(ruta: Path) -> Paquete:
         recetas=recetas,
         chat=ChatYaml(**_yaml(ruta / "chat.yaml")) if (ruta / "chat.yaml").is_file() else ChatYaml(),
         canto=CantoYaml(**_yaml(ruta / "canto.yaml")) if (ruta / "canto.yaml").is_file() else CantoYaml(),
+        cerebro=CerebroYaml(**_yaml(ruta / "cerebro.yaml")) if (ruta / "cerebro.yaml").is_file() else CerebroYaml(),
     )
 
 
@@ -364,6 +510,8 @@ def validar(ruta: Path) -> list[str]:
         modelos["chat.yaml"] = ChatYaml
     if (ruta / "canto.yaml").is_file():
         modelos["canto.yaml"] = CantoYaml
+    if (ruta / "cerebro.yaml").is_file():
+        modelos["cerebro.yaml"] = CerebroYaml
     for nombre, modelo in modelos.items():
         try:
             modelo(**_yaml(ruta / nombre))
@@ -388,6 +536,12 @@ def validar(ruta: Path) -> list[str]:
 
     if paquete.slug != ruta.name:
         problemas.append(f"el slug «{paquete.slug}» no coincide con la carpeta «{ruta.name}»")
+
+    for emocion, f in paquete.biblia.emociones.filtros_de_voz.items():
+        try:
+            _filtros_de_voz.revisar(f.filtro, f.parametros)
+        except Rechazado as e:
+            problemas.append(f"biblia/emociones.yaml: el filtro de voz de «{emocion}»: {e.detalle}")
 
     faltan = ESCENAS_REQUERIDAS - paquete.escenas.keys()
     if faltan:

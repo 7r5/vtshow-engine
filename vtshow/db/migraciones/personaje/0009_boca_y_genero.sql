@@ -1,4 +1,4 @@
--- vtshow · personaje · 0008
+-- vtshow · personaje · 0009
 -- 1. La boca ya no sigue una segunda reproducción de la voz guía (dos relojes → un desfase que se arreglaba
 --    con un número fijo): la cocina entrega la ENVOLVENTE de la voz, medida una vez, sobre el reloj de la
 --    mezcla (vtshow/nucleo/boca.py). La voz guía se queda como respaldo de las canciones que no la traen.

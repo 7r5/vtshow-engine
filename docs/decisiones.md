@@ -211,7 +211,7 @@ paquete la corre como proceso, no la importa). Código: `vtshow/cocina/`; guía 
 | Letra | Segundos → milisegundos, ordenada, recortada a la duración, líneas inservibles descartadas con aviso, sin karaoke si pasa de 400 líneas | La base rechaza lo desordenado o más largo que la canción; mejor cantar sin karaoke con aviso que no cantar |
 | Avisos | El resultado puede traer `avisos`; el Núcleo levanta una alarma de aviso por canción | Sin guía, BPM fuera de rango o sin letra se canta igual, pero el manager se entera |
 | Género | Se busca por internet (MusicBrainz) con título y artista, solo si la grabación **coincide**; la PC reporta etiquetas con votos y el **Núcleo** elige la primera con rotación propia en el personaje (canción antes que artista, luego votos). El del manager siempre gana (`genero_fuente`: `manager`/`internet`/`cocina`); sin coincidencia o sin rotación no se inventa y se avisa qué etiquetas se vieron | Pregunta del manager (2026-12-16): «con una llamada api o buscar en internet». Quién decide qué es «ranchera» para el personaje es el personaje, no la PC; y el género nunca se inventa |
-| Boca | La cocina mide la voz guía **una vez** (nivel cada 20 ms) y entrega la envolvente (`canciones.boca`, migración 0008); la escena la lee con el cursor de la mezcla. La guía queda de respaldo (con `guia_adelanto_ms`) para canciones sin envolvente; `boca_adelanto_ms` (0) es el único ajuste fino | Respuesta del manager: el desfase salía de dos reproducciones que arrancan con latencias distintas y «si puedes arreglarlo, mejor». Con un solo reloj no hay latencia aparte que compensar con un número fijo. La mezcla se arma con ambas pistas desde el segundo 0, así que la guía ya está en la línea de tiempo de la mezcla |
+| Boca | La cocina mide la voz guía **una vez** (nivel cada 20 ms) y entrega la envolvente (`canciones.boca`, migración 0009); la escena la lee con el cursor de la mezcla. La guía queda de respaldo (con `guia_adelanto_ms`) para canciones sin envolvente; `boca_adelanto_ms` (0) es el único ajuste fino | Respuesta del manager: el desfase salía de dos reproducciones que arrancan con latencias distintas y «si puedes arreglarlo, mejor». Con un solo reloj no hay latencia aparte que compensar con un número fijo. La mezcla se arma con ambas pistas desde el segundo 0, así que la guía ya está en la línea de tiempo de la mezcla |
 | Envolvente inservible | Guía ilegible, en silencio o que no dura lo de la mezcla (±2 s): se entrega igual, sin envolvente, con aviso; el Núcleo vuelve a validar y descarta una que no cuadre | Una mejora de la boca no debe tumbar una canción de 20 minutos de cocina |
 | Servicio externo | MusicBrainz: una petición por segundo, `User-Agent` propio sin contacto inventado (`contacto` opcional), tiempo máximo total, un reintento tras 429/503. Si falla, aviso y la entrega sigue | Un servicio de terceros no puede frenar ni tumbar la cocina; y no se manda ningún dato del proyecto fuera |
 | Fuente | Con link: solo YouTube, un video suelto, no en vivo, 45 s–12 min, normalizado a `watch?v=<id>`. Sin link: búsqueda y subida claramente oficial; si no, `no_encontrada` | «Un link cualquiera no basta». Sin aprobación del manager, un fan podría mandar cualquier URL |
@@ -228,6 +228,7 @@ como su documentación (se verifica en vivo con `vtshow cocina revisar --buscar 
 - Los nombres reales de las escenas de OBS en `personajes/pixela/escenas.yaml`.
 - El resto de la Biblia de Pixela: personalidad pública, canon de stream, módulos, tarjetas, ejemplos y gustos (ver `personajes/pixela/biblia/LEEME.md`).
 - Los *scopes* exactos de EventSub para canjes de puntos y mensajes retenidos por AutoMod (hito 5).
+- Que OpenAI responda como supone el falso (ver «Cerebro con OpenAI»): `vtshow cerebro probar --completo` con la key real.
 
 ## Servidor MCP para Muse (2026-12-16)
 
@@ -247,3 +248,88 @@ como su documentación (se verifica en vivo con `vtshow cocina revisar --buscar 
 **Suposición por confirmar:** que Muse se conecta a servidores MCP remotos por
 URL con un token fijo en la cabecera. Si solo acepta OAuth, hay que agregar un
 servidor de autorización delante (o Cloudflare Access) sin cambiar las herramientas.
+
+## Cerebro con OpenAI (2026-12-16)
+
+El Cerebro es un cliente más de la API: lee el contexto, pide una línea a OpenAI y la propone. El Núcleo sigue
+validando todo (filtro, formato, largo, repetición, frecuencia de tarjetas, emoción); el modelo no tiene más poder
+que antes.
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| Modelo | `gpt-6-luna` por defecto, configurable en `cerebro.yaml` (con su tabla de precios y su fecha) | `gpt-4o-mini` se apaga el 2027-01-14 y `gpt-5-mini` el 2026-12-11 (documentación de OpenAI consultada el 2026-12-16). Cambiar de modelo es editar un YAML |
+| API | Respuestas (`POST /v1/responses`), `store: false`, salida `json_schema` estricta, `max_output_tokens`, `prompt_cache_key` | Lo que dice el personaje no se guarda en OpenAI; la salida estructurada evita parsear texto libre |
+| Prompt | Mensaje `developer` fijo (la Biblia por capas en orden de autoridad) y mensaje `user` variable | La caché de OpenAI exige el mismo prefijo: lo fijo va primero y no cambia con el reloj ni entre turnos y redacciones |
+| Nunca en vacío | Sin mensajes, tema del manager ni línea que seguir no hay llamada; el mismo trabajo (su «firma») no se pide dos veces; un mensaje se intenta a lo más 2 veces y luego se ignora; un tema, a lo más cada 10 min | El 2026-12-14 el Cerebro llamó 8,515 veces sin nada que decir (≈ $8.50 de $50) |
+| Presupuesto | Tope diario ($1) y mensual ($15), 15 llamadas por minuto y 500 por hora. Antes de cada llamada se pregunta al Núcleo con la cota de lo que costaría (sin caché y con toda la salida); llegar al tope ya es no poder gastar. Avisos al 80 % y al tope | El que gasta no es el que decide si puede: el límite vive en el Núcleo, aunque el Cerebro falle o se reinicie |
+| Libro del gasto | `consumo_llm`, solo se agrega; el Núcleo calcula el costo en micro-USD, siempre redondeado hacia arriba. Cada intento HTTP queda anotado, también los que fallan, sin texto de nadie | Un costo subestimado deja pasar de más; un libro editable no sirve para auditar |
+| Un intento por llamada | Sin reintentos dentro de una llamada: el siguiente ciclo es el reintento | Un bucle de reintentos con un error constante es como se gasta de más |
+| Corta-circuito | 4 fallas seguidas abren el circuito con alarma crítica, pausa de 60 s que se duplica hasta 15 min; una key mala o sin saldo (401/403/404/cuota) abre de golpe por 15 min; un éxito lo cierra y resuelve la alarma | Si OpenAI cae no se insiste; las frases de respaldo cubren la voz |
+| Memoria de streams | SQLite FTS5 (`unicode61`, sin acentos), sin vectores, con k = 3 y topes por caracteres. Se importa por bloques: los términos protegidos pasan a «el manager», se quitan URLs y correos, se excluyen DMs y claves, y solo entran las secciones de stream | La Biblia dice que no es un RAG de vectores; sin servicio extra que cuidar. Lo que no se puede decir nunca llega al modelo |
+| La key | `datos/secretos/openai.yaml` (0600) o `OPENAI_API_KEY_FILE`; nunca variable de entorno plana, nunca en el repo, en logs, en alarmas ni en el libro. El objeto `Llave` no se imprime, copia ni serializa; los logs pasan por un filtro que la tacha | Una key filtrada se paga; el chat y los logs son lo primero que se comparte al pedir ayuda |
+| Pruebas | OpenAI falso que exige el contrato de la API (llave, modelo, esquema estricto, `store: false`, tope de salida) e inyecta fallas; mutaciones (`pytest -m mutacion`: se rompe cada regla y su prueba debe fallar) | Una prueba que nunca ha fallado no demuestra nada |
+
+**Sin verificar contra la API real** (el falso solo comprueba que mi código cumple el contrato como lo entendí):
+nombres exactos de campos de salida y de uso (`cached_tokens`), qué parámetros acepta `gpt-6-luna` (`temperature`
+se manda solo si el YAML la pide), el esquema estricto con nulos y los precios. Los confirma
+`vtshow cerebro probar --completo` con la key real, antes del primer stream.
+
+## Voz (2026-12-16)
+
+Hito 3, la voz: ElevenLabs con caché, y una voz local para probar sin keys. Código en `vtshow/voz/`,
+`vtshow/adaptadores/voz.py` y `vtshow/api/voz.py`.
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| Dónde se sintetiza | En el Núcleo (rutas `voz/*`, alcance `voz` del Conductor); quien reproduce recibe el WAV ya hecho | Lo decidido en el hito 1: la caché vive en un solo lugar y el pod queda tonto |
+| Formato | ElevenLabs `pcm_22050` (mono, 16 bits, 22.05 kHz), sin decodificadores | Es lo que usa el sistema actual y no necesita ffmpeg ni pagar más |
+| Modelo | `flash` es `eleven_flash_v2_5`, con `language_code` = `es` (multilingual_v2 no lo acepta y no se manda) | Es el modelo que hoy transmite |
+| Voz por defecto | Sin key de ElevenLabs, sin el id de la voz o con `VTSHOW_VOZ=local`: voz local de pruebas (`espeak-ng` si está, si no un murmullo). Nunca sale a la red | Lo pidió el manager para probar en local sin keys |
+| Que se note | La voz de pruebas viaja marcada (`de_pruebas`): cabecera, `voz estado`, y una alarma `aviso` `voz_de_pruebas` la primera vez que suena en el Núcleo | Que no se transmita con la voz chafa sin saberlo |
+| Dónde viven los secretos | `datos/secretos/elevenlabs.yaml` (`api_key`) o `ELEVENLABS_API_KEY`; el id de la voz en `datos/secretos/<slug>.yaml` (`voz.secreto_voz_id`) | La key es de la cuenta y la voz es del personaje; ninguna entra al repo y `validar` lo revisa |
+| Caché | Dos niveles: «limpio» (lo que entrega el proveedor, lo único que cuesta) y «fx» (esa voz con su filtro). Clave = SHA-256 de proveedor+voz+modelo+texto (y filtro, parámetros y `FX_VERSION`) | Lo ya dicho no se paga dos veces y reajustar un filtro cuesta cero, como en el reproductor de siempre |
+| Caché sin sorpresas | `.wav` + `.json` con SHA-256 y largo; se escribe en archivo temporal y se renombra, el `.json` va al final; lo que no coincide se borra y se pide de nuevo; no guarda el texto; `podar()` borra primero lo que se rehace gratis | Un audio cortado en disco sonaría cortado al aire; en la caché hay nombres de fans |
+| Nada se corta | El proveedor se acepta solo si el audio dura al menos 30 ms por letra y no es silencio (si no, se reintenta); `ClienteVoz` exige que el SHA-256 y la duración que manda el servidor coincidan; `estado()` dice «terminado» hasta el último milisegundo; solo `detener()` interrumpe, y solo lo llama el Conductor al interrumpir una tarea | Regla del manager: ninguna frase ni canto se corta |
+| Una vez por clave | `VozReal.reproducir` no vuelve a empezar una clave que ya suena o ya sonó | Un Conductor que se reinicia pregunta primero (`estado`) y nunca repite una frase |
+| Si ElevenLabs falla | 3 intentos (0.5 s y 1.5 s de espera) para 429, 5xx y red caída; sin reintento para key rechazada o petición inválida. Si no se logra, la línea falla con su código (`voz_proveedor_caido`…) y el Conductor la reintenta o la falla con alarma. **No** se rellena con la voz local | Una voz robótica entre frases de Pixela es peor que reportar el fallo |
+| Voz sonidera | `grave_eco` con los parámetros de `emociones.yaml` tal cual: remuestreo a 0.40 y vuelta a la duración original (tono grave a velocidad normal), eco de 0.08 y 0.03, ganancia 1.9 recortada a ±31000. Orden: tono, eco, ganancia | Es la voz aprobada el 2026-12-12; el orden y el recorte son los del reproductor de siempre |
+| Volver a la duración | Se alinea la onda de cada ventana con la anterior (WSOLA). El reproductor de siempre traslapaba ventanas sin alinear | Sin alinear, las ventanas se restan entre sí y el 0.40 se deshace (medido: 66 Hz en vez de 80 Hz) |
+| Cola del eco | El audio dura la frase más el último retardo de eco; no se recorta | Ninguna frase se corta, tampoco su eco |
+| Filtros de la Biblia | `grave_eco`, `aguda` (sorpresa, 1.16) y `robotico` (cibernética); un filtro o parámetro que no existe es un error de `vtshow validar` y de la API (422) | Un «tonos» mal escrito dejaría la voz sin su filtro aprobado y nadie lo notaría |
+| Pronunciaciones | `voz.pronunciaciones` en `personaje.yaml`: palabra o frase entera, sin mayúsculas, en el orden escrito; no toca `@usuarios`, links ni dominios (`stream` cambia, `@stream` y `twitch.tv/stream` no). Solo cambia lo que va a la voz: el texto que se ve queda igual. Entra en la clave de la caché | Es el filtro R18 del sistema actual, ahora en datos del personaje y no en el motor |
+| Receta de Pixela | `voz.ajustes` (estabilidad 0.50, similitud 0.90, estilo 0, potenciar hablante, velocidad 1.0), `flash`, español forzado, sin pitch ni ecualizador, tal cual la fijó el manager (2026-11-25). Van en la petición como `voice_settings` y entran en la huella de la caché; sin `ajustes` vale lo que la voz trae guardado en ElevenLabs | Cambiar un ajuste es otra voz: no se sirve audio pagado con los de antes |
+| Conductor | Si la voz no puede, una línea simple falla con «la voz no pudo decir la línea: <código>»; un paso de receta se reintenta y, si no, falla con alarma y regresa a EN VIVO | Nunca «sigue como si nada» |
+| Simulación | `vtshow simular --voz local` pasa cada línea por la capa de voz real (con la voz de pruebas) y revisa que nada se cortó, que cada audio sonó lo que dura y que los filtros son los del personaje | Es la prueba de que el conjunto funciona, no solo cada pieza |
+
+**Supuestos por confirmar:**
+
+1. **Retardos del eco.** El manager aprobó las ganancias 0.08/0.03; los retardos no estaban escritos. Se usan
+   250 y 500 ms (la cola de 0.5 s que midió el reproductor de siempre). Se cambian en `emociones.yaml` con
+   `eco_retardos_ms` sin tocar código.
+2. **El filtro `robotico`** no tenía definición: es una modulación de 50 Hz mezclada al 60 %, inventada. Afinarla a oído.
+3. **Fallar antes que degradar.** Si ElevenLabs cae, la línea falla y no suena la voz local. Si el manager prefiere
+   que suene la local (mejor algo que nada), es un cambio de una línea en `api/voz.py`.
+4. **30 ms por letra** como piso de un audio completo (una voz normal dice unas 60). Si una voz muy rápida lo
+   dispara, se baja en `proveedores.MS_MINIMOS_POR_LETRA`.
+5. **Voz local `es-419`** de `espeak-ng` para `es-MX`.
+6. **Formato `pcm_22050`** en vez del `mp3_44100_128` de la receta. La voz y los ajustes son los mismos; cambia el
+   muestreo (22.05 kHz: sin agudos por arriba de 11 kHz). `pcm_44100` pide el plan Pro de ElevenLabs. Se compara a oído
+   con `muestras/flash-stream-natural.mp3` del paquete de voz con la key real, antes del primer stream.
+7. **Pronunciación de «7r5».** La tabla del sistema actual dice «siete erre cinco»; se portó tal cual aunque en el aire
+   se le dice «manager». Solo suena si alguien escribe ese usuario. Quitarla es borrar tres líneas de `personaje.yaml`.
+8. **Espacios dentro del nombre.** La tabla vieja aceptaba «7 r 5» y «nube canal» con cualquier separador; aquí solo
+   cuentan las formas escritas en la tabla.
+
+**Falta (no es de este hito):** que el Cerebro llame a `voz/precalentar` al aceptar una redacción para que el audio
+ya esté cuando la voz llegue a la línea (hoy se sintetiza al reproducir, ~1 s con flash); la bocina del pod
+(PulseAudio) cuando exista el hito 2: `VozReal` ya le pide el audio al Núcleo con `ClienteVoz`; solo falta su `Reproductor`.
+
+## Decisiones del manager del 2026-12-16 (respuestas a las preguntas abiertas)
+
+| Tema | Decisión | Dónde queda |
+|---|---|---|
+| `vaciar_fila` | Baja de riesgo alto a **medio**: se ejecuta y Muse avisa. Siguen en alto `olvidar_persona`, `cortar_stream` y `autorizar_autonomia` | `comandos.CATALOGO`; `test_comandos.py` |
+| Ritmo del chat | Confirmado: tranquilo con 3 mensajes/min o menos, concurrido con 10 o más | `personajes/pixela/biblia/biblia.yaml` (`ritmo`) |
+| Espera a la redacción | Confirmado: 2.5 s antes de usar el respaldo | `gracia_s` en `vtshow/personajes/biblia.py` |
+| Comentario tras la canción | Confirmado: 90 caracteres | `personajes/pixela/recetas/cancion.md` (`[largo: 90]`) |
+| Historial con el nombre real del creador | Se limpia (commits `db5fb7e` y `4212841`); reescribir el historial exige coordinar con las ramas abiertas | pendiente de forzar el push |

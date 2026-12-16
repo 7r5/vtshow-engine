@@ -12,6 +12,8 @@
    solo ve los más importantes (ver ritmo.py);
 6. las redacciones pendientes: líneas que una receta describe y él escribe
    (ver redacciones.py). Van primero: la voz las está esperando.
+7. los recuerdos: lo que la memoria de streams guarda sobre lo que le preguntan
+   o sobre quien escribe (ver memoria.py). Su memoria de fondo: nunca la exhibe.
 
 Todo sale de vistas públicas: nunca contiene texto de un DM ni de algo
 restringido. `proponer()` es la única puerta para que una línea del LLM
@@ -31,7 +33,7 @@ from ..errores import Rechazado
 from ..personajes.biblia import normalizar
 from ..db import de_json
 from ..reloj import MINUTO, SEGUNDO
-from . import chat, redacciones, ritmo
+from . import chat, memoria, redacciones, ritmo
 from .fila import huella
 
 if TYPE_CHECKING:
@@ -151,6 +153,9 @@ def contexto(p: "NucleoPersonaje") -> dict:
         "personas": personas_ctx,
         "ultimas_lineas": list(reversed(ultimas)),
         "cola": _cola(p, s["id"]) if s else [],
+        "cerebro_ocupado": linea_en_curso(p, s["id"]) if s else False,
+        "pausado": "pausa_cerebro" in p.fila.interruptores_vigentes(),
+        "recuerdos": memoria.recuerdos_para(p, mensajes),
         "emociones": biblia.emociones.validas,
         "ritmo": ritmo.resumen(medicion, sin_mostrar=sin_mostrar,
                                continuar=ritmo.puede_continuar(p, medicion, s["id"]) if s else None),
@@ -168,8 +173,16 @@ def contexto(p: "NucleoPersonaje") -> dict:
         "reglas": ("Primero escribe las «redacciones» (la voz las espera). Luego responde solo a los mensajes "
                    "o al tema del manager. Sin tema y sin mensajes, no digas nada (o desarrolla con «continua» "
                    "si el ritmo lo permite). Si «canto» no es null, estás cantando: contesta por texto "
-                   "(respuestas por texto), corto y con el nombre de quien escribió; no propongas voz."),
+                   "(respuestas por texto), corto y con el nombre de quien escribió; no propongas voz. "
+                   "«recuerdos» es tu memoria de fondo: úsala natural si viene al caso, nunca digas que existe "
+                   "ni la expliques, y de lo que no recuerdes no afirmes nada."),
     }
+
+
+def linea_en_curso(p: "NucleoPersonaje", sesion_id: int) -> bool:
+    """Hay una línea suya esperando su turno o sonando: la voz es una sola, así que no se le pide otra."""
+    return p.db.uno("SELECT 1 FROM tareas WHERE sesion_id = ? AND origen = 'cerebro' "
+                    "AND estado IN ('pendiente','tomada','sonando')", (sesion_id,)) is not None
 
 
 def _canto_ctx(p: "NucleoPersonaje") -> dict | None:

@@ -15,6 +15,7 @@ dependencies = [
   "pyyaml>=6.0",
   "tzdata>=2024.1",
   "mcp>=2.3,<3",
+  "numpy>=1.26",
 ]
 
 [project.optional-dependencies]
@@ -32,4 +33,7 @@ include = ["vtshow*"]
 
 [tool.pytest.ini_options]
 testpaths = ["pruebas"]
-addopts = "-q"
+addopts = "-q -m 'not mutacion'"
+markers = [
+    "mutacion: rompe una regla a propósito y comprueba que su prueba falla (lento: `pytest -m mutacion`)",
+]

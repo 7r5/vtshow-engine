@@ -6,7 +6,7 @@
 # Los datos viven en un dataset propio del pool, nunca en el SSD de arranque.
 # Solo el Núcleo escribe las bases; el servicio de respaldo solo las lee con
 # la API de respaldo de SQLite (segura con WAL).
-name: vtshow
+name: vtshow-v2   # no choca con el compose del sistema actual
 
 services:
   nucleo:
@@ -42,6 +42,10 @@ services:
     restart: unless-stopped
     depends_on: [nucleo]
     command: ["vtshow", "mcp", "--api", "http://nucleo:8770", "--puerto", "8771"]
+    ports:
+      # Solo en el propio NAS: para que un cloudflared que ya tengas apunte aquí
+      # (http://127.0.0.1:8781 o la IP del NAS). 8771 es el del Cerebro del sistema actual.
+      - "127.0.0.1:${VTSHOW_MCP_PUERTO:-8781}:8771"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8771/salud', timeout=4).status == 200 else 1)"]
       interval: 30s
@@ -50,18 +54,52 @@ services:
     mem_limit: 256m
     cpus: 0.5
 
-  # Túnel de Cloudflare: publica solo el MCP (https://<tu-host>/mcp). Sin
-  # CLOUDFLARE_TUNNEL_TOKEN en .env no arranca.
+  # Túnel de Cloudflare propio, solo si NO reusas el cloudflared que ya tienes:
+  #   docker compose ... --profile tunel up -d
+  # Con el cloudflared existente no hace falta (ver docs/despliegue-nas.md).
   tunel:
+    profiles: ["tunel"]
     image: cloudflare/cloudflared:2026.12.1
     restart: unless-stopped
     depends_on: [mcp]
     command: ["tunnel", "--no-autoupdate", "run"]
     environment:
-      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?define CLOUDFLARE_TUNNEL_TOKEN en .env}
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
     mem_limit: 128m
     cpus: 0.25
 
-  # Hito 5: ingesta (Twitch/YouTube) y cerebro (LLM) como servicios propios,
-  # cada uno con su token y su límite de memoria. Hito 2: el pod de stream va
-  # en la PC, no aquí.
+  # El Cerebro (OpenAI), opcional: solo con `--profile cerebro` (ver docs/despliegue-nas.md).
+  # Solo habla con el Núcleo por la API (token del cliente
+  # «cerebro», que no puede tocar la fila ni la comunidad) y con OpenAI. No abre
+  # ninguna base y no publica puertos.
+  #
+  # La API key NO va en el entorno ni en este archivo: vive en el dataset, en
+  # datos/secretos/openai.yaml (se guarda con `vtshow cerebro llave`, sin pasar
+  # por el chat), y se monta solo ese archivo y de solo lectura. Si el archivo no
+  # existe, compose no arranca el servicio (no crea una carpeta en su lugar).
+  # Sin key el Cerebro tampoco arranca; el show sigue con las frases de respaldo.
+  #
+  # El gasto lo frena el Núcleo (topes y ritmo en personajes/<slug>/cerebro.yaml);
+  # aquí solo se limita la memoria.
+  cerebro:
+    profiles: ["cerebro"]
+    image: vtshow-nucleo:2.0.0a1
+    restart: unless-stopped
+    depends_on: [nucleo]
+    command: ["vtshow", "cerebro", "--api", "http://nucleo:8770", "--personaje", "${VTSHOW_PERSONAJE:-}"]
+    environment:
+      TZ: America/Mexico_City
+      VTSHOW_TOKEN_CEREBRO: ${VTSHOW_TOKEN_CEREBRO:-}
+      OPENAI_API_KEY_FILE: /run/secretos/openai.yaml
+    volumes:
+      - type: bind
+        source: ${VTSHOW_DATOS_HOST}/secretos/openai.yaml
+        target: /run/secretos/openai.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+    mem_limit: 256m
+    cpus: 0.5
+
+  # Hito 5: la ingesta (Twitch/YouTube) como servicio propio, con su token y su
+  # límite de memoria. Hito 2: el pod de stream va en la PC, no aquí.

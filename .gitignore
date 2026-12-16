@@ -6,6 +6,10 @@ respaldos/
 *.db-shm
 despliegue/.env
 .env
+# La API key de OpenAI vive en el NAS (datos/secretos/openai.yaml). Por si alguien la deja en otro lugar del árbol:
+openai.yaml
+openai.key
+*.apikey
 
 # Binarios de arte: solo su SHA-256 en arte/manifiesto.yaml.
 *.pngRemix

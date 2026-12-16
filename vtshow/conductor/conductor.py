@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from typing import Callable
 
+from ..errores import ErrorVtshow
 from ..puertos import Avatar, Escena, Voz
 from ..reloj import Reloj, SEGUNDO, MINUTO
 from .cliente import ClienteNucleo
@@ -92,8 +93,12 @@ class Conductor:
             if estado != "sonando":
                 if payload.get("expresion") or payload.get("emocion"):
                     self.avatar.expresion(payload.get("expresion") or payload["emocion"])
-                self.voz.reproducir(clave, texto, filtro=payload.get("filtro"),
-                                    filtro_parametros=payload.get("filtro_parametros"))
+                try:
+                    self.voz.reproducir(clave, texto, filtro=payload.get("filtro"),
+                                        filtro_parametros=payload.get("filtro_parametros"))
+                except ErrorVtshow as e:
+                    self.nucleo.fallar(tid, self.dueno, f"la voz no pudo decir la línea: {e.codigo}")
+                    return
             if not self._esperar(tid, lambda: self.voz.estado(clave) == "terminado", self._tope_audio(texto)):
                 self.nucleo.fallar(tid, self.dueno, "el audio no terminó a tiempo")
                 return
@@ -141,8 +146,12 @@ class Conductor:
                 return {"sin_texto": True}
             if params.get("expresion") or params.get("emocion"):
                 self.avatar.expresion(params.get("expresion") or params["emocion"])
-            self.voz.reproducir(clave, texto, filtro=params.get("filtro"),
-                                filtro_parametros=params.get("filtro_parametros"))
+            try:
+                self.voz.reproducir(clave, texto, filtro=params.get("filtro"),
+                                    filtro_parametros=params.get("filtro_parametros"))
+            except ErrorVtshow as e:       # sin voz no hay línea: se reintenta y, si no, falla con su alarma
+                self.nucleo.reportar("aviso", f"tarea {tid}: la voz no pudo decir la línea ({e.codigo})")
+                return None
             if self._esperar(tid, lambda: self.voz.estado(clave) == "terminado", self._tope_audio(texto)):
                 return {"evento": "fin_audio", "clave": clave}
             return None

@@ -15,7 +15,7 @@ from pathlib import Path
 import yaml
 
 ALCANCES_POR_CLIENTE: dict[str, set[str]] = {
-    "conductor": {"fila"},
+    "conductor": {"fila", "voz"},
     "ingesta": {"eventos", "chat"},
     "cerebro": {"cerebro"},
     "cocina": {"cocina"},

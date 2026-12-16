@@ -329,7 +329,7 @@ def test_la_migracion_marca_como_del_manager_los_generos_que_ya_existian():
     db = sqlite3.connect(":memory:")
     db.execute("PRAGMA foreign_keys = ON")
     for nombre, sql in _archivos("personaje"):
-        if nombre.startswith("0008"):
+        if nombre.startswith("0009"):
             db.execute("INSERT INTO canciones (id, titulo, genero, creada_en) VALUES (1, 'Vieja', 'ranchera', 1)")
             db.execute("INSERT INTO canciones (id, titulo, creada_en) VALUES (2, 'Sin género', 1)")
         db.executescript(sql)
