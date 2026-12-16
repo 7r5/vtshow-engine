@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 _TAGS = re.compile(r"^\s*<!--\s*tags:\s*(.*?)\s*-->", re.DOTALL)
 
@@ -76,6 +76,48 @@ class AmbienteCfg(BaseModel):
     chiste_prohibido_en_serio: str | None = None
 
 
+MODOS_RITMO = ("tranquilo", "normal", "concurrido")
+
+
+class Umbral(BaseModel):
+    mensajes_por_min: float = Field(ge=0)
+    espectadores: int | None = Field(None, ge=0)
+
+
+class RitmoCfg(BaseModel):
+    """Cuánta gente hay decide cómo se platica (ver vtshow/nucleo/ritmo.py)."""
+    ventana_min: int = Field(3, ge=1, le=30)
+    tranquilo: Umbral = Umbral(mensajes_por_min=3, espectadores=15)     # hasta aquí (incluido)
+    concurrido: Umbral = Umbral(mensajes_por_min=10, espectadores=40)   # desde aquí
+    # Líneas extra sobre lo mismo, por modo: con poca gente se desarrolla cada cosa.
+    continuaciones_maximas: dict[str, int] = {"tranquilo": 3, "normal": 1, "concurrido": 0}
+    continuar_dentro_de_s: int = Field(120, ge=5)
+    responder_en_concurrido: int = Field(5, ge=1, le=15)                # mensajes que ve el Cerebro
+    espera_maxima_s: dict[str, int | None] = {"tranquilo": None, "normal": 180, "concurrido": 60}
+
+    @model_validator(mode="after")
+    def _coherente(self):
+        if self.tranquilo.mensajes_por_min >= self.concurrido.mensajes_por_min:
+            raise ValueError("ritmo: el umbral de «tranquilo» debe ser menor que el de «concurrido»")
+        for campo in ("espera_maxima_s", "continuaciones_maximas"):
+            desconocidos = set(getattr(self, campo)) - set(MODOS_RITMO)
+            if desconocidos:
+                raise ValueError(f"ritmo.{campo}: modos desconocidos {sorted(desconocidos)}")
+        if any(not 0 <= n <= 6 for n in self.continuaciones_maximas.values()):
+            raise ValueError("ritmo.continuaciones_maximas: entre 0 y 6 por modo")
+        return self
+
+
+VARIABLES_IMPROVISAR = {"nombre", "nombres", "cantidad", "titulo", "artista"}
+
+
+class ImprovisarCfg(BaseModel):
+    """Lo que el Cerebro escribe en el momento en vez de una frase fija (ver nucleo/redacciones.py)."""
+    gracia_s: float = Field(2.5, ge=0, le=10)       # cuánto espera la voz antes de usar el respaldo
+    descripciones: dict[str, str] = {}             # tipo (saludo, bits, follow…) → qué decir
+    saludos_en_concurrido: bool = False            # con mucha gente, los saludos van con frase
+
+
 class BibliaYaml(BaseModel):
     capas_fijas: list[str] = ["personalidad_publica.md", "canon_core.md"]
     modulos: ModulosCfg = ModulosCfg()
@@ -83,6 +125,8 @@ class BibliaYaml(BaseModel):
     salida: SalidaCfg = SalidaCfg()
     estilo: list[Patron] = []
     ambiente: AmbienteCfg = AmbienteCfg()
+    ritmo: RitmoCfg = RitmoCfg()
+    improvisar: ImprovisarCfg = ImprovisarCfg()
 
 
 class Filtro(BaseModel):
@@ -287,4 +331,14 @@ def validar(ruta: Path, expresiones_avatar: list[str]) -> list[str]:
                 re.compile(valor)
             except re.error as err:
                 problemas.append(f"biblia.yaml: ambiente.{campo} no compila: {err}")
+    import string
+    for tipo, descripcion in b.config.improvisar.descripciones.items():
+        try:
+            campos = {c for _, c, _, _ in string.Formatter().parse(descripcion) if c}
+        except ValueError as err:
+            problemas.append(f"biblia.yaml: improvisar.descripciones.{tipo}: {err}")
+            continue
+        raras = campos - VARIABLES_IMPROVISAR
+        if raras:
+            problemas.append(f"biblia.yaml: improvisar.descripciones.{tipo} usa variables desconocidas {sorted(raras)}")
     return problemas

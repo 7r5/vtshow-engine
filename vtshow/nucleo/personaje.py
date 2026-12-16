@@ -9,9 +9,9 @@ from ..errores import InvarianteRota, NoEncontrado
 from ..personajes import Paquete
 from dataclasses import asdict
 
-from ..recetas import PasoDef, materializar
+from ..recetas import materializar
 from ..reloj import Reloj
-from . import saludos
+from . import redacciones, saludos
 from .comunidad import Comunidad
 from .fila import Fila
 from .filtro import FiltroSalida
@@ -102,12 +102,25 @@ class NucleoPersonaje:
         if filtro_de_la_tarea:
             # Una receta con voz de filtro cuenta para el candado de filtros de voz.
             payload = {**(payload or {}), "filtro": filtro_de_la_tarea}
+        # Cada «improvisar» pide su línea al Cerebro desde ya: así escribe el comentario de la canción
+        # mientras ella canta, y no cuando la voz ya está esperando.
+        improvisados = [p for p in [*pasos, *(seguimiento or [])] if "improvisar" in p.parametros]
+        for k, p in enumerate(improvisados, start=1):
+            p.parametros["redaccion"] = f"{clave}#{k}"
         if seguimiento:
             payload = {**(payload or {}), "seguimiento": {"receta": nombre,
                                                          "pasos": [asdict(p) for p in seguimiento]}}
-        return self.fila.encolar(tipo=tipo, prioridad=prioridad, origen=origen, clave=clave, receta=nombre,
-                                 pasos=pasos, cancion_id=cancion_id, payload=payload, caduca_en=caduca_en,
-                                 sesion_id=sesion_id)
+        with self.db.tx():
+            tarea_id = self.fila.encolar(tipo=tipo, prioridad=prioridad, origen=origen, clave=clave, receta=nombre,
+                                         pasos=pasos, cancion_id=cancion_id, payload=payload, caduca_en=caduca_en,
+                                         sesion_id=sesion_id)
+            for p in improvisados:
+                redacciones.crear(self, clave=p.parametros["redaccion"], tarea_id=tarea_id, tipo=nombre,
+                                  descripcion=p.parametros["improvisar"], respaldo=p.texto or "",
+                                  debe_incluir=p.parametros.get("incluir"),
+                                  largo_maximo=p.parametros.get("largo_maximo"),
+                                  emocion=p.parametros.get("emocion") or (payload or {}).get("emocion"))
+        return tarea_id
 
     # ── sesiones ──────────────────────────────────────────────────
 

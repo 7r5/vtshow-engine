@@ -58,7 +58,45 @@ llama `sonidero-fondo.mp3`; los tramos usan la voz de sonidera.
 
 1. **Quién es 7r5 — resuelta (2026-12-16).** 7r5 es el manager; al aire se le dice «manager», como a los managers de las VTubers reales. Se actualizó `canon_core.md` (con fecha) y `manager.yaml`; su cuenta de Twitch se reconoce y se registra con rol `manager`.
 2. **Saludar otra vez — pendiente.** `canon_core.md`: «a quien llega se le saluda cada vez que entra o saluda». vtshow v2 saluda una vez por sesión (los «hola» siguientes los responde el Cerebro como chat normal).
-3. **Interrumpir — resuelta (2026-12-16).** No se corta ninguna frase ni el canto: se espera a que termine y se dice. Si estaba cantando, es lo primero que dice al terminar la canción: la receta `cancion.md` cede la voz (`ceder`) antes del comentario, que va como tarea aparte. Se actualizó la regla en `canon_core.md`.
+3. **Interrumpir — resuelta (2026-12-16).** No se corta ninguna frase ni el canto: se espera a que termine y se dice. Si estaba cantando, al terminar hace un comentario corto de la canción y en seguida dice lo urgente («¡Gracias por la sub, Pedrito!»). Se actualizó la regla en `canon_core.md`. El paso `ceder` sigue disponible para recetas que quieran soltar la voz a media receta.
+
+## Ritmo del chat (2026-12-16)
+
+Lo pidió el manager: con pocos viewers, hablar más de cada cosa y responder cada
+mensaje; con mucha gente, responder solo a algunos y controlarlo. Vive en
+`vtshow/nucleo/ritmo.py` y los umbrales en `biblia.yaml` (`ritmo:`).
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| Tres modos | **tranquilo** (≤ 3 mensajes/min y ≤ 15 espectadores), **concurrido** (≥ 10 mensajes/min, o 10+ esperando respuesta, o ≥ 40 espectadores con el chat activo), **normal** en medio | Lo que limita es la voz: unas 10–12 líneas por minuto |
+| Espectadores | La ingesta los reporta (`POST /audiencia`, por red); se suma la última medición de cada red | 40 personas mirando en silencio no son un chat concurrido: solo pesan si el chat también se mueve |
+| Tranquilo | El Cerebro ve todos los mensajes; puede desarrollar su última línea con `continua` (hasta 3 líneas extra; 1 en normal; 0 en concurrido) | «Hablar más de cada cosa», sin inventar temas: cada continuación desciende de un mensaje real o del tema del manager |
+| Cuándo no se desarrolla | Si alguien espera respuesta, si no es la última línea o si pasaron más de 2 min | Primero se responde a la gente |
+| Concurrido | El Cerebro solo ve los 5 mensajes con más puntaje (preguntas, a quien la menciona, primeros mensajes, fans S/A); lo serio, lo que se escala y el manager siempre se ven | «Responder solo a unos» con un criterio fijo y comprobable |
+| Dejar ir | En concurrido, un mensaje que esperó más de 60 s queda «ignorado» (en normal, 180 s; en tranquilo, nunca). Lo serio y el manager nunca. El tiempo que esperó mientras ella cantaba no cuenta | Responder algo de hace 5 minutos confunde al chat; pero cantar no es ignorar a nadie |
+| Resumen | El post-stream cuenta los mensajes sin responder | El manager ve cuánta gente se quedó sin respuesta |
+
+## Nada de frases exactas (2026-12-16)
+
+El manager: «no tenemos que tener frases exactas… la receta debe decir
+"hacer un comentario sobre la canción que acabo de cantar"». Vive en
+`vtshow/nucleo/redacciones.py`.
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| Recetas | Paso nuevo `improvisar: <qué decir> [respaldo: @frase]`, con `[incluir: {nombre}]` (nombres que no pueden faltar), `[largo: 90]` («más corto») y `[voz: …]` | La receta describe, el Cerebro escribe con la personalidad de la Biblia |
+| Lo que no es receta | Saludos, bits, follows, donaciones y acuses de canción toman su descripción de `biblia.yaml` (`improvisar.descripciones`) | Lo mismo para todo lo que dice; sin descripción, se usa la frase |
+| Cuándo se escribe | La redacción se pide al encolar: el comentario de la canción se escribe mientras ella canta | Así casi nunca hay que esperar al LLM |
+| Si no llega | Suena el respaldo de `frases.yaml` y la redacción queda «tarde». El respaldo es obligatorio | Nunca hay silencio ni una tarea atorada por el LLM |
+| Espera con la voz libre | Si lo primero que va a decir es una redacción recién pedida, la fila espera hasta 2.5 s (`gracia_s`) y nada se le adelanta | Una sub con la voz libre sale en ≤ 2.5 s con palabras propias, o con el respaldo |
+| Revisión | Igual que cualquier línea del Cerebro (filtro, formato, largo, que no se repita, estilo) y además que diga cada nombre de `debe_incluir` | «Gracias por la sub» sin «Pedrito» no sirve |
+| Saludos que suman nombres | La redacción anterior queda obsoleta y se pide otra con todos los nombres | Nadie se queda fuera del saludo |
+| Con mucha gente | Los saludos van directo con la frase (configurable) | No hacer esperar la voz en el momento con más llegadas |
+| Después de usarse | Un trigger impide que una redacción usada, tarde u obsoleta cambie de texto o reviva | Lo que se dijo al aire es lo que queda registrado |
+| Orden tras cantar | Comentario corto (≤ 90 caracteres) y en seguida lo urgente que llegó | Regla del manager: «sería más corto, luego ya dice "Gracias por la sub, Pedrito"» |
+
+**Supuestos por confirmar:** 2.5 s de espera; «corto» = 90 caracteres; la
+despedida tiene que decir la fecha del próximo stream tal cual.
 
 ## Pendientes de verificar antes del primer stream real
 

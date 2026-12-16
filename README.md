@@ -29,6 +29,9 @@ falsos. No toca el sistema que hoy transmite.
 | Frecuencias por tarjeta y candado de filtros de voz en código, no en palabras | `proponer()` | `test_biblia.py` |
 | Bits y follows son eventos que se agradecen por nombre; los emotes no son texto | `eventos.py` | `test_biblia.py` |
 | Saludo sonidero: la música baja al 70 % cuando habla y sube al terminar, verificado; si algo falla se apaga y regresa a EN VIVO | receta `sonidero.md` + Conductor | `test_sonidero.py` |
+| Con poca gente responde cada mensaje y desarrolla cada cosa; con mucha, elige a quién responder y deja ir lo que esperó demasiado (nunca lo serio ni al manager) | `ritmo.py` + `contexto()` + Programador | `test_ritmo_y_redacciones.py` |
+| Nada de frases exactas: las recetas describen y el Cerebro escribe; si no llega a tiempo suena el respaldo, nunca silencio | `improvisar` + `redacciones.py` + fila | `test_ritmo_y_redacciones.py`, simulación sin Cerebro |
+| «Gracias por la sub, Pedrito»: lo improvisado tiene que decir el nombre | `redacciones.cumplir()` | `test_ritmo_y_redacciones.py` |
 | El motor no conoce a ningún personaje | — | `test_el_motor_no_menciona_a_ningun_personaje` |
 
 ## Estructura
@@ -36,9 +39,10 @@ falsos. No toca el sistema que hoy transmite.
 ```text
 vtshow/            el motor (genérico, sin nombres de personaje)
   db/              conexión, migraciones (SQL versionado con SHA-256)
-  nucleo/          fila, comunidad, saludos, pedidos, cerebro, filtro, comandos,
-                   anfitrión (turnos, autorizaciones, cocina), Programador, salud
-  recetas/         intérprete de recetas Markdown → pasos con texto ya escrito
+  nucleo/          fila, comunidad, saludos, pedidos, cerebro, ritmo, redacciones,
+                   filtro, comandos, anfitrión (turnos, autorizaciones, cocina),
+                   Programador, salud
+  recetas/         intérprete de recetas Markdown → pasos (lo improvisado, con su respaldo)
   conductor/       consumidor de referencia + clientes local y HTTP
   adaptadores/     falsos (OBS, voz, avatar, LLM); los reales llegan en hitos 2–5
   api/             FastAPI con tokens por cliente y personaje
@@ -90,8 +94,8 @@ Prefijo `/v1/personajes/{slug}`. Detalle en `vtshow/api/app.py` y en `/docs`
 | Cliente | Alcance | Rutas |
 |---|---|---|
 | Conductor | `fila` | `fila/tomar` (long-poll ≤ 25 s), `tareas/{id}/latido`, `…/pasos/{n}/empezar\|verificar\|saltar\|fallar`, `…/terminar` |
-| Ingesta | `eventos` | `eventos`, `latido` |
-| Cerebro | `cerebro` | `contexto`, `propuestas` |
+| Ingesta | `eventos` | `eventos`, `audiencia` (espectadores por red), `latido` |
+| Cerebro | `cerebro` | `contexto`, `propuestas` (con `continua`), `redacciones` (long-poll ≤ 25 s), `redacciones/{id}` |
 | Muse | `comandos`, `comunidad`, `observar` | `comandos`, `comandos/{id}/confirmar`, `interacciones`, `personas`, `vinculos`, `fila`, `alarmas` |
 | Cocina | `cocina` | `/v1/cocina/tomar`, `/v1/cocina/{id}/latido`, `/v1/cocina/{id}/resultado` |
 
@@ -112,8 +116,15 @@ Cada personaje trae su personalidad en `personajes/<slug>/biblia/`, por capas
 las capas fijas en orden de autoridad (personalidad pública, núcleo), y para el
 mensaje que va a atender su tarjeta de situación, hasta 2 módulos y hasta 3
 ejemplos de oro elegidos por etiquetas, más el contexto de la persona y el hilo
-vivo (tema del manager, últimas líneas, lo que sigue en la fila). La Biblia
-dice *cómo* se dice; la fila decide *qué va primero*.
+vivo (tema del manager, últimas líneas, lo que sigue en la fila), el ritmo
+del chat (tranquilo, normal o concurrido, con su pauta) y las redacciones que
+esperan su texto. La Biblia dice *cómo* se dice; la fila decide *qué va
+primero*.
+
+Las recetas no dictan frases: `improvisar: haz un comentario corto sobre la
+canción que acabas de cantar [largo: 90] [respaldo: @comentario_cancion]`
+describe qué decir, y el Cerebro lo escribe mientras ella canta. Las frases de
+`frases.yaml` son el respaldo por si el Cerebro no llega a tiempo.
 
 Los módulos (`<!-- tags: … -->`) y `ejemplos_oro.json` usan el mismo formato
 que el Director, para copiarlos tal cual. Qué falta copiar de Pixela:

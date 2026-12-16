@@ -6,7 +6,6 @@ import pytest
 from vtshow.conductor import ConductorCaido
 from vtshow.db import Base, migrar
 from vtshow.db.migraciones import _archivos
-from vtshow.errores import Rechazado
 from vtshow.nucleo import cerebro
 from vtshow.nucleo.fila import LEASE_MS
 from vtshow.recetas import RecetaInvalida, parsear
@@ -127,7 +126,7 @@ def test_la_migracion_conserva_los_pasos_existentes(tmp_path):
     b.ejecutar("INSERT INTO tareas (id, sesion_id, tipo, prioridad, origen, clave_idempotencia, receta, encolada_en) "
                "VALUES (1, 1, 'seccion', 3, 'receta', 'k', 'x', 1)")
     b.ejecutar("INSERT INTO pasos (tarea_id, n, tipo, texto) VALUES (1, 1, 'decir', 'hola'), (1, 2, 'pausa', NULL)")
-    assert migrar(b, "personaje", 2) == ["0004_pasos_de_musica"]
+    assert migrar(b, "personaje", 2)[0] == "0004_pasos_de_musica"
     assert b.valor("SELECT COUNT(*) FROM pasos") == 2
     from vtshow.errores import InvarianteRota
     with pytest.raises(InvarianteRota):

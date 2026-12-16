@@ -312,20 +312,23 @@ def test_al_manager_se_le_dice_manager(p, reloj):
     assert cerebro.contexto(p)["mensajes"][0]["nombre"] == "manager"
 
 
-def test_una_sub_a_media_cancion_es_lo_primero_que_dice_al_terminar(p, reloj):
-    """Nada corta el canto; al terminar, lo primero es el agradecimiento, luego el comentario."""
+def test_una_sub_a_media_cancion_va_justo_despues_del_comentario(p, reloj):
+    """Nada corta el canto; al terminar: comentario corto de la canción y en seguida «gracias por la sub»."""
     from conftest import cancion_en_fila
     m = Mundo(p, reloj)
     en_vivo(p, reloj)
     tid = cancion_en_fila(p, reloj, "Amor eterno")
     reloj.en(reloj.ahora() + 60_000, lambda: procesar(p, Evento("twitch", "sub", "s9", "tw-ana", "ana")))
     m.vaciar()
-    dichos = [a.texto for a in m.voz.registro]
-    sub = next(i for i, d in enumerate(dichos) if "gracias por la sub" in d)
-    comentario = next(i for i, d in enumerate(dichos) if "Amor eterno" in d and "quedó" in d)
-    assert sub < comentario
+    claves = [a.clave for a in m.voz.registro]
+    sub = p.db.valor("SELECT id FROM tareas WHERE tipo = 'alerta'")
+    comentario = claves.index(f"t{tid}p7")
+    gracias = next(i for i, c in enumerate(claves) if c.startswith(f"t{sub}"))
+    assert gracias == comentario + 1, "lo siguiente al comentario es el agradecimiento"
+    assert "ana" in m.voz.registro[gracias].texto
+    assert len(m.voz.registro[comentario].texto) <= 90, "el comentario es corto"
     fin_del_canto = max(t for t, n in m.escena.historial if n == "EN VIVO")
-    assert m.voz.registro[sub].inicio >= fin_del_canto, "no se cortó el canto"
+    assert m.voz.registro[comentario].inicio >= fin_del_canto, "no se cortó el canto"
     assert not any(a.cortado for a in m.voz.registro)
     assert p.fila.detalle(tid)["estado"] == "hecha"
 
@@ -346,7 +349,8 @@ def test_si_la_cancion_se_corta_no_hay_comentario(p, reloj):
     from conftest import cancion_en_fila
     m = Mundo(p, reloj)
     en_vivo(p, reloj)
-    cancion_en_fila(p, reloj)
+    tid = cancion_en_fila(p, reloj)
     reloj.en(reloj.ahora() + 40_000, lambda: p.app.comandos["pixela"].recibir(clave="salta", comando="saltar_cancion"))
     m.vaciar()
-    assert p.db.valor("SELECT COUNT(*) FROM tareas WHERE json_extract(payload, '$.sigue_de') IS NOT NULL") == 0
+    assert f"t{tid}p7" not in [a.clave for a in m.voz.registro]
+    assert p.db.valor("SELECT estado FROM redacciones WHERE clave LIKE ?", ("%#2",)) == "obsoleta"

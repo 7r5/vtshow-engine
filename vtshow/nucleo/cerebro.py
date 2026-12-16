@@ -6,7 +6,12 @@
 2. para el mensaje que se va a atender: su tarjeta de situación, hasta 2
    módulos de tema y hasta 3 ejemplos de oro, elegidos por etiquetas;
 3. el contexto de cada persona (su tarjeta pública e indicaciones);
-4. el hilo vivo: tema del manager, últimas líneas dichas y lo que sigue en la fila.
+4. el hilo vivo: tema del manager, últimas líneas dichas y lo que sigue en la fila;
+5. el ritmo (tranquilo, normal o concurrido): con poca gente ve todos los
+   mensajes y puede desarrollar lo que dijo con «continua»; con mucha gente
+   solo ve los más importantes (ver ritmo.py);
+6. las redacciones pendientes: líneas que una receta describe y él escribe
+   (ver redacciones.py). Van primero: la voz las está esperando.
 
 Todo sale de vistas públicas: nunca contiene texto de un DM ni de algo
 restringido. `proponer()` es la única puerta para que una línea del LLM
@@ -24,7 +29,9 @@ from typing import TYPE_CHECKING
 
 from ..errores import Rechazado
 from ..personajes.biblia import normalizar
+from ..db import de_json
 from ..reloj import MINUTO, SEGUNDO
+from . import redacciones, ritmo
 from .fila import huella
 
 if TYPE_CHECKING:
@@ -83,19 +90,23 @@ def contexto(p: "NucleoPersonaje") -> dict:
             "AND activo_desde <= ? AND (activo_hasta IS NULL OR activo_hasta > ?) ORDER BY activo_desde DESC LIMIT 1",
             (s["id"], ahora, ahora))
         tema = dict(fila) if fila else None
-    mensajes, personas = [], set()
+    todos, personas = [], set()
+    medicion = ritmo.medir(p)
     if s:
         for m in p.db.todos(
-                "SELECT v.id, v.persona_id, v.red, v.texto, v.ocurrio_en, pe.nombre_publico, i.es_emote "
+                "SELECT v.id, v.persona_id, v.red, v.texto, v.ocurrio_en, pe.nombre_publico, pe.rol, i.es_emote, "
+                "  r.nivel, (SELECT COUNT(*) FROM interacciones x JOIN identidades xi ON xi.id = x.identidad_id "
+                "            WHERE xi.persona_id = v.persona_id AND x.sesion_id = v.sesion_id AND x.tipo = 'chat' "
+                "            AND x.id < v.id) AS previos "
                 "FROM v_interacciones_publicas v "
                 "JOIN interacciones i ON i.id = v.id "
                 "JOIN personas pe ON pe.id = v.persona_id "
+                "LEFT JOIN ranking r ON r.persona_id = v.persona_id "
                 "WHERE v.sesion_id = ? AND v.tipo = 'chat' AND i.estado_atencion = 'nuevo' AND v.texto IS NOT NULL "
-                "ORDER BY v.ocurrio_en LIMIT ?", (s["id"], MAX_MENSAJES)):
+                "ORDER BY v.ocurrio_en LIMIT ?", (s["id"], ritmo.MAX_PENDIENTES_A_PUNTUAR)):
             pid = p.comunidad.canonica(m["persona_id"])
-            personas.add(pid)
             mensaje = {"id": m["id"], "persona_id": pid, "nombre": m["nombre_publico"], "red": m["red"],
-                       "texto": m["texto"], "indicaciones": _indicaciones(p, pid)}
+                       "texto": m["texto"], "indicaciones": _indicaciones(p, pid), "ocurrio_en": m["ocurrio_en"]}
             if m["es_emote"]:
                 mensaje["es_emote"] = True
                 mensaje["nota"] = NOTA_EMOTE
@@ -104,7 +115,16 @@ def contexto(p: "NucleoPersonaje") -> dict:
                 mensaje["tarjeta"] = tarjeta["codigo"] if tarjeta else None
                 if biblia.es_serio(m["texto"]):
                     mensaje["ambiente"] = "serio"
-            mensajes.append(mensaje)
+            extra = {"nivel": m["nivel"], "primero": m["previos"] == 0, "es_manager": m["rol"] == "manager",
+                     "escalar": p.comunidad.tiene_regla(pid, "tono_serio_y_escalar")}
+            mensaje["puntaje"] = ritmo.puntaje(p, {**mensaje, **extra})
+            todos.append(mensaje)
+    mensajes, sin_mostrar = ritmo.elegir(todos, medicion, biblia.config.ritmo)
+    if medicion.modo != "concurrido":
+        sin_mostrar = max(len(mensajes) - MAX_MENSAJES, 0)
+        mensajes = mensajes[:MAX_MENSAJES]
+    for m in mensajes:
+        personas.add(m["persona_id"])
     senal = next((m for m in mensajes if not m.get("es_emote")), None)
     personas_ctx = {}
     for pid in personas:
@@ -132,17 +152,25 @@ def contexto(p: "NucleoPersonaje") -> dict:
         "ultimas_lineas": list(reversed(ultimas)),
         "cola": _cola(p, s["id"]) if s else [],
         "emociones": biblia.emociones.validas,
+        "ritmo": ritmo.resumen(medicion, sin_mostrar=sin_mostrar,
+                               continuar=ritmo.puede_continuar(p, medicion, s["id"]) if s else None),
+        "redacciones": redacciones.pendientes(p),
         "salida": {"largo_maximo": biblia.config.salida.largo_maximo,
                    "formato": {"texto": "lo que dirás en voz alta", "emocion": "una de «emociones»",
                                "tarjeta": "código de la tarjeta que aplicaste o null",
-                               "atiende": "ids de los mensajes que respondes"}},
-        "reglas": "Responde solo a los mensajes o al tema del manager. Sin tema y sin mensajes, no digas nada.",
+                               "atiende": "ids de los mensajes que respondes",
+                               "continua": "id de tu línea anterior si desarrollas lo mismo (ritmo.puede_continuar)"},
+                   "redaccion": {"texto": "la línea que pide «descripcion», con tus palabras y sin copiar frases; "
+                                          "debe decir cada nombre de «debe_incluir»"}},
+        "reglas": ("Primero escribe las «redacciones» (la voz las espera). Luego responde solo a los mensajes "
+                   "o al tema del manager. Sin tema y sin mensajes, no digas nada (o desarrolla con «continua» "
+                   "si el ritmo lo permite)."),
     }
 
 
 # ── proponer ──────────────────────────────────────────────────────
 
-def _fallas_de_estilo(p: "NucleoPersonaje", texto: str, sesion_id: int, textos_atendidos: list[str]) -> list[str]:
+def fallas_de_estilo(p: "NucleoPersonaje", texto: str, sesion_id: int, textos_atendidos: list[str]) -> list[str]:
     biblia = p.paquete.biblia
     normal = normalizar(texto)
     fallas = []
@@ -177,9 +205,62 @@ def _lineas_desde_ultimo_filtro(p: "NucleoPersonaje", sesion_id: int) -> int | N
     return p.db.valor("SELECT COUNT(*) FROM lineas_dichas WHERE sesion_id = ? AND id > ?", (sesion_id, ultima))
 
 
+def revisar_linea(p: "NucleoPersonaje", texto: str, *, emocion: str | None, sesion_id: int,
+                  largo_maximo: int | None = None) -> None:
+    """Reglas duras de toda línea que escribe el Cerebro: filtro, formato hablado, largo y no repetirse."""
+    biblia = p.paquete.biblia
+    veredicto = p.filtro.revisar(texto)
+    if not veredicto.permitido:
+        p.salud.alarma("filtro", "info", f"el filtro de salida bloqueó una línea del Cerebro ({veredicto.motivo})")
+        raise Rechazado("filtro_salida", veredicto.motivo or "bloqueada")
+
+    salida = biblia.config.salida
+    if _MARKDOWN.search(texto) or _EMOJI.search(texto):
+        raise Rechazado("formato", "lo hablado va sin listas, markdown ni emojis")
+    if largo_maximo is not None and len(texto) > largo_maximo:
+        raise Rechazado("larga", f"{len(texto)} caracteres; aquí se pidió algo corto (máximo {largo_maximo})")
+    if len(texto) > salida.largo_maximo and emocion not in salida.largo_libre_con:
+        raise Rechazado("larga", f"{len(texto)} caracteres (máximo {salida.largo_maximo})")
+
+    if p.db.uno("SELECT 1 FROM lineas_dichas WHERE sesion_id = ? AND huella = ?", (sesion_id, huella(texto))) or \
+            p.db.uno("SELECT 1 FROM tareas WHERE sesion_id = ? AND estado IN ('pendiente','tomada','sonando') "
+                     "AND texto IS NOT NULL AND texto = ?", (sesion_id, texto)) or \
+            p.db.uno("SELECT 1 FROM redacciones r JOIN tareas t ON t.id = r.tarea_id WHERE t.sesion_id = ? "
+                     "AND r.estado = 'lista' AND r.texto = ?", (sesion_id, texto)):
+        raise Rechazado("repetida", "eso ya se dijo en esta sesión")
+    normal = normalizar(texto)
+    for f in p.db.todos("SELECT texto FROM lineas_dichas WHERE sesion_id = ? ORDER BY id DESC LIMIT ?",
+                        (sesion_id, salida.ultimas_para_comparar)):
+        if difflib.SequenceMatcher(None, normal, normalizar(f["texto"])).ratio() >= salida.similitud_maxima:
+            raise Rechazado("repetida", f"se parece demasiado a una de las últimas {salida.ultimas_para_comparar} líneas")
+
+
+def _continuacion(p: "NucleoPersonaje", sesion_id: int, continua: int) -> dict:
+    """Valida que se pueda desarrollar la línea `continua` y regresa el hilo de la nueva."""
+    m = ritmo.medir(p)
+    cfg = p.paquete.biblia.config.ritmo
+    maximo = cfg.continuaciones_maximas.get(m.modo, 0)
+    if maximo == 0:
+        raise Rechazado(m.modo, f"en ritmo {m.modo} no se desarrollan temas: se responde a más personas")
+    if ritmo.pendientes_reales(p, sesion_id):
+        raise Rechazado("hay_mensajes_pendientes", "hay mensajes esperando: primero se responden")
+    ultima = ritmo.ultima_linea_del_cerebro(p, sesion_id)
+    if ultima is None or ultima["id"] != continua:
+        raise Rechazado("hilo_vencido", "solo se desarrolla la última línea que dijiste")
+    if ultima["estado"] == "pendiente":
+        raise Rechazado("hilo_no_dicho", "esa línea todavía no empieza a sonar")
+    if ultima["estado"] == "hecha" and p.reloj.ahora() - ultima["terminada_en"] > cfg.continuar_dentro_de_s * SEGUNDO:
+        raise Rechazado("hilo_vencido", f"pasaron más de {cfg.continuar_dentro_de_s} s desde esa línea")
+    hilo = de_json(ultima["payload"], {}).get("hilo") or {"raiz": continua, "n": 0}
+    if hilo["n"] >= maximo:
+        raise Rechazado("hilo_agotado", f"ya van {hilo['n']} líneas sobre lo mismo (máximo {maximo} en ritmo "
+                                        f"{m.modo}); espera al chat")
+    return {"raiz": hilo["raiz"], "n": hilo["n"] + 1, "continua_de": continua}
+
+
 def proponer(p: "NucleoPersonaje", *, texto: str, clave: str, atiende: list[int] | None = None,
              ignora: list[int] | None = None, tema_id: int | None = None, emocion: str | None = None,
-             tarjeta: str | None = None, intento: int = 1) -> int:
+             tarjeta: str | None = None, intento: int = 1, continua: int | None = None) -> int:
     biblia = p.paquete.biblia
     atiende, ignora = list(atiende or []), list(ignora or [])
     s = p.fila.sesion_activa()
@@ -213,33 +294,19 @@ def proponer(p: "NucleoPersonaje", *, texto: str, clave: str, atiende: list[int]
         if not p.db.uno("SELECT 1 FROM temas WHERE id = ? AND nivel = 'manager' AND activo_desde <= ? "
                         "AND (activo_hasta IS NULL OR activo_hasta > ?)", (tema_id, ahora, ahora)):
             raise Rechazado("tema_inactivo", "ese tema de manager no está activo")
-    else:
+    elif continua is None:
         raise Rechazado("sin_fuente", "una línea responde al chat o al tema del manager; nunca a un tema inventado")
+    hilo = None
+    if continua is not None:
+        if atiende or tema_id is not None:
+            raise Rechazado("continua_con_fuente", "una continuación desarrolla tu línea anterior; no trae mensajes")
+        hilo = _continuacion(p, s["id"], continua)
 
     emocion = emocion or biblia.emociones.por_defecto
     if emocion not in biblia.emociones.validas:
         raise Rechazado("emocion_invalida", f"«{emocion}» no es una emoción del personaje")
 
-    veredicto = p.filtro.revisar(texto)
-    if not veredicto.permitido:
-        p.salud.alarma("filtro", "info", f"el filtro de salida bloqueó una propuesta ({veredicto.motivo})")
-        raise Rechazado("filtro_salida", veredicto.motivo or "bloqueada")
-
-    salida = biblia.config.salida
-    if _MARKDOWN.search(texto) or _EMOJI.search(texto):
-        raise Rechazado("formato", "lo hablado va sin listas, markdown ni emojis")
-    if len(texto) > salida.largo_maximo and emocion not in salida.largo_libre_con:
-        raise Rechazado("larga", f"{len(texto)} caracteres (máximo {salida.largo_maximo})")
-
-    if p.db.uno("SELECT 1 FROM lineas_dichas WHERE sesion_id = ? AND huella = ?", (s["id"], huella(texto))) or \
-            p.db.uno("SELECT 1 FROM tareas WHERE sesion_id = ? AND estado IN ('pendiente','tomada','sonando') "
-                     "AND texto IS NOT NULL AND texto = ?", (s["id"], texto)):
-        raise Rechazado("repetida", "eso ya se dijo en esta sesión")
-    normal = normalizar(texto)
-    for f in p.db.todos("SELECT texto FROM lineas_dichas WHERE sesion_id = ? ORDER BY id DESC LIMIT ?",
-                        (s["id"], salida.ultimas_para_comparar)):
-        if difflib.SequenceMatcher(None, normal, normalizar(f["texto"])).ratio() >= salida.similitud_maxima:
-            raise Rechazado("repetida", f"se parece demasiado a una de las últimas {salida.ultimas_para_comparar} líneas")
+    revisar_linea(p, texto, emocion=emocion, sesion_id=s["id"])
 
     if tarjeta is not None:
         t = biblia.tarjeta(tarjeta)
@@ -254,11 +321,13 @@ def proponer(p: "NucleoPersonaje", *, texto: str, clave: str, atiende: list[int]
                 p.reloj.ahora() - usos[0]["encolada_en"] < t.frecuencia.min_entre_min * MINUTO:
             raise Rechazado("frecuencia_tarjeta", f"{tarjeta} salió hace menos de {t.frecuencia.min_entre_min} min")
 
-    fallas = _fallas_de_estilo(p, texto, s["id"], textos_atendidos)
+    fallas = fallas_de_estilo(p, texto, s["id"], textos_atendidos)
     if fallas and intento < 2:
         raise Rechazado("estilo", "; ".join(fallas))
 
     payload: dict = {"atiende": atiende, "tema_id": tema_id, "emocion": emocion, "filtro": None, "tarjeta": tarjeta}
+    if hilo:
+        payload["hilo"] = hilo
     if fallas:
         payload["fallas_estilo"] = fallas
     filtro = biblia.filtro_de(emocion)

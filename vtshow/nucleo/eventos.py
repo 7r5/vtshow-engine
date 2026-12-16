@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 from ..errores import Rechazado
 from ..recetas import elegir_frase
-from . import pedidos, saludos
+from . import pedidos, redacciones, saludos
 
 if TYPE_CHECKING:
     from .personaje import NucleoPersonaje
@@ -100,9 +100,12 @@ def _alerta(p: "NucleoPersonaje", ev: Evento, persona_id: int, interaccion_id: i
                                     variables={"nombre": nombre}, origen="alerta", payload=p.voz_de("alerta"))
     else:
         cantidad = ev.datos.get("cantidad", "")
-        texto = elegir_frase(p.paquete.frases, ev.tipo, ev.mensaje_id).format(nombre=nombre, cantidad=cantidad)
-        tarea_id = p.fila.encolar(tipo="alerta", prioridad=prioridad, origen="alerta",
-                                  clave=f"alerta-{ev.red}-{ev.mensaje_id}", texto=texto, payload=p.voz_de("alerta"))
+        variables = {"nombre": nombre, "cantidad": cantidad}
+        texto = elegir_frase(p.paquete.frases, ev.tipo, ev.mensaje_id).format(**variables)
+        tarea_id = redacciones.encolar_linea(
+            p, tipo_redaccion=ev.tipo, variables=variables, debe_incluir=[nombre], texto=texto,
+            payload=p.voz_de("alerta"), tipo="alerta", prioridad=prioridad, origen="alerta",
+            clave=f"alerta-{ev.red}-{ev.mensaje_id}")
     if interaccion_id:
         p.db.ejecutar("UPDATE interacciones SET estado_atencion = 'leido', atendida_por_tarea = ? WHERE id = ?",
                       (tarea_id, interaccion_id))

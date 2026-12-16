@@ -3,9 +3,9 @@ import pytest
 
 from vtshow.conductor import ConductorCaido
 from vtshow.nucleo.fila import LEASE_MS
-from vtshow.reloj import MINUTO, SEGUNDO
+from vtshow.reloj import SEGUNDO
 
-from conftest import Mundo, cancion_en_fila, en_vivo
+from conftest import Mundo, cancion_en_fila, en_vivo, pasar_gracia
 
 
 def pasos(p, tid):
@@ -62,6 +62,7 @@ def test_caida_entre_pasos_retoma_sin_repetir(p, reloj, mundo, n, momento):
     """Se mata al Conductor en cada paso de la canción; el siguiente retoma donde quedó."""
     en_vivo(p, reloj)
     tid = cancion_en_fila(p, reloj)
+    pasar_gracia(p, reloj)
     presentacion = p.db.valor("SELECT texto FROM pasos WHERE tarea_id = ? AND n = 1", (tid,))
     with pytest.raises(ConductorCaido):
         mundo.conductor(dueno="c1", falla=(n, momento)).ejecutar_una()
@@ -92,6 +93,7 @@ def test_conductor_por_http_contra_la_api(nucleo, p, reloj, mundo):
     cliente = TestClient(crear_app(nucleo, tokens, programar_cada_s=None))
     en_vivo(p, reloj)
     tid = cancion_en_fila(p, reloj)
+    pasar_gracia(p, reloj)
     c = Conductor(ClienteHttp("http://testserver", "pixela", token, cliente=cliente), mundo.voz, mundo.escena,
                   mundo.avatar, reloj, escena_en_vivo="EN VIVO")
     assert c.ejecutar_una()["id"] == tid

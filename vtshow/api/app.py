@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..errores import ErrorVtshow, NoAutenticado, SinPermiso
-from ..nucleo import cerebro
+from ..nucleo import cerebro, redacciones, ritmo
 from ..nucleo.app import Nucleo
 from ..nucleo.eventos import Evento, procesar
 from ..nucleo.personaje import NucleoPersonaje
@@ -73,6 +73,18 @@ class PropuestaIn(BaseModel):
     emocion: str | None = None
     tarjeta: str | None = None
     intento: int = Field(1, ge=1, le=2)
+    continua: int | None = None
+
+
+class RedaccionIn(BaseModel):
+    texto: str = Field(min_length=1, max_length=1000)
+    intento: int = Field(1, ge=1, le=2)
+
+
+class AudienciaIn(BaseModel):
+    red: str = Field(min_length=1, max_length=40)
+    espectadores: int = Field(ge=0, le=10_000_000)
+    medido_en: int | None = None
 
 
 class ComandoIn(BaseModel):
@@ -254,6 +266,11 @@ def crear_app(nucleo: Nucleo, tokens: Tokens, *, programar_cada_s: float | None 
     def evento(cuerpo: EventoIn, p: NucleoPersonaje = Depends(eventos_)):
         return procesar(p, Evento(**cuerpo.model_dump()))
 
+    @app.post(P + "/audiencia")
+    def audiencia(cuerpo: AudienciaIn, p: NucleoPersonaje = Depends(eventos_)):
+        ritmo.registrar_audiencia(p, cuerpo.red, cuerpo.espectadores, cuerpo.medido_en)
+        return {"ritmo": ritmo.medir(p).modo}
+
     @app.post(P + "/latido")
     def latido_componente(cuerpo: LatidoIn, slug: str, cred: Credencial = Depends(credencial)):
         if cred.cliente != cuerpo.componente or not ("*" in cred.personajes or slug in cred.personajes):
@@ -270,8 +287,17 @@ def crear_app(nucleo: Nucleo, tokens: Tokens, *, programar_cada_s: float | None 
     def propuesta(cuerpo: PropuestaIn, p: NucleoPersonaje = Depends(cerebro_)):
         tid = cerebro.proponer(p, texto=cuerpo.texto, clave=cuerpo.clave, atiende=cuerpo.atiende,
                                ignora=cuerpo.ignora, tema_id=cuerpo.tema_id, emocion=cuerpo.emocion,
-                               tarjeta=cuerpo.tarjeta, intento=cuerpo.intento)
+                               tarjeta=cuerpo.tarjeta, intento=cuerpo.intento, continua=cuerpo.continua)
         return {"tarea_id": tid or None}
+
+    @app.get(P + "/redacciones")
+    def ver_redacciones(espera_ms: int = 0, p: NucleoPersonaje = Depends(cerebro_)):
+        espera = min(max(espera_ms, 0), MAX_ESPERA_MS)
+        return redacciones.esperar(p, espera) if espera else redacciones.pendientes(p)
+
+    @app.post(P + "/redacciones/{redaccion_id}")
+    def redactar(redaccion_id: int, cuerpo: RedaccionIn, p: NucleoPersonaje = Depends(cerebro_)):
+        return redacciones.cumplir(p, redaccion_id, texto=cuerpo.texto, intento=cuerpo.intento)
 
     # Muse y panel: comandos ───────────────────────────────────────
     @app.post(P + "/comandos")

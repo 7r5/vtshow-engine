@@ -5,7 +5,6 @@ import pytest
 
 from vtshow.errores import InvarianteRota
 from vtshow.nucleo.anfitrion import COCINA_LEASE_MS
-from vtshow.nucleo.programador import PREFLIGHT_ANTES_MS
 from vtshow.reloj import HORA, MINUTO, SEGUNDO
 
 from conftest import chat, en_vivo

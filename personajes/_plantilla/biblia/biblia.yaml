@@ -15,3 +15,17 @@ salida:
   ultimas_para_comparar: 12
 estilo: []
 ambiente: {}
+ritmo:
+  ventana_min: 3
+  tranquilo: {mensajes_por_min: 3, espectadores: 15}
+  concurrido: {mensajes_por_min: 10, espectadores: 40}
+  continuaciones_maximas: {tranquilo: 3, normal: 1, concurrido: 0}
+  continuar_dentro_de_s: 120
+  responder_en_concurrido: 5
+  espera_maxima_s: {tranquilo: null, normal: 180, concurrido: 60}
+improvisar:
+  gracia_s: 2.5
+  saludos_en_concurrido: false
+  descripciones:
+    saludo: "saluda por su nombre a {nombres}, en una frase"
+    follow: "agradece a {nombre} el follow, en una frase corta"

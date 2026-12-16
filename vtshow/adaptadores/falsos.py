@@ -201,7 +201,9 @@ class LLMFalso:
     modo: str = "responder"
     texto_fijo: str = ""
     emocion: str | None = None
+    continuar: bool = True               # con poca gente, desarrolla lo último que dijo
     contextos_vistos: list[dict] = field(default_factory=list)
+    _n: int = 0
 
     def generar(self, contexto: dict) -> dict | None:
         self.contextos_vistos.append(json.loads(json.dumps(contexto)))
@@ -214,6 +216,22 @@ class LLMFalso:
             return {"texto": self.texto_fijo, "atiende": atiende, "tema_id": tema["id"] if tema else None,
                     "emocion": self.emocion}
         if not mensajes:
+            continuar = (contexto.get("ritmo") or {}).get("puede_continuar")
+            if self.continuar and continuar:
+                self._n += 1
+                return {"texto": f"Y otra cosa: {_frase(10_000 + self._n)}", "continua": continuar["tarea_id"],
+                        "emocion": self.emocion}
             return None
         m = mensajes[0]
         return {"texto": f"{m['nombre']}, {_frase(m['id'])}", "atiende": [m["id"]], "emocion": self.emocion}
+
+    def redactar(self, redaccion: dict) -> str:
+        """Escribe lo que pide una redacción: con sus nombres, corto y sin repetirse."""
+        self._n += 1
+        nombres = " y ".join(redaccion.get("debe_incluir") or [])
+        az = __import__("random").Random(20_000 + self._n)
+        texto = f"{nombres + ', ' if nombres else ''}{az.choice(_INICIOS)} {az.choice(_MEDIOS)} {az.choice(_FINALES)}."
+        largo = redaccion.get("largo_maximo")
+        if largo and len(texto) > largo:
+            texto = f"{nombres + ', ' if nombres else ''}{az.choice(_FINALES)}, {self._n}."
+        return texto

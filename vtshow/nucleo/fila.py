@@ -7,6 +7,12 @@ El Conductor toma una tarea con lease de 15 s y late cada 5 s. Si muere, el
 lease vence, la tarea vuelve a la fila y se retoma en el paso donde quedó.
 Cerrar una tarea es atómico: la tarea, las líneas dichas, los mensajes
 atendidos y los saludos dados se guardan juntos o no se guarda nada.
+
+Redacciones (líneas que escribe el Cerebro, ver nucleo/redacciones.py): la
+línea se pone en la tarea justo cuando la voz llega a ella; si no llegó, se
+dice el respaldo. Si lo primero que diría la mejor tarea es una redacción
+recién pedida, la fila espera unos segundos (sin tomar otra tarea en su
+lugar: el orden de prioridades no cambia) antes de rendirse al respaldo.
 """
 from __future__ import annotations
 
@@ -142,15 +148,55 @@ class Fila:
             if "solo_ordenes" in frenos:
                 filtro = " AND origen IN (" + ",".join(f"'{o}'" for o in ORIGENES_ORDENES) + ")"
             fila = self.db.uno(
-                "SELECT id FROM tareas WHERE sesion_id = ? AND estado = 'pendiente'" + filtro +
+                "SELECT id, payload, tomada_en FROM tareas WHERE sesion_id = ? AND estado = 'pendiente'" + filtro +
                 " ORDER BY prioridad, encolada_en, id LIMIT 1", (s["id"],))
             if fila is None:
+                return None
+            payload = de_json(fila["payload"], {})
+            if fila["tomada_en"] is None and self._esperando_redaccion(fila["id"], payload, ahora):
                 return None
             self.db.ejecutar(
                 "UPDATE tareas SET estado = 'tomada', lease_dueno = ?, lease_hasta = ?, tomada_en = ?, "
                 "intentos = intentos + 1 WHERE id = ?",
                 (dueno, ahora + LEASE_MS, ahora, fila["id"]))
+            if payload.get("redaccion"):
+                texto = self._usar_redaccion(payload["redaccion"], ahora)
+                if texto:
+                    self.db.ejecutar("UPDATE tareas SET texto = ? WHERE id = ?", (texto, fila["id"]))
             return self.detalle(fila["id"])
+
+    # ── redacciones ───────────────────────────────────────────────
+
+    def _esperando_redaccion(self, tarea_id: int, payload: dict, ahora: int) -> bool:
+        """¿Lo primero que dirá esta tarea es una redacción que el Cerebro aún puede entregar a tiempo?"""
+        clave = payload.get("redaccion")
+        if clave is None:
+            primero = self.db.uno("SELECT parametros FROM pasos WHERE tarea_id = ? AND tipo = 'decir' "
+                                  "ORDER BY n LIMIT 1", (tarea_id,))
+            clave = de_json(primero["parametros"], {}).get("redaccion") if primero else None
+        if clave is None:
+            return False
+        return bool(self.db.uno("SELECT 1 FROM redacciones WHERE clave = ? AND estado = 'pendiente' "
+                                "AND espera_hasta > ?", (clave, ahora)))
+
+    def _usar_redaccion(self, clave: str, ahora: int) -> str | None:
+        """La línea del Cerebro si ya llegó; si no, la redacción queda «tarde» y se dice el respaldo."""
+        r = self.db.uno("SELECT id, estado, texto FROM redacciones WHERE clave = ?", (clave,))
+        if r is None:
+            return None
+        if r["estado"] == "lista":
+            self.db.ejecutar("UPDATE redacciones SET estado = 'usada', resuelta_en = ? WHERE id = ?", (ahora, r["id"]))
+            return r["texto"]
+        if r["estado"] == "pendiente":
+            self.db.ejecutar("UPDATE redacciones SET estado = 'tarde', resuelta_en = ? WHERE id = ?", (ahora, r["id"]))
+        return None
+
+    def _obsoletas(self, ahora: int) -> int:
+        cur = self.db.ejecutar(
+            "UPDATE redacciones SET estado = 'obsoleta', resuelta_en = ? WHERE estado IN ('pendiente','lista') "
+            "AND tarea_id IN (SELECT id FROM tareas WHERE estado IN "
+            "('hecha','fallida','caducada','cancelada','interrumpida'))", (ahora,))
+        return cur.rowcount
 
     def tomar_esperando(self, dueno: str, espera_ms: int) -> dict | None:
         """Long-poll: espera hasta `espera_ms` a que haya algo que tomar (reloj real)."""
@@ -235,6 +281,11 @@ class Fila:
                     "WHERE tarea_id = ? AND n = ?", (ahora, tarea_id, n))
                 if p["tipo"] == "saludar_llegados":
                     self._preparar_saludo_de_llegados(tarea, n)
+                if p["tipo"] == "decir" and p["parametros"].get("redaccion"):
+                    texto = self._usar_redaccion(p["parametros"]["redaccion"], ahora)
+                    if texto:
+                        self.db.ejecutar("UPDATE pasos SET texto = ? WHERE tarea_id = ? AND n = ?",
+                                         (texto, tarea_id, n))
             return self._paso(tarea_id, n)
 
     def _preparar_saludo_de_llegados(self, tarea: dict, n: int) -> None:
@@ -296,6 +347,7 @@ class Fila:
                 "UPDATE tareas SET estado = 'fallida', error = ?, terminada_en = ? WHERE id = ?",
                 (f"paso {n}: {error}", ahora, tarea_id))
             self.salud.alarma("fila", "critica", f"la tarea {tarea_id} falló en el paso {n}: {error}")
+            self._obsoletas(ahora)
         self.avisador.notificar()
         return self.detalle(tarea_id)
 
@@ -331,10 +383,16 @@ class Fila:
             seguimiento = payload.get("seguimiento")
             if seguimiento:
                 # Se encola al terminar, así lo urgente que llegó durante la tarea va primero.
-                self.encolar(tipo="seccion", prioridad=PRIORIDAD_SEGUIMIENTO, origen="receta",
-                             clave=f"{tarea['clave_idempotencia']}-sigue", receta=seguimiento["receta"],
-                             pasos=[PasoDef(**d) for d in seguimiento["pasos"]], sesion_id=tarea["sesion_id"],
-                             payload={"sigue_de": tarea_id}, caduca_en=ahora + CADUCIDAD_SEGUIMIENTO_MS)
+                sigue = self.encolar(tipo="seccion", prioridad=PRIORIDAD_SEGUIMIENTO, origen="receta",
+                                     clave=f"{tarea['clave_idempotencia']}-sigue", receta=seguimiento["receta"],
+                                     pasos=[PasoDef(**d) for d in seguimiento["pasos"]], sesion_id=tarea["sesion_id"],
+                                     payload={"sigue_de": tarea_id}, caduca_en=ahora + CADUCIDAD_SEGUIMIENTO_MS)
+                # Sus redacciones (pedidas al encolar la canción) ahora las dirá la tarea que sigue.
+                for d in seguimiento["pasos"]:
+                    clave = d.get("parametros", {}).get("redaccion")
+                    if clave:
+                        self.db.ejecutar("UPDATE redacciones SET tarea_id = ? WHERE clave = ?", (sigue, clave))
+            self._obsoletas(ahora)
         self.salud.latido("conductor", f"terminó {tarea_id}")
         self.avisador.notificar()
         return self.detalle(tarea_id)
@@ -346,6 +404,7 @@ class Fila:
             self.db.ejecutar("UPDATE tareas SET estado = 'fallida', error = ?, terminada_en = ? WHERE id = ?",
                              (error, ahora, tarea_id))
             self.salud.alarma("fila", "critica", f"la tarea {tarea_id} falló: {error}")
+            self._obsoletas(ahora)
         self.avisador.notificar()
         return self.detalle(tarea_id)
 
@@ -364,6 +423,7 @@ class Fila:
             "UPDATE tareas SET estado = 'interrumpida', error = ?, terminada_en = ? "
             "WHERE id = ? AND estado IN ('tomada','sonando')", (motivo, ahora, tarea_id))
         if cur.rowcount:
+            self._obsoletas(ahora)
             self.avisador.notificar()
         return bool(cur.rowcount)
 
@@ -383,6 +443,8 @@ class Fila:
         cur = self.db.ejecutar(
             "UPDATE tareas SET estado = 'cancelada', error = ?, terminada_en = ? WHERE " + " AND ".join(condiciones),
             (motivo, self.reloj.ahora(), *params))
+        if cur.rowcount:
+            self._obsoletas(self.reloj.ahora())
         return cur.rowcount
 
     def _caducar(self, sesion_id: int, ahora: int) -> int:
@@ -394,6 +456,8 @@ class Fila:
             # Quien esperaba un saludo que caducó queda libre para el siguiente saludo.
             self.db.ejecutar("UPDATE llegadas SET saludo_tarea_id = NULL WHERE saludo_tarea_id = ? "
                              "AND saludada_en IS NULL", (tid,))
+        if vencidas:
+            self._obsoletas(ahora)
         return len(vencidas)
 
     def recuperar(self) -> int:
@@ -419,6 +483,7 @@ class Fila:
             s = self.sesion_con_voz()
             if s:
                 cambios += self._caducar(s["id"], ahora)
+            self._obsoletas(ahora)
         if cambios:
             self.avisador.notificar()
         return cambios

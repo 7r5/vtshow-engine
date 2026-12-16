@@ -18,7 +18,7 @@ from .adaptadores.falsos import AvatarFalso, EscenaFalsa, LLMFalso, VozFalsa
 from .conductor import ClienteLocal, Conductor
 from .db import de_json
 from .errores import Rechazado
-from .nucleo import cerebro
+from .nucleo import cerebro, redacciones, ritmo
 from .nucleo.app import Nucleo
 from .nucleo.eventos import Evento, procesar
 from .reloj import HORA, MINUTO, SEGUNDO, RelojFalso
@@ -39,6 +39,7 @@ class Escenario:
     canario: str | None = None
     ingesta_cae_en_ms: int | None = None
     encargos_cierre: list[str] = field(default_factory=list)
+    cerebro_caido: bool = False          # sin Cerebro, todo sale con frases de respaldo
 
 
 @dataclass
@@ -75,6 +76,7 @@ class Simulacion:
         self._fin_trabajo = 0
         self._latido_cocina = 0
         self._n_cerebro = 0
+        self.continuaciones = 0
         self._ingesta_viva = True
         self.inicio = self.fin = 0
 
@@ -88,6 +90,8 @@ class Simulacion:
         self.n.anfitrion.programar_turno(self.p.slug, self.inicio, self.fin)
         self.reloj.cada(2 * SEGUNDO, self.n.programador.tick)
         self.reloj.cada(3 * SEGUNDO, self._cerebro)
+        self.reloj.cada(1 * SEGUNDO, self._redactor)
+        self.reloj.cada(MINUTO, self._audiencia)
         self.reloj.cada(2 * SEGUNDO, self._cocina)
         self.reloj.cada(30 * SEGUNDO, self._latido_ingesta)
         if self.e.ingesta_cae_en_ms is not None:
@@ -191,7 +195,10 @@ class Simulacion:
                 cerebro.proponer(self.p, texto=propuesta["texto"], atiende=propuesta.get("atiende"),
                                  tema_id=propuesta.get("tema_id"), emocion=propuesta.get("emocion"),
                                  tarjeta=propuesta.get("tarjeta"), intento=intento,
+                                 continua=propuesta.get("continua"),
                                  clave=f"cerebro-{s['id']}-{self._n_cerebro}")
+                if propuesta.get("continua"):
+                    self.continuaciones += 1
                 return
             except Rechazado as e:
                 self.rechazos[e.codigo] += 1
@@ -200,6 +207,26 @@ class Simulacion:
         if propuesta.get("atiende"):  # no se queda atorado en el mismo mensaje
             cerebro.proponer(self.p, texto="", ignora=propuesta["atiende"],
                              clave=f"cerebro-ign-{s['id']}-{self._n_cerebro}")
+
+    def _redactor(self) -> None:
+        """El mismo Cerebro, escribiendo lo que piden las recetas (presentaciones, agradecimientos, saludos)."""
+        if self.e.cerebro_caido:
+            return
+        for r in redacciones.pendientes(self.p):
+            for intento in (1, 2):
+                try:
+                    redacciones.cumplir(self.p, r["id"], texto=self.llm.redactar(r), intento=intento)
+                    break
+                except Rechazado as e:
+                    self.rechazos[f"redaccion:{e.codigo}"] += 1
+                    if e.codigo != "estilo":
+                        break
+
+    def _audiencia(self) -> None:
+        s = self.p.fila.sesion_activa()
+        if s and s["estado"] == "en_vivo" and self._ingesta_viva:
+            gente = self.p.db.valor("SELECT COUNT(*) FROM llegadas WHERE sesion_id = ?", (s["id"],))
+            ritmo.registrar_audiencia(self.p, "twitch", gente)
 
     def _cocina(self) -> None:
         ahora = self.reloj.ahora()
@@ -281,7 +308,9 @@ class Simulacion:
                        and h["terminada_en"] <= t["tomada_en"]]
             liberada = max([t["encolada_en"], *previas])
             esperas_sub.append(t["tomada_en"] - liberada)
-        if any(e > 2 * SEGUNDO for e in esperas_sub):
+        # La voz espera unos segundos a que el Cerebro escriba el agradecimiento; nunca más que eso.
+        tope_sub = 2 * SEGUNDO + redacciones.gracia_ms(self.p)
+        if any(e > tope_sub for e in esperas_sub):
             problemas.append(f"una sub esperó {max(esperas_sub)} ms con la voz libre")
 
         # Nada caducado se dijo; nada se encimó.
@@ -335,6 +364,11 @@ class Simulacion:
             "canciones_cantadas": len(cantadas),
             "cocina_concurrencia_max": self.cocina_concurrencia_max,
             "rechazos_cerebro": dict(self.rechazos),
+            "redacciones": dict(Counter(f["estado"] for f in db.todos(
+                "SELECT r.estado FROM redacciones r JOIN tareas t ON t.id = r.tarea_id WHERE t.sesion_id = ?", (sid,)))),
+            "continuaciones": self.continuaciones,
+            "mensajes_dejados_ir": db.valor("SELECT COUNT(*) FROM interacciones WHERE sesion_id = ? "
+                                            "AND estado_atencion = 'ignorado'", (sid,)),
             "mensajes_atendidos": db.valor("SELECT COUNT(*) FROM interacciones WHERE sesion_id = ? "
                                            "AND estado_atencion = 'atendido'", (sid,)),
             "resumen": de_json(db.valor("SELECT contenido FROM resumenes_sesion WHERE sesion_id = ?", (sid,))),

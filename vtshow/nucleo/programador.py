@@ -6,7 +6,8 @@ Cada `tick()` (cada 2 s en producción):
 2. Genera los turnos de la semana desde el horario de cada personaje.
 3. 10 min antes de cada turno: si hay autorización vigente del manager,
    abre la sesión y corre el preflight; si no, alarma y no abre.
-4. A la hora de inicio: al aire (apertura + canciones listas).
+4. A la hora de inicio: al aire (apertura + canciones listas). Al aire, deja
+   ir los mensajes que esperaron más de lo que permite el ritmo (ritmo.py).
 5. A la hora de fin: cierre (canciones «al cierre», encargos, despedida).
 6. Cuando termina el cierre: sesión terminada y resumen post-stream.
 """
@@ -17,7 +18,7 @@ from typing import TYPE_CHECKING, Callable
 
 from ..errores import InvarianteRota, Rechazado
 from ..reloj import MINUTO, SEGUNDO
-from . import pedidos
+from . import pedidos, ritmo
 
 if TYPE_CHECKING:
     from .app import Nucleo
@@ -135,6 +136,7 @@ class Programador:
             self._al_aire(p, s)
         elif s["estado"] == "en_vivo":
             p.salud.revisar(self.umbrales)
+            ritmo.depurar(p)
             if ahora >= s["fin_programado"]:
                 self.iniciar_cierre(p, s["id"])
         elif s["estado"] == "cierre":
@@ -194,6 +196,12 @@ class Programador:
             "mensajes": cuenta("SELECT COUNT(*) FROM interacciones WHERE sesion_id = ? AND tipo = 'chat'"),
             "mensajes_atendidos": cuenta("SELECT COUNT(*) FROM interacciones WHERE sesion_id = ? "
                                          "AND estado_atencion = 'atendido'"),
+            "mensajes_sin_responder": cuenta("SELECT COUNT(*) FROM interacciones WHERE sesion_id = ? "
+                                             "AND tipo = 'chat' AND estado_atencion = 'ignorado'"),
+            "lineas_improvisadas": cuenta("SELECT COUNT(*) FROM redacciones r JOIN tareas t ON t.id = r.tarea_id "
+                                          "WHERE t.sesion_id = ? AND r.estado = 'usada'"),
+            "lineas_con_respaldo": cuenta("SELECT COUNT(*) FROM redacciones r JOIN tareas t ON t.id = r.tarea_id "
+                                          "WHERE t.sesion_id = ? AND r.estado = 'tarde'"),
             "subs": cuenta("SELECT COUNT(*) FROM interacciones WHERE sesion_id = ? AND tipo = 'sub'"),
             "canciones_cantadas": cuenta("SELECT COUNT(*) FROM tareas WHERE sesion_id = ? AND tipo = 'cancion' "
                                          "AND estado = 'hecha'"),

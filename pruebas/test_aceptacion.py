@@ -1,5 +1,4 @@
 """Pruebas de aceptación del hito 1: shows completos simulados, salud, respaldos y migraciones."""
-import shutil
 
 import pytest
 

@@ -3,7 +3,6 @@ import threading
 import time
 
 import pytest
-import yaml
 from fastapi.testclient import TestClient
 
 from vtshow.api.app import crear_app

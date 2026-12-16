@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 from ..errores import InvarianteRota, NoEncontrado
 from ..recetas import elegir_frase
 from ..reloj import MINUTO
+from . import redacciones
 
 if TYPE_CHECKING:
     from .personaje import NucleoPersonaje
@@ -59,8 +60,12 @@ def _decir(p: "NucleoPersonaje", clave_frase: str, clave_tarea: str, interaccion
     if sesion is None:
         return None
     texto = elegir_frase(p.paquete.frases, clave_frase, clave_tarea).format(**variables)
-    tarea_id = p.fila.encolar(tipo="linea", prioridad=2, origen="sistema", clave=clave_tarea, texto=texto,
-                              caduca_en=p.reloj.ahora() + CADUCIDAD_ACUSE_MS, payload=p.voz_de("sistema"))
+    nombre = variables.get("nombre")
+    tarea_id = redacciones.encolar_linea(
+        p, tipo_redaccion=clave_frase, variables=variables,
+        debe_incluir=[nombre] if nombre and nombre not in ("todos", "el chat") else [], texto=texto,
+        payload=p.voz_de("sistema"), tipo="linea", prioridad=2, origen="sistema", clave=clave_tarea,
+        caduca_en=p.reloj.ahora() + CADUCIDAD_ACUSE_MS)
     if interaccion_id:
         p.db.ejecutar("UPDATE interacciones SET estado_atencion = 'leido', atendida_por_tarea = ? WHERE id = ?",
                       (tarea_id, interaccion_id))

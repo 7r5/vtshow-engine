@@ -5,7 +5,7 @@ from vtshow.errores import InvarianteRota
 from vtshow.nucleo.fila import LEASE_MS
 from vtshow.reloj import MINUTO, SEGUNDO
 
-from conftest import chat, en_vivo
+from conftest import chat, en_vivo, pasar_gracia
 
 
 def linea(p, clave, prioridad=5, origen="cerebro", **kw):
@@ -109,6 +109,8 @@ def test_cerrar_guarda_todo_junto(p, reloj):
     """Línea dicha, mensaje atendido y saludo dado: en la misma transacción."""
     en_vivo(p, reloj)
     chat(p, "ana", "hola")
+    assert p.fila.tomar("c") is None, "con la voz libre, espera unos segundos la redacción del saludo"
+    pasar_gracia(p, reloj)
     saludo = p.fila.tomar("c")
     assert saludo["tipo"] == "saludo"
     p.fila.terminar(saludo["id"], "c")
@@ -120,6 +122,7 @@ def test_si_el_cierre_falla_no_se_guarda_nada(p, reloj, mundo):
     en_vivo(p, reloj)
     from conftest import cancion_en_fila
     tid = cancion_en_fila(p, reloj)
+    pasar_gracia(p, reloj)
     t = p.fila.tomar("c")
     assert t["id"] == tid
     p.fila.marcar_sonando(tid, "c")

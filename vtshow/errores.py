@@ -61,6 +61,8 @@ _MAPA: list[tuple[str, str]] = [
     ("receta: no se puede cerrar", "tarea_con_pasos_pendientes"),
     ("privacidad:", "fuente_privada"),
     ("cumpleanos es inmutable", "cumpleanos_inmutable"),
+    ("redaccion cerrada", "redaccion_cerrada"),
+    ("redacciones.clave", "redaccion_duplicada"),
     ("FOREIGN KEY constraint failed", "referencia_invalida"),
 ]
 

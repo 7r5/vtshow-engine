@@ -76,14 +76,42 @@ class Mundo:
                          escena_en_vivo=self.en_vivo, **kw)
 
     def vaciar(self, maximo: int = 200) -> list[dict]:
+        """Corre el Conductor hasta que la fila quede vacía.
+
+        Como el de verdad, si la fila está esperando una redacción del Cerebro
+        (unos segundos, con la voz libre), sigue sondeando hasta que llega o suena
+        el respaldo.
+        """
         hechas = []
         c = self.conductor()
         for _ in range(maximo):
             t = c.ejecutar_una()
             if t is None:
-                break
+                espera = self.p.db.valor("SELECT MIN(espera_hasta) FROM redacciones WHERE estado = 'pendiente' "
+                                         "AND espera_hasta > ?", (self.reloj.ahora(),))
+                if espera is None or not self.p.db.uno("SELECT 1 FROM tareas WHERE estado = 'pendiente'"):
+                    break
+                self.reloj.dormir(min(espera - self.reloj.ahora(), 500))
+                continue
             hechas.append(t)
         return hechas
+
+    def con_cerebro(self, escribir=None, cada_ms: int = 500) -> list[dict]:
+        """Un Cerebro falso que entrega cada redacción pendiente; regresa la lista de lo que escribió."""
+        from vtshow.errores import Rechazado
+        from vtshow.nucleo import redacciones
+        escritas: list[dict] = []
+        escribir = escribir or (lambda r: f"{' y '.join(r['debe_incluir']) or 'Chat'}, {r['descripcion'][:60]}.")
+
+        def turno():
+            for r in redacciones.pendientes(self.p):
+                try:
+                    redacciones.cumplir(self.p, r["id"], texto=escribir(r), intento=2)
+                    escritas.append(r)
+                except Rechazado:
+                    pass
+        self.reloj.cada(cada_ms, turno)
+        return escritas
 
 
 @pytest.fixture
@@ -94,6 +122,12 @@ def mundo(p, reloj) -> Mundo:
 def chat(p, usuario: str, texto: str, red: str = "twitch", mid: str | None = None, uid: str | None = None) -> dict:
     chat.n = getattr(chat, "n", 0) + 1
     return procesar(p, Evento(red, "chat", mid or f"{red}-{chat.n}", uid or f"{red}-{usuario}", usuario, texto=texto))
+
+
+def pasar_gracia(p, reloj) -> None:
+    """Nadie escribió las redacciones: pasa la espera y la voz usará las frases de respaldo."""
+    from vtshow.nucleo import redacciones
+    reloj.avanzar(redacciones.gracia_ms(p) + 1)
 
 
 def cancion_en_fila(p, reloj, titulo: str = "Prueba", duracion_ms: int = 3 * MINUTO) -> int:
