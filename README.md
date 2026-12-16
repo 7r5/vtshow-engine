@@ -28,6 +28,7 @@ falsos. No toca el sistema que hoy transmite.
 | Relleno, plantillas, slang, tercera pregunta seguida, chiste en ambiente serio: se regenera una vez | `proponer(intento=…)` | `test_biblia.py` |
 | Frecuencias por tarjeta y candado de filtros de voz en código, no en palabras | `proponer()` | `test_biblia.py` |
 | Bits y follows son eventos que se agradecen por nombre; los emotes no son texto | `eventos.py` | `test_biblia.py` |
+| Saludo sonidero: la música baja al 70 % cuando habla y sube al terminar, verificado; si algo falla se apaga y regresa a EN VIVO | receta `sonidero.md` + Conductor | `test_sonidero.py` |
 | El motor no conoce a ningún personaje | — | `test_el_motor_no_menciona_a_ningun_personaje` |
 
 ## Estructura

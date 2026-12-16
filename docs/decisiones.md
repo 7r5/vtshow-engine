@@ -35,6 +35,25 @@ API y hitos 1–2», y por qué.
 | Transparencia técnica | `limites.yaml` solo bloquea los nombres internos del proveedor y del modelo | La Biblia §3.1 permite hablar de LLM, agentes y cómo se hacen sus canciones |
 | Bits y follows | Bits = alerta TOP 0 con su cantidad; follow = alerta de prioridad 3 | «Los cheers son un evento, no un mensaje» |
 
+## Saludo sonidero (2026-12-16)
+
+La receta `personajes/pixela/recetas/sonidero.md` sigue lo que describió el manager:
+la música entra, sube al máximo en 3 s y se queda un rato; en cada tramo baja al
+70 %, Pixela habla, y al terminar la música vuelve a subir y se queda un ratito.
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| Pasos nuevos | `musica`, `volumen: 70% en 1s`, `detener_musica` (migración 0004 reconstruye `pasos` con el nuevo CHECK) | Mezclar en vivo necesita controlar el volumen, y cada cambio se verifica leyendo el volumen real |
+| Tramos | `repetir: tramo en tramos` con pasos de guion debajo; el comando `saludo_sonidero` hace un tramo por párrafo | «Y así»: el patrón bajar–hablar–subir se repite por cada parte del saludo |
+| Voz | Los tramos van con `[voz: sonidera]` (grave con eco); el anuncio previo va con su voz normal | Lo pidió el manager el 2026-12-12 (auditoría §1.5.4) y así lo hacía el Director |
+| Candado | El sonidero cuenta como línea con filtro: una voz robótica justo después se degrada | Igual que el candado del Director |
+| Si algo falla | Se apaga la música y se regresa a EN VIVO, con alarma | Nunca dejar una pista colgada al aire |
+| Una caída a media mezcla | La pista no vuelve a empezar y ningún tramo se repite | El Conductor pregunta al mundo real antes de repetir |
+
+**Supuestos por confirmar:** «un rato» = 4 s y «un ratito» = 3 s; la bajada al 70 %
+y la subida tardan 1 s cada una; al final la música baja a 0 en 3 s; la pista se
+llama `sonidero-fondo.mp3`; los tramos usan la voz de sonidera.
+
 ### Contradicciones encontradas (pendientes de decisión del manager)
 
 1. **Quién es 7r5.** `canon_core.md` dice que 7r5 es su *moderador*, anónimo, y que si preguntan quién la creó desvíe; el documento de la Biblia (§3.1) dice que si preguntan por su creador o manager dice «7r5» abiertamente. La personalidad pública manda, pero no está en el repo.

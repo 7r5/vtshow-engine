@@ -65,7 +65,8 @@ class EscenaFalsa:
     """OBS simulado. `rebeldes` = cuántas veces ignora el cambio a cada escena."""
 
     def __init__(self, reloj: Reloj, inicial: str = "ESPERA", duraciones_ms: dict[str, int] | None = None,
-                 rebeldes: dict[str, int] | None = None, duracion_por_defecto_ms: int = 180_000):
+                 rebeldes: dict[str, int] | None = None, duracion_por_defecto_ms: int = 180_000,
+                 volumen_rebelde: bool = False):
         self.reloj = reloj
         self._actual = inicial
         self.duraciones = duraciones_ms or {}
@@ -75,6 +76,11 @@ class EscenaFalsa:
         self._medios: dict[str, tuple[int, int, bool]] = {}
         self._reproducciones: dict[str, int] = {}
         self._efectos: dict[str, str] = {}
+        self.volumen_rebelde = volumen_rebelde
+        self._musica: dict | None = None
+        self.musicas_iniciadas: list[tuple[int, str, str]] = []
+        self._rampa = (0.0, 0.0, 0, 0)       # desde, hacia, inicio, ms
+        self.historial_volumen: list[tuple[int, float, int]] = []
 
     def cambiar(self, nombre: str) -> None:
         if self.rebeldes.get(nombre, 0) > 0:
@@ -111,6 +117,48 @@ class EscenaFalsa:
 
     def efecto_lanzado(self, clave: str) -> bool:
         return clave in self._efectos
+
+    # ── música y volumen ──
+    def musica_iniciar(self, clave: str, archivo: str, nivel: float) -> None:
+        ahora = self.reloj.ahora()
+        self._musica = {"clave": clave, "archivo": archivo, "inicio": ahora}
+        self.musicas_iniciadas.append((ahora, clave, archivo))
+        self._rampa = (nivel, nivel, ahora, 0)
+
+    def musica_estado(self, clave: str) -> str:
+        if self._musica and self._musica["clave"] == clave:
+            return "reproduciendo"
+        return "terminado" if any(c == clave for _, c, _ in self.musicas_iniciadas) else "desconocido"
+
+    def musica_activa(self) -> bool:
+        return self._musica is not None
+
+    def volumen(self, nivel: float, ms: int) -> None:
+        if self.volumen_rebelde or self._musica is None:
+            return
+        ahora = self.reloj.ahora()
+        self._rampa = (self.volumen_actual() or 0.0, nivel, ahora, ms)
+        self.historial_volumen.append((ahora, nivel, ms))
+
+    def volumen_actual(self) -> float | None:
+        if self._musica is None:
+            return None
+        desde, hacia, inicio, ms = self._rampa
+        if ms <= 0:
+            return hacia
+        avance = min(max((self.reloj.ahora() - inicio) / ms, 0.0), 1.0)
+        return desde + (hacia - desde) * avance
+
+    def volumen_en(self, momento: int) -> float | None:
+        """Volumen objetivo vigente en un instante pasado (para revisar la mezcla en pruebas)."""
+        nivel = None
+        for t, hacia, ms in self.historial_volumen:
+            if t + ms <= momento:
+                nivel = hacia
+        return nivel
+
+    def musica_detener(self) -> None:
+        self._musica = None
 
     def veces_reproducido(self, clave: str) -> int:
         return self._reproducciones.get(clave, 0)

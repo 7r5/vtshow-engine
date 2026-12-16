@@ -49,6 +49,25 @@ class Escena(Protocol):
     def efecto_lanzado(self, clave: str) -> bool:
         ...
 
+    # Música de fondo (saludo sonidero y otras mezclas en vivo).
+    def musica_iniciar(self, clave: str, archivo: str, nivel: float) -> None:
+        ...
+
+    def musica_estado(self, clave: str) -> EstadoMedio:
+        ...
+
+    def musica_activa(self) -> bool:
+        ...
+
+    def volumen(self, nivel: float, ms: int) -> None:
+        """Lleva la música a `nivel` (0 a 1) en `ms`, en rampa."""
+
+    def volumen_actual(self) -> float | None:
+        """El volumen leído del estado real, no el último pedido."""
+
+    def musica_detener(self) -> None:
+        ...
+
 
 class Avatar(Protocol):
     def expresion(self, nombre: str) -> None:

@@ -79,9 +79,21 @@ class NucleoPersonaje:
             raise NoEncontrado("receta", f"el personaje no tiene la receta «{nombre}»")
         pasos = materializar(receta, frases=self.paquete.frases, variables=variables, semilla=clave,
                              escenas=self.paquete.escenas, pendientes_cierre=pendientes)
+        biblia = self.paquete.biblia
+        filtro_de_la_tarea = None
         for p in pasos:
             if p.texto and not self.filtro.permite(p.texto):
                 raise InvarianteRota("filtro_salida", f"un paso de «{nombre}» no pasa el filtro de salida")
+            emocion = p.parametros.get("emocion")
+            if emocion:
+                if emocion not in biblia.emociones.validas:
+                    raise InvarianteRota("emocion_invalida", f"«{emocion}» no es una emoción del personaje")
+                filtro = biblia.filtro_de(emocion)
+                if filtro:
+                    p.parametros["filtro"] = filtro_de_la_tarea = filtro.filtro
+        if filtro_de_la_tarea:
+            # Una receta con voz de filtro cuenta para el candado de filtros de voz.
+            payload = {**(payload or {}), "filtro": filtro_de_la_tarea}
         return self.fila.encolar(tipo=tipo, prioridad=prioridad, origen=origen, clave=clave, receta=nombre,
                                  pasos=pasos, cancion_id=cancion_id, payload=payload, caduca_en=caduca_en,
                                  sesion_id=sesion_id)

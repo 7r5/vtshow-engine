@@ -10,6 +10,7 @@ confirmación explícita; la base no deja ejecutarlo sin ella.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from typing import TYPE_CHECKING, Any, Callable
@@ -222,6 +223,30 @@ def saltar_cancion(p, args, cid):
     return {"cancelada": pendiente["id"]}
 
 
+MAX_TRAMOS = 8
+
+
+def saludo_sonidero(p, args, cid):
+    """Un tramo por cada párrafo del saludo (o una lista en «tramos»)."""
+    para = _texto(args, "para")
+    tramos = args.get("tramos")
+    if tramos is None:
+        tramos = [t.strip() for t in re.split(r"\n\s*\n", _texto(args, "texto")) if t.strip()]
+    if not isinstance(tramos, list) or not tramos or not all(isinstance(t, str) and t.strip() for t in tramos):
+        raise Rechazado("argumento_invalido", "«tramos» es una lista de textos, o «texto» con párrafos")
+    if len(tramos) > MAX_TRAMOS:
+        raise Rechazado("argumento_invalido", f"máximo {MAX_TRAMOS} tramos por saludo")
+    for texto in [para, *tramos]:
+        _filtrar(p, texto)
+    if "sonidero" not in p.paquete.recetas:
+        raise Rechazado("sin_receta", "el personaje no tiene la receta «sonidero»")
+    _sesion(p)
+    tid = p.encolar_receta("sonidero", tipo="seccion", prioridad=3, clave=f"cmd-{cid}", origen="manager",
+                           variables={"nombre": para, "tramos": [t.strip() for t in tramos]},
+                           payload={"comando": "saludo_sonidero", "para": para})
+    return {"tarea_id": tid, "tramos": len(tramos)}
+
+
 def agregar_a_cierre(p, args, cid):
     texto = _texto(args)
     _filtrar(p, texto)
@@ -336,6 +361,7 @@ CATALOGO: dict[str, Comando] = {c.nombre: c for c in [
     Comando("pedir_cancion", "bajo", "produce esta canción y mándala", pedir_cancion),
     Comando("saltar_cancion", "medio", "brinca esa canción", saltar_cancion),
     Comando("agregar_a_cierre", "bajo", "al despedirte di…", agregar_a_cierre),
+    Comando("saludo_sonidero", "bajo", "manda un saludo sonidero para…", saludo_sonidero),
     Comando("reprogramar_inicio", "medio", "retrasa el stream hasta…", reprogramar_inicio),
     Comando("poner_tema", "bajo", "hoy habla de…", poner_tema),
     Comando("quitar_tema", "bajo", "quita el tema", quitar_tema),

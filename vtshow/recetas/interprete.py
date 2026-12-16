@@ -8,13 +8,22 @@ Formato (una lista numerada; todo lo demás es comentario libre):
     2. escena: CANTO
     3. reproducir_medio: {archivo}
     4. expresion: feliz
-    5. celebracion
+    5. celebracion (opcional)
     6. escena: EN_VIVO
     7. decir: @comentario_cancion (opcional)
 
+Pasos:
+
 - `decir: @clave` toma una frase de frases.yaml; `decir: "texto {variable}"`
   usa el texto literal. En ambos casos el texto queda ESCRITO al encolar:
-  ningún paso le pide al LLM que lo invente en vivo.
+  ningún paso le pide al LLM que lo invente en vivo. `[voz: sonidera]` al
+  final lo dice con esa emoción y su filtro de voz.
+- `musica: pista.mp3` arranca la música de fondo en 0 % (o `al 50%`).
+- `volumen: 70% en 1s` lleva la música a ese nivel en esa duración; el paso
+  queda hecho cuando el volumen real leído coincide.
+- `detener_musica` la apaga.
+- `repetir: tramo en tramos` repite los pasos de la lista con guiones que va
+  debajo (con sangría), una vez por cada elemento de `tramos`.
 - `(opcional)` al final permite saltar el paso si no se logra.
 - `pendientes_cierre` se expande en un `decir` por cada encargo de la despedida.
 - `saludar_llegados` dice los nombres de quienes llegaron y no tienen saludo.
@@ -29,14 +38,19 @@ from pathlib import Path
 
 TIPOS = {
     "decir", "esperar_fin_audio", "escena", "reproducir_medio", "expresion",
-    "celebracion", "saludar_llegados", "pausa",
+    "celebracion", "saludar_llegados", "pausa", "musica", "volumen", "detener_musica",
 }
-DIRECTIVAS = {"pendientes_cierre"}
-CON_ARGUMENTO = {"decir", "escena", "reproducir_medio", "expresion", "pausa"}
+DIRECTIVAS = {"pendientes_cierre", "repetir"}
+CON_ARGUMENTO = {"decir", "escena", "reproducir_medio", "expresion", "pausa", "musica", "volumen", "repetir"}
 
 _ITEM = re.compile(r"^\s*(\d+)[.)]\s+(.*?)\s*$")
+_SUBITEM = re.compile(r"^\s{2,}[-*]\s+(.*?)\s*$")
 _OPCIONAL = re.compile(r"\s*\((opcional)\)\s*$", re.IGNORECASE)
+_VOZ = re.compile(r"\s*\[voz:\s*([a-z0-9_]+)\]\s*$", re.IGNORECASE)
 _DURACION = re.compile(r"^(\d+(?:\.\d+)?)\s*(ms|s)$")
+_VOLUMEN = re.compile(r"^(\d{1,3})\s*%(?:\s+en\s+(\d+(?:\.\d+)?\s*(?:ms|s)))?$")
+_MUSICA = re.compile(r"^(.+?)(?:\s+al\s+(\d{1,3})\s*%)?$")
+_REPETIR = re.compile(r"^([a-z_][a-z0-9_]*)\s+en\s+([a-z_][a-z0-9_]*)$")
 
 
 class RecetaInvalida(ValueError):
@@ -50,6 +64,8 @@ class PasoReceta:
     argumento: str | None
     obligatorio: bool
     linea: int
+    voz: str | None = None
+    subpasos: tuple["PasoReceta", ...] = ()
 
 
 @dataclass(frozen=True)
@@ -57,6 +73,11 @@ class Receta:
     nombre: str
     titulo: str
     pasos: tuple[PasoReceta, ...]
+
+    def todos_los_pasos(self):
+        for p in self.pasos:
+            yield p
+            yield from p.subpasos
 
 
 @dataclass
@@ -69,38 +90,80 @@ class PasoDef:
     max_intentos: int = 3
 
 
+def _ms(texto: str) -> int:
+    m = _DURACION.match(texto.replace(" ", ""))
+    assert m
+    valor, unidad = float(m.group(1)), m.group(2)
+    return int(valor * (1000 if unidad == "s" else 1))
+
+
+def _cuerpo(cuerpo: str, linea: int, donde: str, dentro_de_repetir: bool = False) -> PasoReceta:
+    obligatorio, voz = True, None
+    for _ in range(2):  # «(opcional)» y «[voz: …]» van al final, en cualquier orden
+        mo = _OPCIONAL.search(cuerpo)
+        if mo:
+            obligatorio, cuerpo = False, cuerpo[: mo.start()].rstrip()
+        mv = _VOZ.search(cuerpo)
+        if mv:
+            voz, cuerpo = mv.group(1).lower(), cuerpo[: mv.start()].rstrip()
+    if ":" in cuerpo:
+        tipo, argumento = cuerpo.split(":", 1)
+        tipo, argumento = tipo.strip().lower(), argumento.strip()
+    else:
+        tipo, argumento = cuerpo.strip().lower(), None
+    if tipo not in TIPOS | DIRECTIVAS:
+        raise RecetaInvalida(f"{donde}: tipo de paso desconocido «{tipo}»")
+    if dentro_de_repetir and tipo in DIRECTIVAS:
+        raise RecetaInvalida(f"{donde}: «{tipo}» no puede ir dentro de un «repetir»")
+    if tipo in CON_ARGUMENTO and not argumento:
+        raise RecetaInvalida(f"{donde}: «{tipo}» necesita un argumento")
+    if voz and tipo != "decir":
+        raise RecetaInvalida(f"{donde}: [voz: …] solo aplica a «decir»")
+    if tipo == "pausa" and not _DURACION.match((argumento or "").replace(" ", "")):
+        raise RecetaInvalida(f"{donde}: la pausa se escribe como «2s» o «500ms»")
+    if tipo == "volumen":
+        m = _VOLUMEN.match(argumento or "")
+        if not m or int(m.group(1)) > 100:
+            raise RecetaInvalida(f"{donde}: el volumen se escribe como «70%» o «70% en 1s» (0 a 100)")
+    if tipo == "musica":
+        m = _MUSICA.match(argumento or "")
+        if m and m.group(2) and int(m.group(2)) > 100:
+            raise RecetaInvalida(f"{donde}: el volumen inicial va de 0% a 100%")
+    if tipo == "repetir" and not _REPETIR.match(argumento or ""):
+        raise RecetaInvalida(f"{donde}: «repetir» se escribe como «repetir: tramo en tramos»")
+    return PasoReceta(tipo, argumento, obligatorio, linea, voz)
+
+
 def parsear(texto: str, nombre: str) -> Receta:
     titulo = nombre
     pasos: list[PasoReceta] = []
+    subpasos: dict[int, list[PasoReceta]] = {}
     esperado = 1
     for i, linea in enumerate(texto.splitlines(), start=1):
         if linea.startswith("# ") and titulo == nombre:
             titulo = linea[2:].strip()
             continue
+        donde = f"{nombre}:{i}"
+        sub = _SUBITEM.match(linea)
+        if sub and pasos and pasos[-1].tipo == "repetir":
+            subpasos[len(pasos) - 1].append(_cuerpo(sub.group(1), i, donde, dentro_de_repetir=True))
+            continue
         m = _ITEM.match(linea)
         if not m:
             continue
-        numero, cuerpo = int(m.group(1)), m.group(2)
+        numero = int(m.group(1))
         if numero != esperado:
-            raise RecetaInvalida(f"{nombre}:{i}: se esperaba el paso {esperado} y dice {numero}")
+            raise RecetaInvalida(f"{donde}: se esperaba el paso {esperado} y dice {numero}")
         esperado += 1
-        obligatorio = True
-        mo = _OPCIONAL.search(cuerpo)
-        if mo:
-            obligatorio = False
-            cuerpo = cuerpo[: mo.start()].rstrip()
-        if ":" in cuerpo:
-            tipo, argumento = cuerpo.split(":", 1)
-            tipo, argumento = tipo.strip().lower(), argumento.strip()
-        else:
-            tipo, argumento = cuerpo.strip().lower(), None
-        if tipo not in TIPOS | DIRECTIVAS:
-            raise RecetaInvalida(f"{nombre}:{i}: tipo de paso desconocido «{tipo}»")
-        if tipo in CON_ARGUMENTO and not argumento:
-            raise RecetaInvalida(f"{nombre}:{i}: «{tipo}» necesita un argumento")
-        if tipo == "pausa" and not _DURACION.match(argumento or ""):
-            raise RecetaInvalida(f"{nombre}:{i}: la pausa se escribe como «2s» o «500ms»")
-        pasos.append(PasoReceta(tipo, argumento, obligatorio, i))
+        paso = _cuerpo(m.group(2), i, donde)
+        pasos.append(paso)
+        if paso.tipo == "repetir":
+            subpasos[len(pasos) - 1] = []
+    for indice, lista in subpasos.items():
+        if not lista:
+            raise RecetaInvalida(f"{nombre}:{pasos[indice].linea}: «repetir» necesita pasos con guion debajo")
+        p = pasos[indice]
+        pasos[indice] = PasoReceta(p.tipo, p.argumento, p.obligatorio, p.linea, p.voz, tuple(lista))
     if not pasos:
         raise RecetaInvalida(f"{nombre}: la receta no tiene pasos numerados")
     return Receta(nombre=nombre, titulo=titulo, pasos=tuple(pasos))
@@ -139,11 +202,33 @@ def texto_de_decir(argumento: str, frases: dict[str, list[str]], variables: dict
     return _rellenar(plantilla, variables, donde)
 
 
-def _ms(argumento: str) -> int:
-    m = _DURACION.match(argumento)
-    assert m
-    valor, unidad = float(m.group(1)), m.group(2)
-    return int(valor * (1000 if unidad == "s" else 1))
+def _un_paso(p: PasoReceta, *, frases, variables, semilla, escenas, donde) -> PasoDef:
+    if p.tipo == "decir":
+        texto = texto_de_decir(p.argumento or "", frases, variables, f"{semilla}:{p.linea}", donde)
+        return PasoDef("decir", texto=texto, parametros={"emocion": p.voz} if p.voz else {}, obligatorio=p.obligatorio)
+    if p.tipo == "escena":
+        logica = p.argumento or ""
+        if logica not in escenas:
+            raise RecetaInvalida(f"{donde}: la escena «{logica}» no está en escenas.yaml")
+        return PasoDef("escena", parametros={"logica": logica, "nombre": escenas[logica]}, obligatorio=p.obligatorio)
+    if p.tipo == "reproducir_medio":
+        parametros = {"archivo": _rellenar(p.argumento or "", variables, donde)}
+        if "duracion_ms" in variables:
+            parametros["duracion_ms"] = variables["duracion_ms"]
+        return PasoDef("reproducir_medio", parametros=parametros, obligatorio=p.obligatorio)
+    if p.tipo == "expresion":
+        return PasoDef("expresion", parametros={"nombre": p.argumento}, obligatorio=p.obligatorio)
+    if p.tipo == "pausa":
+        return PasoDef("pausa", parametros={"ms": _ms(p.argumento or "0s")}, obligatorio=p.obligatorio)
+    if p.tipo == "musica":
+        m = _MUSICA.match(p.argumento or "")
+        return PasoDef("musica", parametros={"archivo": _rellenar(m.group(1), variables, donde),
+                                             "nivel": int(m.group(2) or 0) / 100}, obligatorio=p.obligatorio)
+    if p.tipo == "volumen":
+        m = _VOLUMEN.match(p.argumento or "")
+        return PasoDef("volumen", parametros={"nivel": int(m.group(1)) / 100,
+                                              "ms": _ms(m.group(2)) if m.group(2) else 0}, obligatorio=p.obligatorio)
+    return PasoDef(p.tipo, obligatorio=p.obligatorio)  # celebracion, saludar_llegados, esperar_fin_audio, detener_musica
 
 
 def materializar(receta: Receta, *, frases: dict[str, list[str]], variables: dict, semilla: str,
@@ -156,27 +241,18 @@ def materializar(receta: Receta, *, frases: dict[str, list[str]], variables: dic
             for texto in pendientes_cierre or []:
                 salida.append(PasoDef("decir", texto=texto, obligatorio=False))
             continue
-        if p.tipo == "decir":
-            texto = texto_de_decir(p.argumento or "", frases, variables, f"{semilla}:{p.linea}", donde)
-            salida.append(PasoDef("decir", texto=texto, obligatorio=p.obligatorio))
-        elif p.tipo == "escena":
-            logica = p.argumento or ""
-            if logica not in escenas:
-                raise RecetaInvalida(f"{donde}: la escena «{logica}» no está en escenas.yaml")
-            salida.append(PasoDef("escena", parametros={"logica": logica, "nombre": escenas[logica]},
-                                  obligatorio=p.obligatorio))
-        elif p.tipo == "reproducir_medio":
-            archivo = _rellenar(p.argumento or "", variables, donde)
-            parametros = {"archivo": archivo}
-            if "duracion_ms" in variables:
-                parametros["duracion_ms"] = variables["duracion_ms"]
-            salida.append(PasoDef("reproducir_medio", parametros=parametros, obligatorio=p.obligatorio))
-        elif p.tipo == "expresion":
-            salida.append(PasoDef("expresion", parametros={"nombre": p.argumento}, obligatorio=p.obligatorio))
-        elif p.tipo == "pausa":
-            salida.append(PasoDef("pausa", parametros={"ms": _ms(p.argumento or "0s")}, obligatorio=p.obligatorio))
-        else:  # celebracion, saludar_llegados, esperar_fin_audio
-            salida.append(PasoDef(p.tipo, obligatorio=p.obligatorio))
+        if p.tipo == "repetir":
+            variable, lista = _REPETIR.match(p.argumento or "").groups()
+            elementos = variables.get(lista)
+            if not isinstance(elementos, (list, tuple)):
+                raise RecetaInvalida(f"{donde}: «{lista}» debe ser una lista para poder repetir")
+            for i, elemento in enumerate(elementos):
+                por_vuelta = {**variables, variable: elemento}
+                for sp in p.subpasos:
+                    salida.append(_un_paso(sp, frases=frases, variables=por_vuelta, semilla=f"{semilla}:{i}",
+                                           escenas=escenas, donde=f"{receta.nombre}:{sp.linea}"))
+            continue
+        salida.append(_un_paso(p, frases=frases, variables=variables, semilla=semilla, escenas=escenas, donde=donde))
     return salida
 
 
@@ -184,12 +260,14 @@ def validar(receta: Receta, *, frases: dict[str, list[str]], escenas: dict[str, 
             expresiones: list[str]) -> list[str]:
     """Problemas que se pueden detectar sin encolar (para `vtshow validar`)."""
     problemas = []
-    for p in receta.pasos:
+    for p in receta.todos_los_pasos():
         donde = f"{receta.nombre}:{p.linea}"
         if p.tipo == "escena" and p.argumento not in escenas:
             problemas.append(f"{donde}: la escena «{p.argumento}» no está en escenas.yaml")
         if p.tipo == "expresion" and p.argumento not in expresiones:
             problemas.append(f"{donde}: la expresión «{p.argumento}» no está en avatar.yaml")
+        if p.voz and p.voz not in expresiones:
+            problemas.append(f"{donde}: la voz «{p.voz}» no es una emoción del personaje")
         if p.tipo == "decir" and p.argumento and p.argumento.startswith("@"):
             if not frases.get(p.argumento[1:]):
                 problemas.append(f"{donde}: no hay frases para «{p.argumento[1:]}»")

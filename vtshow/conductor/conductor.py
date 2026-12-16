@@ -122,7 +122,9 @@ class Conductor:
             texto = paso.get("texto")
             if not texto:
                 return {"sin_texto": True}
-            self.voz.reproducir(clave, texto)
+            if params.get("emocion"):
+                self.avatar.expresion(params["emocion"])
+            self.voz.reproducir(clave, texto, filtro=params.get("filtro"))
             if self._esperar(tid, lambda: self.voz.estado(clave) == "terminado", self._tope_audio(texto)):
                 return {"evento": "fin_audio", "clave": clave}
             return None
@@ -154,6 +156,22 @@ class Conductor:
             ms = int(params.get("ms", 0))
             self._esperar(tid, lambda: False, ms)
             return {"pausa_ms": ms}
+        if tipo == "musica":
+            nivel = float(params.get("nivel", 0.0))
+            self.escena.musica_iniciar(clave, params["archivo"], nivel)
+            if self._esperar(tid, lambda: self.escena.musica_estado(clave) == "reproduciendo"
+                             and self._cerca(self.escena.volumen_actual(), nivel), 2 * SEGUNDO):
+                return {"musica": "sonando", "volumen_leido": self.escena.volumen_actual()}
+            return None
+        if tipo == "volumen":
+            nivel, ms = float(params["nivel"]), int(params.get("ms", 0))
+            self.escena.volumen(nivel, ms)
+            if self._esperar(tid, lambda: self._cerca(self.escena.volumen_actual(), nivel), ms + 2 * SEGUNDO):
+                return {"volumen_leido": round(self.escena.volumen_actual(), 3)}
+            return None
+        if tipo == "detener_musica":
+            self.escena.musica_detener()
+            return {"musica": "detenida"} if not self.escena.musica_activa() else None
         raise ValueError(f"tipo de paso desconocido: {tipo}")
 
     def _ya_ocurrio(self, tid: int, paso: dict, clave: str) -> dict | None:
@@ -180,7 +198,20 @@ class Conductor:
                 if self.avatar.actual() == params["nombre"] else None
         if tipo == "celebracion":
             return {"efecto": "celebracion", "recuperado": True} if self.escena.efecto_lanzado(clave) else None
+        if tipo == "musica":
+            # La pista sigue sonando: no se vuelve a arrancar desde cero.
+            return {"musica": "sonando", "recuperado": True} \
+                if self.escena.musica_estado(clave) == "reproduciendo" else None
+        if tipo == "volumen":
+            return {"volumen_leido": self.escena.volumen_actual(), "recuperado": True} \
+                if self._cerca(self.escena.volumen_actual(), float(params["nivel"])) else None
+        if tipo == "detener_musica":
+            return {"musica": "detenida", "recuperado": True} if not self.escena.musica_activa() else None
         return None
+
+    @staticmethod
+    def _cerca(actual: float | None, nivel: float) -> bool:
+        return actual is not None and abs(actual - nivel) <= 0.02
 
     # ── utilidades ────────────────────────────────────────────────
 
@@ -204,8 +235,12 @@ class Conductor:
         return max(15 * SEGUNDO, len(texto) * 150)
 
     def _volver_a_en_vivo(self, tarea: dict) -> None:
-        """Receta de recuperación: nunca dejar el stream en CANTO o en otra escena."""
-        if not tarea.get("pasos") or self.escena.actual() == self.escena_en_vivo:
+        """Receta de recuperación: nunca dejar el stream en CANTO, con música colgada o en otra escena."""
+        if not tarea.get("pasos"):
+            return
+        if self.escena.musica_activa():
+            self.escena.musica_detener()
+        if self.escena.actual() == self.escena_en_vivo:
             return
         self.escena.detener_medio()
         for _ in range(3):
