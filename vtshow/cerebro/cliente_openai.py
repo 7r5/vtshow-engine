@@ -73,7 +73,7 @@ def armar_peticion(*, modelo: str, fijo: str, variable: str, nombre_esquema: str
         "input": [{"role": "developer", "content": fijo}, {"role": "user", "content": variable}],
         "text": {"format": {"type": "json_schema", "name": nombre_esquema, "strict": True, "schema": esquema}},
         "max_output_tokens": max_salida,
-        "store": False,                       # lo que dice Pixela no se guarda en OpenAI
+        "store": False,                       # lo que dice el personaje no se guarda en OpenAI
         "prompt_cache_key": clave_cache,      # junta las llamadas del mismo personaje en la misma caché
     }
     if razonamiento is not None:

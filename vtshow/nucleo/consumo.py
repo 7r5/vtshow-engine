@@ -120,10 +120,11 @@ def estado(p: "NucleoPersonaje", estimado_microusd: int = 0) -> dict:
     ultima_hora = p.db.todos("SELECT creado_en FROM consumo_llm WHERE creado_en > ? ORDER BY creado_en",
                              (ahora - HORA,))
     permitido, motivo, espera = True, None, None
-    if dia + estimado_microusd > tope_dia:
+    # `>=`: llegar al tope ya es no poder gastar más (con `>` el manager vería «permitido» en el centavo exacto).
+    if dia + estimado_microusd >= tope_dia:
         permitido, motivo = False, "tope_diario"
         espera = _inicio_de_dia(p, _inicio_de_dia(p, ahora) + 30 * HORA) - ahora   # la próxima medianoche
-    elif mes + estimado_microusd > tope_mes:
+    elif mes + estimado_microusd >= tope_mes:
         permitido, motivo = False, "tope_mensual"
     elif len(ultimo_minuto) >= cfg.llamadas_por_minuto:
         permitido, motivo = False, "ritmo_por_minuto"

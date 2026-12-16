@@ -55,10 +55,22 @@ class Cerebro:
 
     # ── turnos ────────────────────────────────────────────────────
 
-    def _firma(self, trabajo: prompt.Trabajo) -> tuple:
-        if trabajo.tipo == "tema":                  # un tema del manager con el chat callado: una vez cada N min
-            return trabajo.firma + (self.reloj.ahora() // (self.config["tema_cada_min"] * MINUTO),)
+    @staticmethod
+    def _firma(trabajo: prompt.Trabajo) -> tuple:
         return trabajo.firma
+
+    def _resuelto(self, trabajo: prompt.Trabajo, firma: tuple) -> bool:
+        """¿Ya se atendió este trabajo? Un tema del manager con el chat callado sí se retoma, pero no antes de
+        `tema_cada_min` minutos desde la última vez (separación real, no cubetas del reloj: una cubeta dejaría
+        dos llamadas a segundos de distancia si cruzan su borde)."""
+        cuando = self._hechas.get(firma)
+        if cuando is None:
+            return False
+        if trabajo.tipo == "tema" and self.reloj.ahora() - cuando >= self.config["tema_cada_min"] * MINUTO:
+            self._hechas.pop(firma, None)
+            self._intentos.pop(firma, None)
+            return False
+        return True
 
     def _limpiar(self) -> None:
         corte = self.reloj.ahora() - HORA
@@ -74,7 +86,7 @@ class Cerebro:
         if trabajo is None:
             return self._contar("sin_trabajo")
         firma = self._firma(trabajo)
-        if firma in self._hechas:
+        if self._resuelto(trabajo, firma):
             return self._contar("ya_resuelto")
         self._limpiar()
         fijo = prompt.parte_fija(ctx)
@@ -115,6 +127,14 @@ class Cerebro:
             self._ignorar(firma, list(trabajo.mensaje_ids))
             return self._contar("ignorados")
         return self._contar("descartado")
+
+    @staticmethod
+    def _correccion(e: Rechazado, texto: str) -> dict:
+        """Qué falló, para que el modelo lo corrija. Lo que el filtro bloqueó no se le devuelve: sería repetirlo."""
+        c = {"rechazo": e.codigo, "detalle": e.detalle[:200]}
+        if e.codigo != "filtro_salida":
+            c["tu_texto"] = texto[:300]
+        return c
 
     def _contar(self, resultado: str) -> str:
         self.metricas[f"turno:{resultado}"] += 1
@@ -169,7 +189,7 @@ class Cerebro:
         except Rechazado as e:
             self.metricas[f"rechazo:{e.codigo}"] += 1
             if e.codigo in CORREGIBLES:
-                return "corregir", {"rechazo": e.codigo, "detalle": e.detalle[:200], "tu_texto": texto[:300]}
+                return "corregir", self._correccion(e, texto)
             return "descartado", None               # el mundo cambió (sesión, pausa, hilo vencido...): nada que corregir
         except ErrorVtshow as e:
             self.metricas[f"rechazo:{e.codigo}"] += 1
@@ -218,7 +238,7 @@ class Cerebro:
                     if e.codigo not in CORREGIBLES:  # cerrada o fuera de show: ya sonó el respaldo
                         self._redacciones[r["id"]] = -1
                         break
-                    correccion = {"rechazo": e.codigo, "detalle": e.detalle[:200], "tu_texto": texto[:300]}
+                    correccion = self._correccion(e, texto)
             if self._redacciones.get(r["id"], 0) >= maximo:
                 self._redacciones[r["id"]] = -1     # sin línea buena: suena el respaldo
                 self.metricas["redacciones_al_respaldo"] += 1

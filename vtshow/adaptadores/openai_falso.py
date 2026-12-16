@@ -38,6 +38,8 @@ class OpenAIFalso:
     peticiones: list[dict] = field(default_factory=list)    # el cuerpo de cada petición recibida
     cabeceras: list[dict] = field(default_factory=list)
     texto_fijo: str | None = None                       # si se pone, el «modelo» siempre responde esto (en hablar)
+    redaccion_fija: str | None = None                   # ídem para las redacciones (p. ej. sin el nombre que piden)
+    siempre_callar: bool = False                        # el «modelo» decide no decir nada
     _fijos_vistos: set = field(default_factory=set)
 
     # ── el cliente ────────────────────────────────────────────────
@@ -146,7 +148,8 @@ class OpenAIFalso:
         tipo, _, resto = variable.partition("\n")
         datos = json.loads(resto)
         if tipo == "LLAMADA: redaccion":
-            return {"texto": self.llm.redactar(datos["redaccion"])}
+            return {"texto": self.redaccion_fija if self.redaccion_fija is not None
+                    else self.llm.redactar(datos["redaccion"])}
         mensajes = [m for m in datos.get("mensajes", []) if not m.get("es_emote")]
         base = {"accion": "callar", "texto": None, "emocion": None, "tarjeta": None, "atiende": [], "ignora": [],
                 "continua": None, "enlace": None}
@@ -157,11 +160,14 @@ class OpenAIFalso:
             return {**base, "accion": "texto", "texto": f"{m['nombre']}, ya te contesto: {_frase(m['id'])[:60]}",
                     "atiende": [m["id"]]}
         trabajo = datos.get("trabajo", {})
+        if self.siempre_callar:
+            return base
         if self.texto_fijo is not None and trabajo.get("tipo") == "mensajes" and datos.get("mensajes"):
             return {**base, "accion": "hablar", "texto": self.texto_fijo, "atiende": [datos["mensajes"][0]["id"]]}
         if trabajo.get("tipo") == "tema":
             tema = datos.get("tema_manager") or {}
-            return {**base, "accion": "hablar", "texto": f"Sobre {tema.get('tema', 'eso')}: {_frase(tema.get('id', 0))}"}
+            return {**base, "accion": "hablar",
+                    "texto": f"Sobre {tema.get('tema', 'eso')}: {_frase(tema.get('id', 0) * 1000 + len(self.peticiones))}"}
         propuesta = self.llm.generar(datos)
         if not propuesta:
             return base

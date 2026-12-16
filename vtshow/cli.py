@@ -31,6 +31,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from .errores import ErrorVtshow
+
 
 def _datos(args) -> Path:
     return Path(args.datos or os.environ.get("VTSHOW_DATOS", "datos"))
@@ -237,10 +239,13 @@ def cmd_memoria_importar(args) -> int:
     if not archivo.is_file():
         print(f"no existe {archivo}")
         return 2
-    n = _nucleo(args)
-    p = n.personaje(args.personaje)
-    texto = archivo.read_text(encoding="utf-8")
-    r = memoria.importar(p, texto, fuente=archivo.name, guardar=not args.revisar)
+    try:
+        p = _nucleo(args).personaje(args.personaje)
+        texto = archivo.read_text(encoding="utf-8")
+        r = memoria.importar(p, texto, fuente=archivo.name, guardar=not args.revisar)
+    except (ErrorVtshow, UnicodeDecodeError) as e:
+        print(f"✗ {e}")
+        return 2
     print(("Revisión (no se guardó nada)" if args.revisar else "Importado") + f": {archivo.name} "
           f"({hashlib.sha256(texto.encode()).hexdigest()[:12]})")
     print(json.dumps(r, indent=2, ensure_ascii=False))

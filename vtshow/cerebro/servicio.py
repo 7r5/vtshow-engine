@@ -1,8 +1,8 @@
 """El Cerebro como servicio (un contenedor aparte) y su prueba con la key real.
 
-    vtshow cerebro --api http://nucleo:8770 --personaje pixela     # el servicio; token en VTSHOW_TOKEN_CEREBRO
+    vtshow cerebro --api http://nucleo:8770 --personaje <slug>  # el servicio; token en VTSHOW_TOKEN_CEREBRO
     vtshow cerebro llave                                         # guarda la key en los secretos, sin pasar por el chat
-    vtshow cerebro probar --personaje pixela [--completo]          # una llamada real de centavos, con su costo
+    vtshow cerebro probar --personaje <slug> [--completo]       # una llamada real de centavos, con su costo
 
 El servicio solo habla con la API del Núcleo (token del cliente «cerebro») y con OpenAI (la key de
 datos/secretos/openai.yaml). No abre ninguna base.

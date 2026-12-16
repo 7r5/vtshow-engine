@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 
 _FECHA = re.compile(r"^(\d{4}-\d{2}-\d{2})\b[\s·—–:-]*")
 _ENCABEZADO = re.compile(r"^(#{1,6})\s+(.*\S)\s*$")
-_VIÑETA = re.compile(r"^(?:[-*•]|\d+\.)\s+")
+_VIÑETA = re.compile(r"^\s*(?:[-*•]|\d+\.)\s+")
 _CORREO = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 _TOKEN = re.compile(r"[a-z0-9ñ]{4,}")
 SUSTITUTO = "el manager"
@@ -106,7 +106,7 @@ def secciones(markdown: str) -> list[Seccion]:
 
 
 def _bloques(texto: str) -> list[str]:
-    """Párrafos y viñetas de primer nivel, con las líneas partidas por el ancho de pantalla ya unidas."""
+    """Párrafos y viñetas (de cualquier nivel), con las líneas partidas por el ancho de pantalla ya unidas."""
     bloques, actual = [], []
     for linea in texto.splitlines():
         if not linea.strip():
@@ -114,7 +114,7 @@ def _bloques(texto: str) -> list[str]:
                 bloques.append(" ".join(actual))
                 actual = []
             continue
-        if _VIÑETA.match(linea) and actual:       # una viñeta de primer nivel abre bloque nuevo
+        if _VIÑETA.match(linea) and actual:       # cada viñeta es su propio bloque: así se descarta solo lo que toca
             bloques.append(" ".join(actual))
             actual = []
         actual.append(linea.strip())
@@ -146,10 +146,10 @@ def _partir(bloque: str, largo: int) -> list[str]:
     return piezas
 
 
-def fragmentos_de(seccion: Seccion, largo: int) -> list[str]:
-    """La sección en trozos de a lo más `largo` caracteres, juntando bloques cortos."""
+def empacar(bloques: list[str], largo: int) -> list[str]:
+    """Junta bloques cortos en trozos de a lo más `largo` caracteres (y parte los que no caben solos)."""
     trozos, actual = [], ""
-    for bloque in _bloques(seccion.texto):
+    for bloque in bloques:
         for pieza in _partir(bloque, largo):
             if actual and len(actual) + 1 + len(pieza) > largo:
                 trozos.append(actual)
@@ -159,6 +159,11 @@ def fragmentos_de(seccion: Seccion, largo: int) -> list[str]:
     if actual:
         trozos.append(actual)
     return trozos
+
+
+def fragmentos_de(seccion: Seccion, largo: int) -> list[str]:
+    """La sección en trozos de a lo más `largo` caracteres."""
+    return empacar(_bloques(seccion.texto), largo)
 
 
 # ── limpiar ───────────────────────────────────────────────────────
@@ -195,29 +200,42 @@ def importar(p: "NucleoPersonaje", markdown: str, *, fuente: str, guardar: bool 
     cfg = p.paquete.cerebro.memoria
     protegidos = p.filtro.terminos_protegidos
     excluir = [re.compile(r, re.IGNORECASE) for r in cfg.excluir]
-    resumen: dict = {"fuente": fuente, "secciones": {}, "fragmentos_leidos": 0, "guardados": 0, "ya_estaban": 0,
+    resumen: dict = {"fuente": fuente, "secciones": {}, "bloques_leidos": 0, "guardados": 0, "ya_estaban": 0,
                      "borrados": 0, "con_termino_protegido_cambiado": 0, "descartados": {}}
+
+    def descartar(motivo: str) -> None:
+        resumen["descartados"][motivo] = resumen["descartados"].get(motivo, 0) + 1
+
     nuevos: list[tuple[str, str | None, str, int, str, str]] = []
     for sec in secciones(markdown):
         resumen["secciones"][sec.tipo] = resumen["secciones"].get(sec.tipo, 0) + 1
         if sec.tipo not in cfg.tipos:
             continue
-        for n, trozo in enumerate(fragmentos_de(sec, cfg.largo_fragmento), start=1):
-            resumen["fragmentos_leidos"] += 1
-            if any(rx.search(trozo) or rx.search(sec.titulo) for rx in excluir):
-                resumen["descartados"]["excluido"] = resumen["descartados"].get("excluido", 0) + 1
+        titulo, _ = limpiar(sec.titulo, protegidos)
+        if not p.filtro.permite(titulo):
+            titulo = "stream"
+        # Se revisa bloque por bloque: lo que toca (una viñeta con un DM) se va solo; el resto de la sección se queda.
+        bloques = []
+        for bloque in _bloques(sec.texto):
+            resumen["bloques_leidos"] += 1
+            if any(rx.search(bloque) for rx in excluir):
+                descartar("excluido")
                 continue
-            limpio, cambios = limpiar(trozo, protegidos)
-            titulo, _ = limpiar(sec.titulo, protegidos)
-            veredicto = p.filtro.revisar(f"{titulo}. {limpio}")
+            limpio, cambios = limpiar(bloque, protegidos)
+            veredicto = p.filtro.revisar(limpio)
+            if not limpio:
+                continue
             if not veredicto.permitido:
-                clave = f"filtro:{veredicto.motivo}"
-                resumen["descartados"][clave] = resumen["descartados"].get(clave, 0) + 1
+                descartar(f"filtro:{veredicto.motivo}")
                 continue
-            if cambios:
-                resumen["con_termino_protegido_cambiado"] += 1
-            huella = hashlib.sha256(f"{titulo}\n{limpio}".encode("utf-8")).hexdigest()
-            nuevos.append((sec.tipo, sec.fecha, titulo or "stream", n, limpio, huella))
+            resumen["con_termino_protegido_cambiado"] += 1 if cambios else 0
+            bloques.append(limpio)
+        for n, trozo in enumerate(empacar(bloques, cfg.largo_fragmento), start=1):
+            if not p.filtro.permite(f"{titulo}. {trozo}"):      # lo último: el trozo ya armado, completo
+                descartar("filtro:trozo")
+                continue
+            huella = hashlib.sha256(f"{titulo}\n{trozo}".encode("utf-8")).hexdigest()
+            nuevos.append((sec.tipo, sec.fecha, titulo or "stream", n, trozo, huella))
     if not guardar:
         resumen["guardados"] = len({h for *_, h in nuevos})
         return resumen
