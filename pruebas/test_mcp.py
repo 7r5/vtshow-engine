@@ -116,6 +116,21 @@ def test_initialize_trae_las_instrucciones_del_riesgo_alto(mcp):
     assert "confirmar_comando" in res["instructions"] and "explícita" in res["instructions"]
 
 
+@pytest.mark.parametrize("version", ["2025-11-25", "2025-06-18", "2025-03-26"])
+@pytest.mark.parametrize("ruta", [RUTA_MCP, RUTA_MCP + "/"])
+def test_las_versiones_que_negocia_muse_sin_redirecciones(mcp, version, ruta):
+    """Muse negocia estas tres y no sigue redirecciones: cada paso responde 200 directo."""
+    cliente, t = mcp
+    cab = {**ACEPTA, "Authorization": f"Bearer {t['muse']}"}
+    r = cliente.post(ruta, follow_redirects=False, headers=cab, json={
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": version, "capabilities": {}, "clientInfo": {"name": "muse", "version": "1"}}})
+    assert r.status_code == 200 and r.json()["result"]["protocolVersion"] == version
+    r = cliente.post(ruta, follow_redirects=False, headers={**cab, "MCP-Protocol-Version": version},
+                     json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+    assert r.status_code == 200 and {h["name"] for h in r.json()["result"]["tools"]} == set(HERRAMIENTAS)
+
+
 # ── mismos alcances que la API ───────────────────────────────────
 
 def test_muse_ve_todas_las_herramientas_y_otros_clientes_ninguna(mcp):
