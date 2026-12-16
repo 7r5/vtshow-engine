@@ -248,6 +248,11 @@ def crear_app(nucleo: Nucleo, tokens: Tokens, *, programar_cada_s: float | None 
     def salud():
         return {"ok": True, "version": __version__, "personajes": sorted(nucleo.personajes)}
 
+    @app.get("/v1/yo")
+    def yo(cred: Credencial = Depends(credencial)):
+        """Quién es este token: cliente, alcances y personajes. El servidor MCP lo usa para no adivinar."""
+        return {"cliente": cred.cliente, "alcances": sorted(cred.alcances), "personajes": sorted(cred.personajes)}
+
     # Conductor ────────────────────────────────────────────────────
     @app.post(P + "/fila/tomar")
     def tomar(cuerpo: Tomar, p: NucleoPersonaje = Depends(fila_)):

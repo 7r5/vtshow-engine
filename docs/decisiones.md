@@ -196,3 +196,22 @@ error una canción cuya cocina seguía viva). Migración `anfitrion/0003`.
 - Los nombres reales de las escenas de OBS en `personajes/pixela/escenas.yaml`.
 - El resto de la Biblia de Pixela: personalidad pública, canon de stream, módulos, tarjetas, ejemplos y gustos (ver `personajes/pixela/biblia/LEEME.md`).
 - Los *scopes* exactos de EventSub para canjes de puntos y mensajes retenidos por AutoMod (hito 5).
+
+## Servidor MCP para Muse (2026-12-16)
+
+`vtshow mcp`: el puente del manager por MCP, publicado por un túnel de Cloudflare.
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| Capa delgada | Cada herramienta es una ruta de la API, llamada con el token que trajo Muse. El MCP no guarda permisos: los alcances, las reglas (409) y la confirmación del riesgo alto son los de la API | Una sola fuente de permisos: no hay una copia que se desalinee |
+| Proceso aparte | Servicio `mcp` en el compose, sin puertos; solo el túnel llega a él. La API sigue privada (tailnet) | Lo que se publica en internet es lo mínimo |
+| Transporte | HTTP streamable sin estado con respuestas JSON, SDK oficial de MCP (`mcp>=2.3,<3`): habla desde 2024-11-05 hasta 2026-07-28 | Muse puede usar cualquier versión; sin estado aguanta reinicios y el túnel |
+| Autenticación | `Authorization: Bearer <token de muse>`; el MCP lo valida contra `GET /v1/yo` antes de todo. Sin token o falso: 401 | Los mismos tokens de la API, sin OAuth por ahora |
+| Riesgo alto | `comando` deja el alto «esperando_confirmacion»; `confirmar_comando` (marcada destructiva) lo ejecuta. Las instrucciones del servidor le dicen a Muse que confirme solo con el sí explícito del manager | Es la regla de la API; el MCP no la puede saltar |
+| Comandos | Una herramienta `comando` con el catálogo y sus argumentos en la descripción (`comandos.ARGUMENTOS`), no 24 herramientas | Menos ruido para Muse; una prueba revisa que los argumentos sean los que lee el código |
+| Idempotencia | `clave` opcional: si Muse reintenta con la misma, no se repite; sin ella se genera una nueva | Un modelo no siempre recuerda claves |
+| Personaje | Si el token es de uno solo, se usa ese; si es de varios, la herramienta pide `personaje` | Listo para un segundo personaje |
+
+**Suposición por confirmar:** que Muse se conecta a servidores MCP remotos por
+URL con un token fijo en la cabecera. Si solo acepta OAuth, hay que agregar un
+servidor de autorización delante (o Cloudflare Access) sin cambiar las herramientas.

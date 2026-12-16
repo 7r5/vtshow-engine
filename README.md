@@ -39,6 +39,10 @@ falsos. No toca el sistema que hoy transmite.
 | Mientras canta, el chat se contesta por texto y no se repite en voz | `cerebro.responder_por_texto()` | `test_canto.py` |
 | Al avatar solo le llegan estados reales del modelo | `avatar.yaml` (`estado_de`) | `test_biblia.py`, `test_arte.py` |
 | Una cocina que deja de latir queda atorada: nadie más cocina hasta que el manager decida | índice único + `cocina_recuperar()` | `test_programador_y_cocina.py` |
+| Muse habla con el show por MCP con su mismo token: el MCP no tiene permisos propios, cada herramienta es una ruta de la API y la API decide | `vtshow/mcp/` reenvía el token | `test_mcp.py` (403 de la API por herramienta) |
+| Cada ruta que Muse alcanza en la API tiene su herramienta MCP, y ninguna más | — | `test_mcp.py` |
+| Un comando de riesgo alto pedido por MCP espera confirmación; solo `confirmar_comando` lo ejecuta | tabla `comandos` + herramienta destructiva | `test_mcp.py`, cliente oficial de punta a punta |
+| Lo que el MCP le dice a Muse de cada comando son los argumentos que el código lee | `comandos.ARGUMENTOS` | `test_mcp.py` |
 | El motor no conoce a ningún personaje | — | `test_el_motor_no_menciona_a_ningun_personaje` |
 
 ## Estructura
@@ -54,6 +58,7 @@ vtshow/            el motor (genérico, sin nombres de personaje)
   adaptadores/     falsos (OBS, voz, avatar, LLM); los reales llegan en hitos 2–5
   arte/            lee modelos de PNGTuber Remix y saca sus capas (sin binarios en el repo)
   api/             FastAPI con tokens por cliente y personaje
+  mcp/             servidor MCP para Muse: capa delgada sobre la API, mismos tokens
   simulacion.py    shows completos sobre un reloj falso
 personajes/
   _plantilla/      base para una VTuber nueva
@@ -74,6 +79,7 @@ vtshow validar personajes/<slug>         # revisa un paquete de personaje
 vtshow personaje alta <slug>             # crea su base y lo registra
 vtshow token nuevo --cliente muse --personaje <slug>   # se muestra una sola vez
 vtshow servir --puerto 8770              # API + Programador
+vtshow mcp --api http://127.0.0.1:8770 --puerto 8771   # MCP para Muse (POST /mcp)
 vtshow arte extraer Modelo.pngRemix --personaje <slug>   # capas del avatar a datos/, SHA-256 al repo
 vtshow arte verificar --personaje <slug>                 # que datos/ tenga exactamente esas capas
 ```
@@ -89,6 +95,10 @@ docker compose -f despliegue/compose.yaml --env-file despliegue/.env up -d --bui
 docker compose -f despliegue/compose.yaml exec nucleo vtshow personaje alta <slug>
 docker compose -f despliegue/compose.yaml exec nucleo vtshow token nuevo --cliente muse --personaje <slug>
 ```
+
+El servicio `mcp` no publica puertos; `tunel` (cloudflared) lo publica con
+`CLOUDFLARE_TUNNEL_TOKEN` de `despliegue/.env`. En Cloudflare, el «Public
+hostname» del túnel apunta a `http://mcp:8771`. La API nunca se publica.
 
 Secretos en `datos/secretos/` (fuera del repo):
 
@@ -110,6 +120,24 @@ Prefijo `/v1/personajes/{slug}`. Detalle en `vtshow/api/app.py` y en `/docs`
 | Cocina | `cocina` | `/v1/cocina/tomar`, `/v1/cocina/{id}/latido`, `/v1/cocina/{id}/resultado` |
 
 Una escritura que rompe una regla responde `409 {"codigo": "<regla>"}`.
+
+`GET /v1/yo` (cualquier token) dice de quién es: cliente, alcances y personajes.
+
+## MCP para Muse
+
+`vtshow mcp` sirve `POST /mcp` (HTTP streamable sin estado, respuestas JSON, SDK
+oficial de MCP; protocolos de 2024-11 a 2026-07). Muse se conecta a
+`https://<host del túnel>/mcp` con `Authorization: Bearer <token de muse>`. Cada
+herramienta es una ruta de la API llamada con ese mismo token:
+
+| Herramienta | Ruta |
+|---|---|
+| `comando`, `ver_comando`, `confirmar_comando` | `comandos`, `comandos/{id}`, `comandos/{id}/confirmar` |
+| `registrar_interaccion`, `buscar_personas`, `ver_persona`, `poner_regla_persona`, `poner_cumpleanos`, `agregar_tema_fan`, `vincular_identidades` | comunidad |
+| `ver_fila`, `ver_tarea`, `ver_alarmas`, `reconocer_alarma` | observación |
+
+Un error de la API llega como resultado con `isError` y `{"codigo", "detalle",
+"estado_http"}`. Sin token o con uno falso: HTTP 401. `GET /salud` no pide token.
 
 ## Siguiente
 

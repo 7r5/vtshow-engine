@@ -40,3 +40,16 @@ jobs:
           docker run -d --name vtshow-ci -p 8770:8770 -v "$PWD/tmp-datos:/datos" vtshow-nucleo
           for i in $(seq 1 20); do curl -fs http://127.0.0.1:8770/v1/salud && exit 0; sleep 1; done
           docker logs vtshow-ci; exit 1
+      - name: MCP del contenedor, con token de Muse
+        run: |
+          docker exec vtshow-ci vtshow personaje alta pixela
+          TOKEN=$(docker exec vtshow-ci vtshow token nuevo --cliente muse --personaje pixela | tail -1)
+          docker restart vtshow-ci
+          docker run -d --name vtshow-mcp --network host vtshow-nucleo vtshow mcp --api http://127.0.0.1:8770 --puerto 8771
+          for i in $(seq 1 20); do curl -fs http://127.0.0.1:8770/v1/salud >/dev/null && curl -fs http://127.0.0.1:8771/salud && break; sleep 1; done
+          H='-H Content-Type:application/json -H Accept:application/json,text/event-stream'
+          test "$(curl -s -o /dev/null -w '%{http_code}' $H -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' http://127.0.0.1:8771/mcp)" = 401
+          curl -fs $H -H "Authorization: Bearer $TOKEN" -H 'MCP-Protocol-Version: 2025-06-18' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"comando","arguments":{"comando":"estado"}}}' \
+            http://127.0.0.1:8771/mcp | tee /tmp/r.json
+          grep -q '"isError":false' /tmp/r.json || { docker logs vtshow-mcp; exit 1; }

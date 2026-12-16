@@ -6,6 +6,7 @@
     vtshow token nuevo --cliente muse --personaje <slug>
     vtshow migrar
     vtshow servir --puerto 8770
+    vtshow mcp --api http://127.0.0.1:8770 --puerto 8771
     vtshow respaldar --destino /mnt/respaldos/vtshow --cada-min 60
     vtshow restaurar <respaldo.db> <destino.db>
     vtshow simular --horas 2
@@ -112,6 +113,13 @@ def cmd_servir(args) -> int:
         print("aviso: no hay tokens; crea uno con `vtshow token nuevo`", file=sys.stderr)
     app = crear_app(n, tokens, programar_cada_s=None if args.sin_programador else 2.0)
     uvicorn.run(app, host=args.host, port=args.puerto, log_level="info")
+    return 0
+
+
+def cmd_mcp(args) -> int:
+    import uvicorn
+    from .mcp.servidor import crear_app_mcp
+    uvicorn.run(crear_app_mcp(args.api), host=args.host, port=args.puerto, log_level="info")
     return 0
 
 
@@ -251,6 +259,13 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--puerto", type=int, default=8770)
     s.add_argument("--sin-programador", action="store_true")
     s.set_defaults(f=cmd_servir)
+
+    s = sub.add_parser("mcp", help="servidor MCP para el puente del manager, sobre la API")
+    s.add_argument("--api", default=os.environ.get("VTSHOW_API", "http://127.0.0.1:8770"),
+                   help="URL de la API del Núcleo (privada)")
+    s.add_argument("--host", default="0.0.0.0")
+    s.add_argument("--puerto", type=int, default=8771)
+    s.set_defaults(f=cmd_mcp)
 
     s = sub.add_parser("respaldar", help="respalda todas las bases")
     s.add_argument("--destino", required=True)

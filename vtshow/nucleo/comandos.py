@@ -431,6 +431,45 @@ CATALOGO: dict[str, Comando] = {c.nombre: c for c in [
     Comando("olvidar_persona", "alto", "olvida todo de esta persona", olvidar_persona),
 ]}
 
+# Los argumentos que lee cada manejador, para quien traduce al manager (Muse,
+# el servidor MCP). Una prueba revisa que coincidan con lo que el código lee.
+ARGUMENTOS: dict[str, dict[str, str]] = {
+    "estado": {},
+    "por_que_no_habla": {},
+    "decir": {"texto": "lo que dirá, tal cual", "emocion": "opcional: emoción de la voz"},
+    "reemplazar_linea": {"texto": "lo que dirá en su lugar",
+                         "tarea_id": "opcional: la línea a reemplazar; por defecto la última pendiente"},
+    "cortar_y_decir": {"texto": "lo que dirá al cortar", "emocion": "opcional: emoción de la voz"},
+    "evitar": {"valor": "la frase, tema o afirmación a evitar", "tipo": "frase (por defecto), tema o afirmacion",
+               "horas": "opcional: por cuántas horas; sin él es permanente", "motivo": "opcional"},
+    "pedir_cancion": {"titulo": "título de la canción", "artista": "opcional", "url": "opcional: link de la canción",
+                      "cuando": "ya, entre_bloques (por defecto) o al_cierre"},
+    "saltar_cancion": {},
+    "destrabar_cocina": {"accion": "reintentar o descartar",
+                         "trabajo_id": "opcional: por defecto la cocina atorada de este personaje"},
+    "genero_cancion": {"genero": "género de la canción", "cancion_id": "la canción (o «titulo»)",
+                       "titulo": "si no hay cancion_id: el título", "tramos": "opcional: lista de {desde_ms, genero}"},
+    "agregar_a_cierre": {"texto": "lo que dirá al despedirse",
+                         "tipo": "felicitar, agradecer, anunciar o decir (por defecto)"},
+    "saludo_sonidero": {"para": "a quién va el saludo", "texto": "el saludo; un tramo por párrafo",
+                        "tramos": "o la lista de tramos (máximo 8)"},
+    "mandar_al_chat": {"texto": "lo que escribe en el chat", "enlace": "o la clave de un link de chat.yaml"},
+    "reprogramar_inicio": {"hora": "19:25 o 2026-12-17T19:25, hora local del personaje",
+                           "modo": "al_aire_en_espera (por defecto) o abrir_tarde", "fin": "mantener (por defecto) o correr"},
+    "poner_tema": {"tema": "de qué habla hoy"},
+    "quitar_tema": {},
+    "silenciar": {"minutos": "10 por defecto, máximo 1440", "motivo": "opcional"},
+    "pausar": {"que": "fila (por defecto), cerebro o solo_ordenes", "minutos": "10 por defecto, máximo 1440",
+               "motivo": "opcional"},
+    "reanudar": {"nombre": "opcional: solo ese freno; sin él quita todos"},
+    "autorizar_autonomia": {"dias": "7 por defecto, máximo 30", "hasta": "o una fecha y hora local",
+                            "via": "opcional: por dónde lo autorizó el manager"},
+    "revocar_autonomia": {},
+    "cortar_stream": {"motivo": "opcional"},
+    "vaciar_fila": {},
+    "olvidar_persona": {"persona_id": "la persona a olvidar"},
+}
+
 
 class Comandos:
     def __init__(self, p: "NucleoPersonaje"):
