@@ -26,6 +26,8 @@ jobs:
       - run: pytest
       - name: Show simulado de 2 horas
         run: vtshow simular --horas 2
+      - name: Show simulado de 2 horas, con cada línea por la capa de voz
+        run: vtshow simular --horas 2 --voz local
 
   imagen:
     runs-on: ubuntu-latest
@@ -53,3 +55,15 @@ jobs:
             -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"comando","arguments":{"comando":"estado"}}}' \
             http://127.0.0.1:8771/mcp | tee /tmp/r.json
           grep -q '"isError":false' /tmp/r.json || { docker logs vtshow-mcp; exit 1; }
+      - name: Voz del contenedor, sin keys (voz de pruebas)
+        run: |
+          TOKEN=$(docker exec vtshow-ci vtshow token nuevo --cliente conductor --personaje pixela | tail -1)
+          docker restart vtshow-ci
+          for i in $(seq 1 20); do curl -fs http://127.0.0.1:8770/v1/salud >/dev/null && break; sleep 1; done
+          curl -fs -D /tmp/cabeceras.txt -o /tmp/voz.wav -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+            -d '{"texto":"Hola, esto es una prueba de la voz.","filtro":"grave_eco","filtro_parametros":{"tono":0.40,"eco":[0.08,0.03],"ganancia":1.9}}' \
+            http://127.0.0.1:8770/v1/personajes/pixela/voz/audio
+          grep -qi '^x-vtshow-de-pruebas: 1' /tmp/cabeceras.txt
+          test "$(head -c 4 /tmp/voz.wav)" = RIFF
+          test "$(sha256sum /tmp/voz.wav | cut -d' ' -f1)" = "$(grep -i '^x-vtshow-sha256:' /tmp/cabeceras.txt | tr -d '\r' | cut -d' ' -f2)"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{"texto":"Hola"}' http://127.0.0.1:8770/v1/personajes/pixela/voz/audio)" = 401

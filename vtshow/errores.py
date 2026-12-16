@@ -40,6 +40,14 @@ class NoAutenticado(ErrorVtshow):
     estado_http = 401
 
 
+class VozNoDisponible(ErrorVtshow):
+    """La voz no pudo decir la línea: el proveedor cayó, rechazó la key o devolvió un audio cortado (HTTP 502).
+
+    Nunca se rellena con otra voz ni con un audio a medias: la línea falla y el Conductor lo reporta.
+    """
+    estado_http = 502
+
+
 # Orden importa: lo más específico primero.
 _MAPA: list[tuple[str, str]] = [
     ("uq_una_cocina_viva", "una_cocina_viva"),
