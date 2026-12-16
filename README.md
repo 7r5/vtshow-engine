@@ -107,8 +107,9 @@ docker compose -f despliegue/compose.yaml exec nucleo vtshow token nuevo --clien
 ```
 
 El servicio `mcp` no publica puertos; `tunel` (cloudflared) lo publica con
-`CLOUDFLARE_TUNNEL_TOKEN` de `despliegue/.env`. En Cloudflare, el «Public
-hostname» del túnel apunta a `http://mcp:8771`. La API nunca se publica.
+`CLOUDFLARE_TUNNEL_TOKEN` de `despliegue/.env` (`--profile tunel`), o un hostname nuevo en tu
+cloudflared existente hacia `127.0.0.1:8781`. Paso a paso junto al sistema actual:
+`docs/despliegue-nas.md`. La API nunca se publica.
 
 Secretos en `datos/secretos/` (fuera del repo):
 
