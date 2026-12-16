@@ -103,6 +103,7 @@ def mundo(tmp_path_factory):
         "mezcla": escribir_wav(audio / "canciones" / "mezcla.wav", DURACION_MS / 1000, [(0, DURACION_MS / 1000, 0.3)], canales=2),
         "guia": escribir_wav(audio / "canciones" / "guia.wav", DURACION_MS / 1000, GUIA_RAFAGAS, canales=1),
         "corta": escribir_wav(audio / "canciones" / "corta.wav", 3.0, [(0, 3.0, 0.3)], canales=2),
+        "mezcla_voz": escribir_wav(audio / "canciones" / "mezcla-voz.wav", DURACION_MS / 1000, GUIA_RAFAGAS, canales=2),
         "voz": escribir_wav(audio / "voz" / "frase.wav", 3.0, [(0.5, 1.5, 0.5)], canales=1),
     }
     app = desde_paquete(arte.paquete, arte.datos, audio=audio, web=WEB_ROTA)
@@ -370,10 +371,23 @@ def test_la_boca_sigue_la_envolvente_de_la_cocina_con_el_reloj_de_la_mezcla_sin_
         assert abs(cambio["cursor_ms"] - esperado) < 110, (cambio, esperado)
 
     # la guía ni se pidió: no se bajó, no se decodificó, no se conectó. Solo se tocó la mezcla.
-    assert not [u for u in pedidas if "guia" in u], pedidas
+    audios = [u for u in pedidas if "/audio/" in u]
+    assert len(audios) == 1 and audios[0].endswith("/audio/canciones/mezcla.wav"), f"solo se baja la mezcla, una vez: {audios}"
     assert ev(p, "window.__arranques") == [{"canales": 2, "duracion": pytest.approx(DURACION_MS / 1000, abs=0.05)}]
     assert all(c_[2] == 2 for c_ in ev(p, "window.__conexiones") if c_[0] == "AudioBufferSourceNode")
     assert pagina.foto()["pagina"]["errores"] == []
+
+
+def test_sin_envolvente_ni_guia_la_boca_sigue_la_mezcla_sin_adelanto(pagina):
+    """Sin guía aparte no hay segunda reproducción que desfasar: el adelanto de la guía (630 ms) no se aplica a la mezcla."""
+    p = pagina.abrir(espiar=True)
+    pagina.orden(tipo="cantar", clave="c-mezcla-voz", plan=pagina.plan(mezcla="canciones/mezcla-voz.wav", mezcla_sha256=pagina.hashes["mezcla_voz"],
+                                                                       boca_por="mezcla", guia=None, guia_sha256=None, guia_adelanto_ms=630))
+    esperar(lambda: (pagina.foto().get("canto") or {}).get("estado") == "terminado", DURACION_MS / 1000 + 8, "no terminó")
+    cambios = pagina.foto()["canto"]["evidencia"]["boca"]
+    assert [x["abierta"] for x in cambios] == [True, False] * 3
+    for cambio, esperado in zip(cambios, [t * 1000 for ini, fin, _ in GUIA_RAFAGAS for t in (ini, fin)]):
+        assert abs(cambio["cursor_ms"] - esperado) < 150, (cambio, esperado)
 
 
 def test_una_voz_debil_no_abre_la_boca_y_una_normal_si(pagina):
