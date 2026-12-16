@@ -27,6 +27,27 @@ Antes de levantar: `ss -ltn | grep -E ':(8770|8781)\b'` debe salir vacío.
 6. **Publicar** con tu cloudflared actual (recomendado, ver abajo).
 7. **Probar por fuera**: `curl -i https://<host>/mcp` debe dar 401 (no 404 ni 502). Luego registra el conector en Muse con `https://<host>/mcp` y el token.
 
+## El Cerebro con OpenAI (opcional, después de probar el resto)
+
+No arranca con el `up` normal: lleva su propio perfil, y sin key no hace nada (el show sigue con las frases de respaldo).
+No publica puertos: solo habla con el `nucleo` y con OpenAI. Los topes de gasto viven en `personajes/<slug>/cerebro.yaml`.
+
+1. **La key de OpenAI**, sin pasar por el chat ni por el repo ni por variables de entorno. Se pega en la terminal del NAS (no se ve al escribir)
+   y queda en `<datos>/secretos/openai.yaml` con modo 0600:
+   ```bash
+   docker compose -f despliegue/compose.yaml run --rm -it nucleo vtshow cerebro llave
+   ```
+2. **Su token** (alcance «cerebro» solamente; se muestra una vez). Ponlo en `despliegue/.env` como `VTSHOW_TOKEN_CEREBRO`, junto con `VTSHOW_PERSONAJE`:
+   ```bash
+   docker compose -f despliegue/compose.yaml exec nucleo vtshow token nuevo --cliente cerebro --personaje pixela
+   docker compose -f despliegue/compose.yaml restart nucleo
+   ```
+3. **La prueba con la key real** (centavos; una llamada, o dos con `--completo` para ver la caché):
+   ```bash
+   docker compose -f despliegue/compose.yaml run --rm nucleo vtshow cerebro probar --personaje pixela --completo
+   ```
+4. **Levantarlo**: `docker compose -f despliegue/compose.yaml --profile cerebro up -d`. El gasto del día lo ve Muse con `ver_gasto_llm`.
+
 ## Túnel: reusar tu cloudflared (recomendado)
 
 Un hostname nuevo en el túnel que ya corre evita un segundo contenedor, un segundo token y otra cosa que vigilar.

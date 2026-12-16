@@ -68,7 +68,8 @@ services:
     mem_limit: 128m
     cpus: 0.25
 
-  # El Cerebro (OpenAI). Solo habla con el Núcleo por la API (token del cliente
+  # El Cerebro (OpenAI), opcional: solo con `--profile cerebro` (ver docs/despliegue-nas.md).
+  # Solo habla con el Núcleo por la API (token del cliente
   # «cerebro», que no puede tocar la fila ni la comunidad) y con OpenAI. No abre
   # ninguna base y no publica puertos.
   #
@@ -81,13 +82,14 @@ services:
   # El gasto lo frena el Núcleo (topes y ritmo en personajes/<slug>/cerebro.yaml);
   # aquí solo se limita la memoria.
   cerebro:
+    profiles: ["cerebro"]
     image: vtshow-nucleo:2.0.0a1
     restart: unless-stopped
     depends_on: [nucleo]
-    command: ["vtshow", "cerebro", "--api", "http://nucleo:8770", "--personaje", "${VTSHOW_PERSONAJE:?define VTSHOW_PERSONAJE en .env}"]
+    command: ["vtshow", "cerebro", "--api", "http://nucleo:8770", "--personaje", "${VTSHOW_PERSONAJE:-}"]
     environment:
       TZ: America/Mexico_City
-      VTSHOW_TOKEN_CEREBRO: ${VTSHOW_TOKEN_CEREBRO:?define VTSHOW_TOKEN_CEREBRO en .env (vtshow token nuevo --cliente cerebro)}
+      VTSHOW_TOKEN_CEREBRO: ${VTSHOW_TOKEN_CEREBRO:-}
       OPENAI_API_KEY_FILE: /run/secretos/openai.yaml
     volumes:
       - type: bind
