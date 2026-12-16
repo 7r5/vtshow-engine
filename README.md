@@ -43,6 +43,12 @@ falsos. No toca el sistema que hoy transmite.
 | Cada ruta que Muse alcanza en la API tiene su herramienta MCP, y ninguna más | — | `test_mcp.py` |
 | Un comando de riesgo alto pedido por MCP espera confirmación; solo `confirmar_comando` lo ejecuta | tabla `comandos` + herramienta destructiva | `test_mcp.py`, cliente oficial de punta a punta |
 | Lo que el MCP le dice a Muse de cada comando son los argumentos que el código lee | `comandos.ARGUMENTOS` | `test_mcp.py` |
+| Ninguna frase se corta: el audio se genera y llega entero (proveedor, caché y cliente lo comprueban) y la voz dice «terminado» hasta el último milisegundo | `proveedores.comprobar`, `cache.leer`, `ClienteVoz`, `VozReal` | `test_voz.py`, `test_voz_adaptador.py`, `test_voz_mutaciones.py`, simulación `--voz local` |
+| La voz sonidera aprobada (tono 0.40, eco 0.08/0.03, ganancia 1.9) suena tal cual; un filtro mal escrito en la Biblia no pasa `validar` | `vtshow/voz/filtros.py` + `emociones.yaml` | `test_voz.py`, `test_voz_adaptador.py` (el saludo de punta a punta) |
+| Lo ya dicho no se vuelve a pagar, y cambiar un filtro cuesta cero créditos | caché «limpio» (proveedor) + «fx» (filtro) | `test_voz.py` |
+| Una caché nunca sirve un audio cortado o alterado, ni deja uno a medias si se va la luz | SHA-256 + escritura atómica | `test_voz.py`, `test_voz_mutaciones.py` |
+| Sin key de ElevenLabs suena la voz de pruebas, sin salir a la red, y el manager lo ve (alarma, estado y cabecera) | `elegir_sintetizador` + `api/voz.py` | `test_voz.py`, `test_voz_api.py` |
+| La key y el id de la voz viven en `datos/secretos/` y no salen del Núcleo | `ElevenLabs.__repr__`, errores sin secretos | `test_voz.py`, `test_voz_api.py`, `test_voz_mutaciones.py` |
 | El motor no conoce a ningún personaje | — | `test_el_motor_no_menciona_a_ningun_personaje` |
 
 ## Estructura
@@ -59,6 +65,7 @@ vtshow/            el motor (genérico, sin nombres de personaje)
   arte/            lee modelos de PNGTuber Remix y saca sus capas (sin binarios en el repo)
   api/             FastAPI con tokens por cliente y personaje
   mcp/             servidor MCP para Muse: capa delgada sobre la API, mismos tokens
+  voz/             la voz: ElevenLabs, voz local de pruebas, filtros (sonidera…), caché, cliente
   simulacion.py    shows completos sobre un reloj falso
 personajes/
   _plantilla/      base para una VTuber nueva
@@ -82,6 +89,10 @@ vtshow servir --puerto 8770              # API + Programador
 vtshow mcp --api http://127.0.0.1:8770 --puerto 8771   # MCP para Muse (POST /mcp)
 vtshow arte extraer Modelo.pngRemix --personaje <slug>   # capas del avatar a datos/, SHA-256 al repo
 vtshow arte verificar --personaje <slug>                 # que datos/ tenga exactamente esas capas
+vtshow voz estado                        # qué voz suena y por qué (real o de pruebas)
+vtshow voz decir "Hola" --emocion sonidera   # dice una frase aquí mismo (--local: sin gastar créditos)
+vtshow voz probar                        # una frase normal, una larga y una por cada filtro de voz
+vtshow simular --horas 2 --voz local     # el show completo, con cada línea por la capa de voz
 ```
 
 Una VTuber nueva: `vtshow personaje nuevo <slug> --nombre "<Nombre>"`, llenar su
@@ -114,7 +125,7 @@ Prefijo `/v1/personajes/{slug}`. Detalle en `vtshow/api/app.py` y en `/docs`
 
 | Cliente | Alcance | Rutas |
 |---|---|---|
-| Conductor | `fila` | `fila/tomar` (long-poll ≤ 25 s), `tareas/{id}/latido`, `…/pasos/{n}/empezar\|verificar\|saltar\|fallar`, `…/terminar` |
+| Conductor | `fila`, `voz` | `voz/audio`, `voz/precalentar`, `voz/estado`, `fila/tomar` (long-poll ≤ 25 s), `tareas/{id}/latido`, `…/pasos/{n}/empezar\|verificar\|saltar\|fallar`, `…/terminar` |
 | Ingesta | `eventos`, `chat` | `eventos`, `audiencia` (espectadores por red), `chat/tomar` (long-poll), `chat/{id}/enviado\|fallido`, `latido` |
 | Cerebro | `cerebro` | `contexto`, `propuestas` (con `continua`), `respuestas_texto` (mientras canta), `redacciones` (long-poll ≤ 25 s), `redacciones/{id}` |
 | Muse | `comandos`, `comunidad`, `observar` | `comandos`, `comandos/{id}/confirmar`, `interacciones`, `personas`, `vinculos`, `fila`, `alarmas` |
@@ -140,10 +151,36 @@ herramienta es una ruta de la API llamada con ese mismo token:
 Un error de la API llega como resultado con `isError` y `{"codigo", "detalle",
 "estado_http"}`. Sin token o con uno falso: HTTP 401. `GET /salud` no pide token.
 
+## La voz
+
+El Núcleo sintetiza y guarda en caché; quien reproduce (el pod, la PC) pide el WAV ya hecho con el token
+del Conductor (`POST /v1/personajes/<slug>/voz/audio`) y lo recibe con su SHA-256 y su duración, para no
+aceptar nunca un audio cortado. `vtshow/adaptadores/voz.py` es el puerto `Voz` de verdad (`VozReal`).
+
+**Voz real (ElevenLabs):** la key en `datos/secretos/elevenlabs.yaml` (`api_key: …`, o la variable
+`ELEVENLABS_API_KEY`) y el id de la voz en `datos/secretos/<slug>.yaml` bajo la clave que dice
+`voz.secreto_voz_id` de `personaje.yaml` (`elevenlabs_voz_id`). Nunca en el repo.
+
+**Voz de pruebas (por defecto sin key):** si falta la key o el id, suena una voz local gratis: `espeak-ng`
+si está instalado (`apt install espeak-ng`; en Windows, el instalador de eSpeak NG) y, si no, un murmullo que
+no necesita nada. Es robótica a propósito: sirve para probar que el audio se genera, dura lo que debe, pasa
+por los filtros y se reproduce completo. En el NAS avisa con una alarma `voz_de_pruebas`. `VTSHOW_VOZ=local`
+(o `--local`) la fuerza aunque haya key: para probar sin gastar créditos.
+
+```bash
+vtshow voz estado                          # qué voz suena y por qué
+vtshow voz decir "Hola, soy Pixela" --emocion sonidera
+vtshow voz probar --guardar ./wavs         # una por cada filtro de voz del personaje
+```
+
+**Filtros** (`biblia/emociones.yaml`, `filtros_de_voz`): se aplican sobre la voz limpia y se guardan aparte,
+así que reajustarlos no gasta créditos. `grave_eco` es la voz sonidera aprobada; `aguda` y `robotico` son los
+de la sorpresa y la cibernética. Un nombre de filtro o de parámetro que no existe es un error de `vtshow validar`.
+
 ## Siguiente
 
 - **Hito 2:** pod de stream en contenedor (Chromium + FFmpeg + PulseAudio) contra RTMP local; decide si el video vive en Docker en la PC.
-- **Hito 3:** avatar web (respiración, boca, balanceo al BPM) y voz de ElevenLabs con caché.
+- **Hito 3:** avatar web (respiración, boca, balanceo al BPM). La voz de ElevenLabs con caché ya está (ver «La voz»).
 - **Hito 4:** escenas como rutas web y canción completa en el pod.
 - **Hito 5:** ingesta real de Twitch/YouTube, Cerebro con OpenAI, importar `fans.json`.
 - **Hito 6:** asistente de setup y segundo personaje. **Hito 7:** primer stream real.
