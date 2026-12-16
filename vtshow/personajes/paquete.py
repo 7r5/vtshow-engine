@@ -91,11 +91,29 @@ class Horario(BaseModel):
         return v
 
 
+class AjustesVoz(BaseModel):
+    """Los ajustes de la voz en ElevenLabs. Sin ellos vale lo que la voz trae guardado allá."""
+    estabilidad: float = Field(0.5, ge=0, le=1)
+    similitud: float = Field(0.75, ge=0, le=1)
+    estilo: float = Field(0.0, ge=0, le=1)
+    potenciar_hablante: bool = True
+    velocidad: float = Field(1.0, ge=0.7, le=1.2)
+
+
 class Voz(BaseModel):
     proveedor: Literal["elevenlabs", "local"] = "elevenlabs"   # sin key de ElevenLabs suena la local de pruebas
     modelo: str | None = None
     secreto_voz_id: str = Field(description="Nombre de la clave en el archivo de secretos")
+    ajustes: AjustesVoz | None = None
     pronunciaciones: dict[str, str] = {}      # «como está escrito» → «como se dice»; se aplica antes de sintetizar
+
+    @field_validator("pronunciaciones")
+    @classmethod
+    def _pronunciaciones(cls, v: dict[str, str]) -> dict[str, str]:
+        for escrito, dicho in v.items():
+            if not str(escrito).strip() or not str(dicho).strip():
+                raise ValueError("cada pronunciación necesita lo escrito y cómo se dice, sin dejarlos vacíos")
+        return v
 
 
 class PersonajeYaml(BaseModel):

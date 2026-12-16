@@ -238,7 +238,8 @@ Hito 3, la voz: ElevenLabs con caché, y una voz local para probar sin keys. Có
 | Volver a la duración | Se alinea la onda de cada ventana con la anterior (WSOLA). El reproductor de siempre traslapaba ventanas sin alinear | Sin alinear, las ventanas se restan entre sí y el 0.40 se deshace (medido: 66 Hz en vez de 80 Hz) |
 | Cola del eco | El audio dura la frase más el último retardo de eco; no se recorta | Ninguna frase se corta, tampoco su eco |
 | Filtros de la Biblia | `grave_eco`, `aguda` (sorpresa, 1.16) y `robotico` (cibernética); un filtro o parámetro que no existe es un error de `vtshow validar` y de la API (422) | Un «tonos» mal escrito dejaría la voz sin su filtro aprobado y nadie lo notaría |
-| Pronunciaciones | `voz.pronunciaciones` en `personaje.yaml` (palabra entera, sin mayúsculas) se aplica antes de sintetizar y entra en la clave de la caché | El reproductor de siempre tenía su filtro de pronunciación; hoy el paquete no trae ninguna |
+| Pronunciaciones | `voz.pronunciaciones` en `personaje.yaml`: palabra o frase entera, sin mayúsculas, en el orden escrito; no toca `@usuarios`, links ni dominios (`stream` cambia, `@stream` y `twitch.tv/stream` no). Solo cambia lo que va a la voz: el texto que se ve queda igual. Entra en la clave de la caché | Es el filtro R18 del sistema actual, ahora en datos del personaje y no en el motor |
+| Receta de Pixela | `voz.ajustes` (estabilidad 0.50, similitud 0.90, estilo 0, potenciar hablante, velocidad 1.0), `flash`, español forzado, sin pitch ni ecualizador, tal cual la fijó el manager (2026-11-25). Van en la petición como `voice_settings` y entran en la huella de la caché; sin `ajustes` vale lo que la voz trae guardado en ElevenLabs | Cambiar un ajuste es otra voz: no se sirve audio pagado con los de antes |
 | Conductor | Si la voz no puede, una línea simple falla con «la voz no pudo decir la línea: <código>»; un paso de receta se reintenta y, si no, falla con alarma y regresa a EN VIVO | Nunca «sigue como si nada» |
 | Simulación | `vtshow simular --voz local` pasa cada línea por la capa de voz real (con la voz de pruebas) y revisa que nada se cortó, que cada audio sonó lo que dura y que los filtros son los del personaje | Es la prueba de que el conjunto funciona, no solo cada pieza |
 
@@ -253,6 +254,13 @@ Hito 3, la voz: ElevenLabs con caché, y una voz local para probar sin keys. Có
 4. **30 ms por letra** como piso de un audio completo (una voz normal dice unas 60). Si una voz muy rápida lo
    dispara, se baja en `proveedores.MS_MINIMOS_POR_LETRA`.
 5. **Voz local `es-419`** de `espeak-ng` para `es-MX`.
+6. **Formato `pcm_22050`** en vez del `mp3_44100_128` de la receta. La voz y los ajustes son los mismos; cambia el
+   muestreo (22.05 kHz: sin agudos por arriba de 11 kHz). `pcm_44100` pide el plan Pro de ElevenLabs. Se compara a oído
+   con `muestras/flash-stream-natural.mp3` del paquete de voz con la key real, antes del primer stream.
+7. **Pronunciación de «7r5».** La tabla del sistema actual dice «siete erre cinco»; se portó tal cual aunque en el aire
+   se le dice «manager». Solo suena si alguien escribe ese usuario. Quitarla es borrar tres líneas de `personaje.yaml`.
+8. **Espacios dentro del nombre.** La tabla vieja aceptaba «7 r 5» y «nube canal» con cualquier separador; aquí solo
+   cuentan las formas escritas en la tabla.
 
 **Falta (no es de este hito):** que el Cerebro llame a `voz/precalentar` al aceptar una redacción para que el audio
 ya esté cuando la voz llegue a la línea (hoy se sintetiza al reproducir, ~1 s con flash); la bocina del pod

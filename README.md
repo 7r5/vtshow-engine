@@ -161,6 +161,11 @@ aceptar nunca un audio cortado. `vtshow/adaptadores/voz.py` es el puerto `Voz` d
 `ELEVENLABS_API_KEY`) y el id de la voz en `datos/secretos/<slug>.yaml` bajo la clave que dice
 `voz.secreto_voz_id` de `personaje.yaml` (`elevenlabs_voz_id`). Nunca en el repo.
 
+**Receta de la voz** (`voz.ajustes` en `personaje.yaml`): estabilidad, similitud, estilo, potenciar hablante y
+velocidad viajan como `voice_settings`. Pixela trae los que fijó el manager (Flash, español, similitud 0.90, sin
+pitch ni ecualizador). **Pronunciación** (`voz.pronunciaciones`): «stream» se dice «strim», pero solo para la voz,
+y sin tocar `@usuarios`, links ni dominios.
+
 **Voz de pruebas (por defecto sin key):** si falta la key o el id, suena una voz local gratis: `espeak-ng`
 si está instalado (`apt install espeak-ng`; en Windows, el instalador de eSpeak NG) y, si no, un murmullo que
 no necesita nada. Es robótica a propósito: sirve para probar que el audio se genera, dura lo que debe, pasa
