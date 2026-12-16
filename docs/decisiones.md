@@ -196,6 +196,7 @@ error una canción cuya cocina seguía viva). Migración `anfitrion/0003`.
 - Los nombres reales de las escenas de OBS en `personajes/pixela/escenas.yaml`.
 - El resto de la Biblia de Pixela: personalidad pública, canon de stream, módulos, tarjetas, ejemplos y gustos (ver `personajes/pixela/biblia/LEEME.md`).
 - Los *scopes* exactos de EventSub para canjes de puntos y mensajes retenidos por AutoMod (hito 5).
+- Que OpenAI responda como supone el falso (ver «Cerebro con OpenAI»): `vtshow cerebro probar --completo` con la key real.
 
 ## Servidor MCP para Muse (2026-12-16)
 
@@ -215,6 +216,31 @@ error una canción cuya cocina seguía viva). Migración `anfitrion/0003`.
 **Suposición por confirmar:** que Muse se conecta a servidores MCP remotos por
 URL con un token fijo en la cabecera. Si solo acepta OAuth, hay que agregar un
 servidor de autorización delante (o Cloudflare Access) sin cambiar las herramientas.
+
+## Cerebro con OpenAI (2026-12-16)
+
+El Cerebro es un cliente más de la API: lee el contexto, pide una línea a OpenAI y la propone. El Núcleo sigue
+validando todo (filtro, formato, largo, repetición, frecuencia de tarjetas, emoción); el modelo no tiene más poder
+que antes.
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| Modelo | `gpt-6-luna` por defecto, configurable en `cerebro.yaml` (con su tabla de precios y su fecha) | `gpt-4o-mini` se apaga el 2027-01-14 y `gpt-5-mini` el 2026-12-11 (documentación de OpenAI consultada el 2026-12-16). Cambiar de modelo es editar un YAML |
+| API | Respuestas (`POST /v1/responses`), `store: false`, salida `json_schema` estricta, `max_output_tokens`, `prompt_cache_key` | Lo que dice el personaje no se guarda en OpenAI; la salida estructurada evita parsear texto libre |
+| Prompt | Mensaje `developer` fijo (la Biblia por capas en orden de autoridad) y mensaje `user` variable | La caché de OpenAI exige el mismo prefijo: lo fijo va primero y no cambia con el reloj ni entre turnos y redacciones |
+| Nunca en vacío | Sin mensajes, tema del manager ni línea que seguir no hay llamada; el mismo trabajo (su «firma») no se pide dos veces; un mensaje se intenta a lo más 2 veces y luego se ignora; un tema, a lo más cada 10 min | El 2026-12-14 el Cerebro llamó 8,515 veces sin nada que decir (≈ $8.50 de $50) |
+| Presupuesto | Tope diario ($1) y mensual ($15), 15 llamadas por minuto y 500 por hora. Antes de cada llamada se pregunta al Núcleo con la cota de lo que costaría (sin caché y con toda la salida); llegar al tope ya es no poder gastar. Avisos al 80 % y al tope | El que gasta no es el que decide si puede: el límite vive en el Núcleo, aunque el Cerebro falle o se reinicie |
+| Libro del gasto | `consumo_llm`, solo se agrega; el Núcleo calcula el costo en micro-USD, siempre redondeado hacia arriba. Cada intento HTTP queda anotado, también los que fallan, sin texto de nadie | Un costo subestimado deja pasar de más; un libro editable no sirve para auditar |
+| Un intento por llamada | Sin reintentos dentro de una llamada: el siguiente ciclo es el reintento | Un bucle de reintentos con un error constante es como se gasta de más |
+| Corta-circuito | 4 fallas seguidas abren el circuito con alarma crítica, pausa de 60 s que se duplica hasta 15 min; una key mala o sin saldo (401/403/404/cuota) abre de golpe por 15 min; un éxito lo cierra y resuelve la alarma | Si OpenAI cae no se insiste; las frases de respaldo cubren la voz |
+| Memoria de streams | SQLite FTS5 (`unicode61`, sin acentos), sin vectores, con k = 3 y topes por caracteres. Se importa por bloques: los términos protegidos pasan a «el manager», se quitan URLs y correos, se excluyen DMs y claves, y solo entran las secciones de stream | La Biblia dice que no es un RAG de vectores; sin servicio extra que cuidar. Lo que no se puede decir nunca llega al modelo |
+| La key | `datos/secretos/openai.yaml` (0600) o `OPENAI_API_KEY_FILE`; nunca variable de entorno plana, nunca en el repo, en logs, en alarmas ni en el libro. El objeto `Llave` no se imprime, copia ni serializa; los logs pasan por un filtro que la tacha | Una key filtrada se paga; el chat y los logs son lo primero que se comparte al pedir ayuda |
+| Pruebas | OpenAI falso que exige el contrato de la API (llave, modelo, esquema estricto, `store: false`, tope de salida) e inyecta fallas; mutaciones (`pytest -m mutacion`: se rompe cada regla y su prueba debe fallar) | Una prueba que nunca ha fallado no demuestra nada |
+
+**Sin verificar contra la API real** (el falso solo comprueba que mi código cumple el contrato como lo entendí):
+nombres exactos de campos de salida y de uso (`cached_tokens`), qué parámetros acepta `gpt-6-luna` (`temperature`
+se manda solo si el YAML la pide), el esquema estricto con nulos y los precios. Los confirma
+`vtshow cerebro probar --completo` con la key real, antes del primer stream.
 
 ## Voz (2026-12-16)
 

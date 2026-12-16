@@ -1,0 +1,47 @@
+# El Cerebro de __NOMBRE__: qué LLM la escribe, cuánto puede gastar y cómo recuerda.
+# Todo esto es configuración, no secreto: la API key vive en datos/secretos/openai.yaml
+# del NAS y nunca en el repo.
+
+# Aviso (página de bajas de OpenAI, 2026-12-16): gpt-4o-mini se apaga el 2027-01-14 y
+# gpt-5-mini ya se apagó el 2026-12-11. El reemplazo oficial barato es gpt-6-luna.
+modelo: gpt-6-luna
+razonamiento: low               # reasoning.effort: «none» para la menor latencia; null = no se manda
+temperatura: null               # null = no se manda; no todos los modelos la aceptan
+max_salida_tokens: 500          # tope por llamada (incluye el razonamiento)
+espera_max_s: 20                # una llamada que tarda más se da por perdida
+intentos_por_mensaje: 2         # llamadas al LLM por el mismo grupo de mensajes; luego se ignoran
+tema_cada_min: 10               # con tema del manager y chat callado, a lo más una llamada cada 10 min
+poll_s: 3                       # cada cuánto mira si hay algo que decir
+
+# Se copia de https://developers.openai.com/api/docs/pricing; el código no adivina precios.
+precios_al: "2026-12-16"
+precios:                        # USD por millón de tokens
+  gpt-6-luna:  {entrada: 0.10, cacheada: 0.01,  salida: 0.50}
+  gpt-4o-mini: {entrada: 0.15, cacheada: 0.075, salida: 0.60}
+
+# Topes duros. Se cuentan en la base: reiniciar el Cerebro no los borra.
+# (2026-12-14: llamó a OpenAI en vacío 8,515 veces; estos topes lo habrían cortado en minutos.)
+presupuesto:
+  diario_usd: 1.00
+  mensual_usd: 15.00
+  llamadas_por_minuto: 15       # cada intento HTTP cuenta, también los que fallan
+  llamadas_por_hora: 500
+  tokens_entrada_max: 16000     # un prompt más grande que esto no se manda (la Biblia fija ronda los 9 000)
+  alarma_en: 0.8                # alarma al manager al llegar al 80 % del tope
+
+corta_circuito:                 # si OpenAI falla seguido, se deja de insistir
+  fallas_seguidas: 4
+  pausa_s: 60
+  pausa_maxima_s: 900
+
+# Memoria de streams y de fans (MEMORIA-STREAMS.md se importa desde fuera del repo:
+# `vtshow memoria importar`). Solo se importa lo narrado de cada stream; la bitácora
+# técnica y el canon (que ya vive en la Biblia) no.
+memoria:
+  activa: true
+  tipos: [stream]
+  k: 3                          # recuerdos por turno, como máximo
+  largo_fragmento: 700
+  largo_total: 1800
+  coincidencias_minimas: 2
+  por_persona: true             # lo que pasó con quien escribe, si su nombre está en la memoria

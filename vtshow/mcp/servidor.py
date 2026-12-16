@@ -136,6 +136,9 @@ HERRAMIENTAS: dict[str, Herramienta] = {h.nombre: h for h in [
     Herramienta("ver_tarea", "observar", "Detalle de una tarea de la fila, con sus pasos verificados.",
                 "GET", "tareas/{tarea_id}", en_ruta=("tarea_id",), solo_lectura=True),
     Herramienta("ver_alarmas", "observar", "Alarmas abiertas del personaje.", "GET", "alarmas", solo_lectura=True),
+    Herramienta("ver_gasto_llm", "observar",
+                "Cuánto lleva gastado el Cerebro en OpenAI hoy y en el mes, contra sus topes, y en qué se fue.",
+                "GET", "gasto", solo_lectura=True),
     Herramienta("reconocer_alarma", "observar", "Marca una alarma como vista por el manager.",
                 "POST", "alarmas/{alarma_id}/reconocer", en_ruta=("alarma_id",), idempotente=True),
 ]}

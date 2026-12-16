@@ -26,8 +26,22 @@ jobs:
       - run: pytest
       - name: Show simulado de 2 horas
         run: vtshow simular --horas 2
+      - name: Show simulado de 2 horas con el Cerebro real (contra un OpenAI de mentiras)
+        run: vtshow simular --horas 2 --cerebro openai-falso
       - name: Show simulado de 2 horas, con cada línea por la capa de voz
         run: vtshow simular --horas 2 --voz local
+
+  # Romper cada regla del Cerebro a propósito: cada rotura debe hacer fallar su
+  # prueba. Es lento (un pytest por regla), por eso va aparte y en paralelo.
+  mutaciones:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -e ".[dev]"
+      - run: pytest -m mutacion
 
   imagen:
     runs-on: ubuntu-latest
@@ -42,6 +56,13 @@ jobs:
           docker run -d --name vtshow-ci -p 8770:8770 -v "$PWD/tmp-datos:/datos" vtshow-nucleo
           for i in $(seq 1 20); do curl -fs http://127.0.0.1:8770/v1/salud && exit 0; sleep 1; done
           docker logs vtshow-ci; exit 1
+      - name: El Cerebro viene en la imagen y, sin key, no arranca (no llama a nadie)
+        run: |
+          code=0
+          docker run --rm vtshow-nucleo vtshow cerebro --api http://127.0.0.1:1 --personaje pixela > /tmp/cerebro.txt 2>&1 || code=$?
+          cat /tmp/cerebro.txt
+          test "$code" = 2
+          grep -q openai.yaml /tmp/cerebro.txt
       - name: MCP del contenedor, con token de Muse
         run: |
           docker exec vtshow-ci vtshow personaje alta pixela
