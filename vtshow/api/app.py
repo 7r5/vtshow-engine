@@ -70,6 +70,9 @@ class PropuestaIn(BaseModel):
     atiende: list[int] = []
     ignora: list[int] = []
     tema_id: int | None = None
+    emocion: str | None = None
+    tarjeta: str | None = None
+    intento: int = Field(1, ge=1, le=2)
 
 
 class ComandoIn(BaseModel):
@@ -266,7 +269,8 @@ def crear_app(nucleo: Nucleo, tokens: Tokens, *, programar_cada_s: float | None 
     @app.post(P + "/propuestas")
     def propuesta(cuerpo: PropuestaIn, p: NucleoPersonaje = Depends(cerebro_)):
         tid = cerebro.proponer(p, texto=cuerpo.texto, clave=cuerpo.clave, atiende=cuerpo.atiende,
-                               ignora=cuerpo.ignora, tema_id=cuerpo.tema_id)
+                               ignora=cuerpo.ignora, tema_id=cuerpo.tema_id, emocion=cuerpo.emocion,
+                               tarjeta=cuerpo.tarjeta, intento=cuerpo.intento)
         return {"tarea_id": tid or None}
 
     # Muse y panel: comandos ───────────────────────────────────────

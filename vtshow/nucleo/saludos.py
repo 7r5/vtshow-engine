@@ -58,7 +58,8 @@ def registrar_llegada(p: "NucleoPersonaje", sesion_id: int, persona_id: int, ide
                 componer(p, [], llegada_id)
             tarea_id = p.fila.encolar(
                 tipo="saludo", prioridad=1, origen="sistema", clave=f"saludo-cumple-{sesion_id}-{persona_id}",
-                texto=texto, payload={"personas": [persona_id], "cumpleanos": True}, sesion_id=sesion_id,
+                texto=texto, payload={"personas": [persona_id], "cumpleanos": True, **p.voz_de("saludo")},
+                sesion_id=sesion_id,
                 caduca_en=ahora + CADUCIDAD_SALUDO_MS)
         else:
             tarea_id = _agrupar(p, sesion_id, persona_id, llegada_id, ahora)
@@ -82,7 +83,7 @@ def _agrupar(p: "NucleoPersonaje", sesion_id: int, persona_id: int, llegada_id: 
     texto = componer(p, _nombres(p, [persona_id]), llegada_id)
     return p.fila.encolar(
         tipo="saludo", prioridad=1, origen="sistema", clave=f"saludo-{sesion_id}-{llegada_id}", texto=texto,
-        payload={"grupo": 1, "personas": [persona_id]}, sesion_id=sesion_id,
+        payload={"grupo": 1, "personas": [persona_id], **p.voz_de("saludo")}, sesion_id=sesion_id,
         caduca_en=ahora + CADUCIDAD_SALUDO_MS)
 
 

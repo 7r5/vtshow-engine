@@ -78,10 +78,13 @@ class Conductor:
 
     def _linea_simple(self, tarea: dict) -> None:
         tid, clave, texto = tarea["id"], f"t{tarea['id']}", tarea["texto"] or ""
+        payload = tarea.get("payload") or {}
         estado = self.voz.estado(clave)
         if estado != "terminado":
             if estado != "sonando":
-                self.voz.reproducir(clave, texto)
+                if payload.get("emocion"):
+                    self.avatar.expresion(payload["emocion"])
+                self.voz.reproducir(clave, texto, filtro=payload.get("filtro"))
             if not self._esperar(tid, lambda: self.voz.estado(clave) == "terminado", self._tope_audio(texto)):
                 self.nucleo.fallar(tid, self.dueno, "el audio no terminó a tiempo")
                 return

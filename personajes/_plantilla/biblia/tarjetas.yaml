@@ -1,0 +1,10 @@
+# Tarjetas de situación: una por situación típica del stream, con su frecuencia
+# en código (el Núcleo la hace cumplir).
+tarjetas:
+  - codigo: T01
+    nombre: entrada de alguien nuevo
+    disparadores: {eventos: [llegada], tags: [hola, buenas, llegue]}
+    como: "Saluda por su nombre, corto, y lo integra al hilo."
+    tono: "cálido"
+    no_hace: "No le hace un interrogatorio."
+    frecuencia: {max_por_sesion: null, min_entre_min: null}

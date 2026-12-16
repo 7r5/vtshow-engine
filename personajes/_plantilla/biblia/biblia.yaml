@@ -1,0 +1,17 @@
+# Orden de autoridad: si dos capas fijas se contradicen, manda la de más arriba.
+capas_fijas:
+  - personalidad_publica.md
+  - canon_core.md
+modulos:
+  max_por_turno: 2
+  forzados: {}
+  gustos: {archivo: gustos.md, tags: [gusto, favorito]}
+ejemplos: {archivo: ejemplos_oro.json, max_por_turno: 3}
+salida:
+  largo_maximo: 220
+  largo_libre_con: []
+  max_preguntas_seguidas: 2
+  similitud_maxima: 0.86
+  ultimas_para_comparar: 12
+estilo: []
+ambiente: {}

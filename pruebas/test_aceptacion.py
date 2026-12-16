@@ -92,7 +92,10 @@ def test_un_respaldo_corrupto_no_se_restaura(tmp_path):
 
 def test_las_migraciones_corren_una_sola_vez(tmp_path):
     b = Base(tmp_path / "x.db")
-    assert migrar(b, "personaje", 1) == ["0001_v2", "0002_alarmas_clave"]
+    from vtshow.db.migraciones import _archivos
+    todas = [v for v, _ in _archivos("personaje")]
+    assert todas[:2] == ["0001_v2", "0002_alarmas_clave"]
+    assert migrar(b, "personaje", 1) == todas
     assert migrar(b, "personaje", 2) == []
 
 

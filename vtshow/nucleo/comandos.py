@@ -141,11 +141,18 @@ def por_que_no_habla(p, args, cid):
     return {"razones": razones or ["nada la detiene: debería estar hablando"], "ultimas_tareas": tareas}
 
 
+def _voz_manager(p, args) -> dict:
+    try:
+        return p.voz_de("manager", args.get("emocion"))
+    except InvarianteRota as e:
+        raise Rechazado(e.codigo, e.detalle) from e
+
+
 def decir(p, args, cid):
     texto = _texto(args)
     _filtrar(p, texto)
     tid = p.fila.encolar(tipo="linea", prioridad=2, origen="manager", clave=f"cmd-{cid}", texto=texto,
-                         comando_id=cid, caduca_en=p.reloj.ahora() + 5 * MINUTO)
+                         comando_id=cid, caduca_en=p.reloj.ahora() + 5 * MINUTO, payload=_voz_manager(p, args))
     return {"tarea_id": tid}
 
 
@@ -176,7 +183,7 @@ def cortar_y_decir(p, args, cid):
     if actual:
         p.fila.interrumpir(actual["id"], "el manager la cortó")
     tid = p.fila.encolar(tipo="linea", prioridad=0, origen="manager", clave=f"cmd-{cid}", texto=texto,
-                         comando_id=cid)
+                         comando_id=cid, payload=_voz_manager(p, args))
     return {"interrumpida": actual["id"] if actual else None, "tarea_id": tid}
 
 

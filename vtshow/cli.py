@@ -41,7 +41,11 @@ def cmd_validar(args) -> int:
         for p in problemas:
             print(f"  - {p}")
         return 1
+    from .personajes import cargar
+    faltantes = cargar(Path(args.ruta)).biblia.faltantes
     print(f"✓ {args.ruta} es un paquete válido")
+    if faltantes:
+        print(f"  aviso: capas de la Biblia declaradas que aún no existen: {', '.join(faltantes)}")
     return 0
 
 

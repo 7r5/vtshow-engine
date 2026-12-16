@@ -23,6 +23,11 @@ falsos. No toca el sistema que hoy transmite.
 | Ningún freno eterno ni olvidado | caducidad obligatoria (≤ 24 h) + preflight los revoca | `test_programador_y_cocina.py` |
 | El stream no abre sin autorización del manager | trigger en `turnos` | `test_programador_y_cocina.py` |
 | Si la ingesta muere, hay alarma en < 2 min | latidos por actividad + Kuma | `test_aceptacion.py` |
+| La personalidad viene de la Biblia por capas, en orden de autoridad | `biblia/` del paquete + `contexto()` | `test_biblia.py` |
+| Cada línea del Cerebro: ≤ 220 caracteres, sin markdown ni emojis, sin parecerse a lo dicho, emoción válida | `proponer()` | `test_biblia.py` |
+| Relleno, plantillas, slang, tercera pregunta seguida, chiste en ambiente serio: se regenera una vez | `proponer(intento=…)` | `test_biblia.py` |
+| Frecuencias por tarjeta y candado de filtros de voz en código, no en palabras | `proponer()` | `test_biblia.py` |
+| Bits y follows son eventos que se agradecen por nombre; los emotes no son texto | `eventos.py` | `test_biblia.py` |
 | El motor no conoce a ningún personaje | — | `test_el_motor_no_menciona_a_ningun_personaje` |
 
 ## Estructura
@@ -39,7 +44,7 @@ vtshow/            el motor (genérico, sin nombres de personaje)
   simulacion.py    shows completos sobre un reloj falso
 personajes/
   _plantilla/      base para una VTuber nueva
-  pixela/            personaje.yaml, frases, límites, escenas, avatar, recetas/
+  pixela/            personaje.yaml, biblia/, frases, límites, escenas, avatar, recetas/
 despliegue/        Dockerfile, compose.yaml para el NAS
 pruebas/           invariantes, fila, caos, saludos, privacidad, comandos, API, aceptación
 datos/             (fuera del repo) anfitrion.db, personajes/<slug>/nucleo.db, secretos/
@@ -98,5 +103,19 @@ Una escritura que rompe una regla responde `409 {"codigo": "<regla>"}`.
 - **Hito 4:** escenas como rutas web y canción completa en el pod.
 - **Hito 5:** ingesta real de Twitch/YouTube, Cerebro con OpenAI, importar `fans.json`.
 - **Hito 6:** asistente de setup y segundo personaje. **Hito 7:** primer stream real.
+
+## La Biblia
+
+Cada personaje trae su personalidad en `personajes/<slug>/biblia/`, por capas
+(detalle en `vtshow/personajes/biblia.py`). El Cerebro recibe en cada turno:
+las capas fijas en orden de autoridad (personalidad pública, núcleo), y para el
+mensaje que va a atender su tarjeta de situación, hasta 2 módulos y hasta 3
+ejemplos de oro elegidos por etiquetas, más el contexto de la persona y el hilo
+vivo (tema del manager, últimas líneas, lo que sigue en la fila). La Biblia
+dice *cómo* se dice; la fila decide *qué va primero*.
+
+Los módulos (`<!-- tags: … -->`) y `ejemplos_oro.json` usan el mismo formato
+que el Director, para copiarlos tal cual. Qué falta copiar de Pixela:
+`personajes/pixela/biblia/LEEME.md`.
 
 Decisiones y diferencias con el documento de diseño: `docs/decisiones.md`.

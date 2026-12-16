@@ -186,14 +186,20 @@ class Simulacion:
         if not propuesta:
             return
         self._n_cerebro += 1
-        try:
-            cerebro.proponer(self.p, texto=propuesta["texto"], atiende=propuesta.get("atiende"),
-                             tema_id=propuesta.get("tema_id"), clave=f"cerebro-{s['id']}-{self._n_cerebro}")
-        except Rechazado as e:
-            self.rechazos[e.codigo] += 1
-            if propuesta.get("atiende"):  # no se queda atorado en el mismo mensaje
-                cerebro.proponer(self.p, texto="", ignora=propuesta["atiende"],
-                                 clave=f"cerebro-ign-{s['id']}-{self._n_cerebro}")
+        for intento in (1, 2):  # una falla de estilo se regenera una vez; al segundo intento pasa anotada
+            try:
+                cerebro.proponer(self.p, texto=propuesta["texto"], atiende=propuesta.get("atiende"),
+                                 tema_id=propuesta.get("tema_id"), emocion=propuesta.get("emocion"),
+                                 tarjeta=propuesta.get("tarjeta"), intento=intento,
+                                 clave=f"cerebro-{s['id']}-{self._n_cerebro}")
+                return
+            except Rechazado as e:
+                self.rechazos[e.codigo] += 1
+                if e.codigo != "estilo":
+                    break
+        if propuesta.get("atiende"):  # no se queda atorado en el mismo mensaje
+            cerebro.proponer(self.p, texto="", ignora=propuesta["atiende"],
+                             clave=f"cerebro-ign-{s['id']}-{self._n_cerebro}")
 
     def _cocina(self) -> None:
         ahora = self.reloj.ahora()

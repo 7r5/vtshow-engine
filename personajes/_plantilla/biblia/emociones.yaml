@@ -1,0 +1,5 @@
+validas: [neutral, sonrisa, feliz, triste, sorprendida, pensando, saludando, corazon]
+por_defecto: neutral
+por_tipo: {saludo: saludando, alerta: corazon, manager: neutral, sistema: sonrisa}
+filtros_de_voz: {}
+min_lineas_entre_filtros: 12

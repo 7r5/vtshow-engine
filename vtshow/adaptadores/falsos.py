@@ -19,6 +19,7 @@ class _Audio:
     inicio: int
     fin: int
     cortado: bool = False
+    filtro: str | None = None
 
 
 class VozFalsa:
@@ -32,9 +33,9 @@ class VozFalsa:
     def duracion(self, texto: str) -> int:
         return max(self.minimo_ms, len(texto) * self.ms_por_caracter)
 
-    def reproducir(self, clave: str, texto: str) -> None:
+    def reproducir(self, clave: str, texto: str, filtro: str | None = None) -> None:
         ahora = self.reloj.ahora()
-        audio = _Audio(clave, texto, ahora, ahora + self.duracion(texto))
+        audio = _Audio(clave, texto, ahora, ahora + self.duracion(texto), filtro=filtro)
         self.registro.append(audio)
         self._por_clave[clave] = audio
 
@@ -128,11 +129,30 @@ class AvatarFalso:
         return self._actual
 
 
+_INICIOS = ["fíjate que", "no manches,", "o sea,", "te digo que", "la neta", "ahí te va:", "mira,"]
+_MEDIOS = ["mi quincena", "el brazo izquierdo", "la renta de este mes", "mi cargador", "la maquila",
+           "el chat de hoy", "mi garantía", "la impresora del jefe", "el wifi del vecino"]
+_FINALES = ["sigue en pruebas", "ya no me alcanza", "se reinició solo", "me cae bien", "anda raro hoy",
+            "pidió aumento", "se quedó cargando"]
+
+
+_CIERRES = ["y eso que es martes", "como siempre", "no me pregunten cómo", "lo juro por mi batería",
+            "pero ahí la llevamos", "y nadie me avisó", "otra vez"]
+
+
+def _frase(n: int) -> str:
+    """Respuestas deterministas y variadas: el LLM falso no debe repetirse más que uno real."""
+    import random
+    az = random.Random(n)
+    return f"{az.choice(_INICIOS)} {az.choice(_MEDIOS)} {az.choice(_FINALES)}, {az.choice(_CIERRES)}."
+
+
 @dataclass
 class LLMFalso:
     """LLM determinista. Modos: 'responder' al mensaje más antiguo, 'fijo' (siempre `texto_fijo`)."""
     modo: str = "responder"
     texto_fijo: str = ""
+    emocion: str | None = None
     contextos_vistos: list[dict] = field(default_factory=list)
 
     def generar(self, contexto: dict) -> dict | None:
@@ -143,9 +163,9 @@ class LLMFalso:
             tema = contexto.get("tema_manager")
             if not atiende and not tema:
                 return None
-            return {"texto": self.texto_fijo, "atiende": atiende, "tema_id": tema["id"] if tema else None}
+            return {"texto": self.texto_fijo, "atiende": atiende, "tema_id": tema["id"] if tema else None,
+                    "emocion": self.emocion}
         if not mensajes:
             return None
         m = mensajes[0]
-        return {"texto": f"{m['nombre']}, qué bueno que lo dices: «{m['texto'][:60]}» (#{m['id']})",
-                "atiende": [m["id"]]}
+        return {"texto": f"{m['nombre']}, {_frase(m['id'])}", "atiende": [m["id"]], "emocion": self.emocion}

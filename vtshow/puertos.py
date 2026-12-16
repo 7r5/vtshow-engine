@@ -17,8 +17,8 @@ EstadoMedio = Literal["reproduciendo", "terminado", "desconocido"]
 
 
 class Voz(Protocol):
-    def reproducir(self, clave: str, texto: str) -> None:
-        """Empieza a decir `texto` (sintetizado o tomado de la caché)."""
+    def reproducir(self, clave: str, texto: str, filtro: str | None = None) -> None:
+        """Empieza a decir `texto` (sintetizado o de la caché), con su filtro de voz si lo trae."""
 
     def estado(self, clave: str) -> EstadoAudio:
         ...

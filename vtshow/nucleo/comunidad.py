@@ -129,17 +129,18 @@ class Comunidad:
     def registrar_interaccion(self, *, identidad_id: int, red: str, mensaje_id: str, tipo: str,
                               texto: str | None, registrada_por: str, ocurrio_en: int | None = None,
                               sesion_id: int | None = None, url: str | None = None, hilo_ref: str | None = None,
-                              restringida: bool = False, clasificacion: str | None = None) -> tuple[int, bool]:
+                              restringida: bool = False, clasificacion: str | None = None,
+                              es_emote: bool = False) -> tuple[int, bool]:
         """Idempotente por (red, mensaje_id). Regresa (id, es_nueva)."""
         ahora = self.reloj.ahora()
         ocurrio = ocurrio_en or ahora
         borrar = ocurrio + RETENCION_PRIVADA_MS if tipo in TIPOS_PRIVADOS and texto else None
         cur = self.db.ejecutar(
             "INSERT INTO interacciones (identidad_id, red, mensaje_id, tipo, restringida, texto, url, hilo_ref, "
-            " sesion_id, clasificacion, registrada_por, ocurrio_en, registrada_en, borrar_texto_en) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (red, mensaje_id) DO NOTHING",
+            " sesion_id, clasificacion, registrada_por, ocurrio_en, registrada_en, borrar_texto_en, es_emote) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (red, mensaje_id) DO NOTHING",
             (identidad_id, red, mensaje_id, tipo, int(restringida), texto, url, hilo_ref, sesion_id,
-             clasificacion, registrada_por, ocurrio, ahora, borrar))
+             clasificacion, registrada_por, ocurrio, ahora, borrar, int(es_emote)))
         if cur.rowcount == 0:
             return self.db.valor("SELECT id FROM interacciones WHERE red = ? AND mensaje_id = ?", (red, mensaje_id)), False
         return cur.lastrowid, True

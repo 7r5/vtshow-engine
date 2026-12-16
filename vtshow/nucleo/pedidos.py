@@ -60,7 +60,7 @@ def _decir(p: "NucleoPersonaje", clave_frase: str, clave_tarea: str, interaccion
         return None
     texto = elegir_frase(p.paquete.frases, clave_frase, clave_tarea).format(**variables)
     tarea_id = p.fila.encolar(tipo="linea", prioridad=2, origen="sistema", clave=clave_tarea, texto=texto,
-                              caduca_en=p.reloj.ahora() + CADUCIDAD_ACUSE_MS)
+                              caduca_en=p.reloj.ahora() + CADUCIDAD_ACUSE_MS, payload=p.voz_de("sistema"))
     if interaccion_id:
         p.db.ejecutar("UPDATE interacciones SET estado_atencion = 'leido', atendida_por_tarea = ? WHERE id = ?",
                       (tarea_id, interaccion_id))

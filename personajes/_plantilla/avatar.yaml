@@ -1,6 +1,4 @@
-# Avatar PNG por capas. Valores de partida: se calibran en el hito 3 con
-# capturas lado a lado contra el modelo actual de PNGTuber Remix.
-expresiones: [neutral, feliz, triste, sorprendida, enojada, pensando, cantando]
+expresiones: [neutral, sonrisa, feliz, triste, sorprendida, pensando, saludando, corazon]
 respiracion: {amplitud_px: 4, periodo_ms: 3800}
 boca: {umbral: 0.08, suavizado_ms: 60, histeresis: 0.02}
 balanceo: {amplitud_px: 12}

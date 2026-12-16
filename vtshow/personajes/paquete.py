@@ -2,7 +2,7 @@
 
     personajes/<slug>/
       personaje.yaml    identidad pública, zona horaria, canales, horarios, voz
-      personalidad.md   canon y forma de hablar (lo lee el Cerebro)
+      biblia/           la personalidad por capas (ver vtshow.personajes.biblia)
       frases.yaml       plantillas de saludos, acuses, presentaciones
       limites.yaml      temas vetados, términos internos, afirmaciones prohibidas
       manager.yaml      qué puede decir del manager dentro del roleo
@@ -24,6 +24,8 @@ import yaml
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from ..recetas import Receta, RecetaInvalida, cargar as cargar_receta, validar as validar_receta, variables_de
+from . import biblia as _biblia
+from .biblia import Biblia
 
 DIAS = ["lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo"]
 ESCENAS_REQUERIDAS = {"EN_VIVO", "CANTO", "ESPERA", "DESPEDIDA"}
@@ -38,6 +40,8 @@ FRASES_REQUERIDAS: dict[str, set[str]] = {
     "saludo_cumpleanos": {"nombre"},
     "sub": {"nombre"},
     "donacion": {"nombre"},
+    "bits": {"nombre", "cantidad"},
+    "follow": {"nombre"},
     "acuse_cancion": {"nombre", "titulo"},
     "pedir_link": {"nombre"},
     "presentacion_cancion": {"titulo", "artista", "nombre"},
@@ -141,7 +145,7 @@ class AvatarYaml(BaseModel):
 class Paquete:
     ruta: Path
     personaje: PersonajeYaml
-    personalidad: str
+    biblia: Biblia
     frases: dict[str, list[str]]
     limites: LimitesYaml
     manager: ManagerYaml
@@ -206,7 +210,7 @@ def _cargar_sin_validar(ruta: Path) -> Paquete:
     return Paquete(
         ruta=ruta,
         personaje=personaje,
-        personalidad=(ruta / "personalidad.md").read_text(encoding="utf-8"),
+        biblia=_biblia.cargar(ruta / "biblia"),
         frases=frases,
         limites=LimitesYaml(**_yaml(ruta / "limites.yaml")),
         manager=ManagerYaml(**_yaml(ruta / "manager.yaml")),
@@ -222,12 +226,13 @@ def validar(ruta: Path) -> list[str]:
     problemas: list[str] = []
     if not ruta.is_dir():
         return [f"{ruta} no es una carpeta"]
-    for nombre in ["personaje.yaml", "personalidad.md", "frases.yaml", "limites.yaml",
+    for nombre in ["personaje.yaml", "frases.yaml", "limites.yaml",
                    "manager.yaml", "escenas.yaml", "avatar.yaml"]:
         if not (ruta / nombre).is_file():
             problemas.append(f"falta {nombre}")
-    if not (ruta / "recetas").is_dir():
-        problemas.append("falta la carpeta recetas/")
+    for carpeta in ["recetas", "biblia"]:
+        if not (ruta / carpeta).is_dir():
+            problemas.append(f"falta la carpeta {carpeta}/")
     if problemas:
         return problemas
 
@@ -240,6 +245,10 @@ def validar(ruta: Path) -> list[str]:
             modelo(**_yaml(ruta / nombre))
         except (ValidationError, TypeError, yaml.YAMLError) as e:
             problemas.append(f"{nombre}: {e}")
+    if problemas:
+        return problemas
+    expresiones = AvatarYaml(**_yaml(ruta / "avatar.yaml")).expresiones
+    problemas.extend(_biblia.validar(ruta / "biblia", expresiones))
     if problemas:
         return problemas
 

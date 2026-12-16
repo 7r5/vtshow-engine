@@ -56,6 +56,15 @@ class NucleoPersonaje:
             "SELECT id, tipo, valor, patron FROM restricciones_salida WHERE vigente_desde <= ? "
             "AND (vigente_hasta IS NULL OR vigente_hasta > ?)", (ahora, ahora))]
 
+    def voz_de(self, tipo: str, emocion: str | None = None) -> dict:
+        """Emoción y filtro de voz para lo que no genera el Cerebro (saludos, alertas, órdenes)."""
+        biblia = self.paquete.biblia
+        emocion = emocion or biblia.emocion_para(tipo)
+        if emocion not in biblia.emociones.validas:
+            raise InvarianteRota("emocion_invalida", f"«{emocion}» no es una emoción del personaje")
+        filtro = biblia.filtro_de(emocion)
+        return {"emocion": emocion, "filtro": filtro.filtro if filtro else None}
+
     def cocina_encolar(self, cancion_id: int, prioridad: int) -> int:
         if self._cocina_encolar is None:
             raise InvarianteRota("sin_cocina", "este Núcleo no tiene cocina configurada")

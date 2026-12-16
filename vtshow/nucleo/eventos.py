@@ -17,6 +17,8 @@ if TYPE_CHECKING:
     from .personaje import NucleoPersonaje
 
 TIPOS = {"chat", "llegada", "sub", "donacion", "bits", "canje", "automod_retenido", "follow", "raid"}
+# Dinero primero (TOP 0); un follow es una alerta normal.
+PRIORIDAD_ALERTA = {"sub": 0, "donacion": 0, "bits": 0, "follow": 3}
 TIPO_INTERACCION = {"chat": "chat", "sub": "sub", "donacion": "donacion", "bits": "bits", "canje": "canje",
                     "automod_retenido": "chat"}
 
@@ -51,7 +53,8 @@ def procesar(p: "NucleoPersonaje", ev: Evento) -> dict:
         interaccion_id, nueva = p.comunidad.registrar_interaccion(
             identidad_id=identidad_id, red=ev.red, mensaje_id=ev.mensaje_id, tipo=TIPO_INTERACCION[ev.tipo],
             texto=ev.texto, registrada_por="ingesta", ocurrio_en=ev.ocurrio_en,
-            sesion_id=sesion["id"] if sesion else None, restringida=ev.tipo == "automod_retenido")
+            sesion_id=sesion["id"] if sesion else None, restringida=ev.tipo == "automod_retenido",
+            es_emote=bool(ev.datos.get("es_emote")))
         resultado["interaccion_id"] = interaccion_id
         if not nueva:
             resultado["resultado"] = "duplicado"
@@ -69,14 +72,14 @@ def procesar(p: "NucleoPersonaje", ev: Evento) -> dict:
     if p.comunidad.tiene_regla(persona_id, "tono_serio_y_escalar") and ev.tipo == "chat":
         p.salud.alarma("comunidad", "aviso", f"mensaje nuevo de una persona con escalamiento (persona {persona_id})")
 
-    if ev.tipo == "chat" and interaccion_id:
+    if ev.tipo == "chat" and interaccion_id and not ev.datos.get("es_emote"):
         pedido = pedidos.desde_chat(p, persona_id=persona_id, interaccion_id=interaccion_id, texto=ev.texto or "")
         if pedido:
             resultado["pedido_id"] = pedido
 
-    if sesion_en_vivo and ev.tipo in ("sub", "donacion"):
+    if sesion_en_vivo and ev.tipo in ("sub", "donacion", "bits", "follow"):
         resultado["tarea_id"] = _alerta(p, ev, persona_id, interaccion_id)
-        if ev.tipo == "donacion":
+        if ev.tipo in ("donacion", "bits"):
             p.comunidad.agregar_pendiente(persona_id, "reconocimiento_siguiente_stream",
                                           "reconocer por nombre en el siguiente stream")
     resultado.setdefault("resultado", "registrado")
@@ -87,14 +90,16 @@ def _alerta(p: "NucleoPersonaje", ev: Evento, persona_id: int, interaccion_id: i
     nombre = p.db.valor("SELECT nombre_publico FROM personas WHERE id = ?", (persona_id,)) or ev.usuario
     if not p.filtro.permite(nombre):
         nombre = "alguien muy especial"
-    clave_frase = "sub" if ev.tipo == "sub" else "donacion"
+    # Los cheers son un evento, no un mensaje: «<nombre> donó N bits», por nombre y en corto.
+    prioridad = PRIORIDAD_ALERTA[ev.tipo]
     if ev.tipo == "sub" and "sub" in p.paquete.recetas:
-        tarea_id = p.encolar_receta("sub", tipo="alerta", prioridad=0, clave=f"alerta-{ev.red}-{ev.mensaje_id}",
-                                    variables={"nombre": nombre}, origen="alerta")
+        tarea_id = p.encolar_receta("sub", tipo="alerta", prioridad=prioridad, clave=f"alerta-{ev.red}-{ev.mensaje_id}",
+                                    variables={"nombre": nombre}, origen="alerta", payload=p.voz_de("alerta"))
     else:
-        texto = elegir_frase(p.paquete.frases, clave_frase, ev.mensaje_id).format(nombre=nombre)
-        tarea_id = p.fila.encolar(tipo="alerta", prioridad=0, origen="alerta",
-                                  clave=f"alerta-{ev.red}-{ev.mensaje_id}", texto=texto)
+        cantidad = ev.datos.get("cantidad", "")
+        texto = elegir_frase(p.paquete.frases, ev.tipo, ev.mensaje_id).format(nombre=nombre, cantidad=cantidad)
+        tarea_id = p.fila.encolar(tipo="alerta", prioridad=prioridad, origen="alerta",
+                                  clave=f"alerta-{ev.red}-{ev.mensaje_id}", texto=texto, payload=p.voz_de("alerta"))
     if interaccion_id:
         p.db.ejecutar("UPDATE interacciones SET estado_atencion = 'leido', atendida_por_tarea = ? WHERE id = ?",
                       (tarea_id, interaccion_id))
