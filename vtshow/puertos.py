@@ -17,8 +17,10 @@ EstadoMedio = Literal["reproduciendo", "terminado", "desconocido"]
 
 
 class Voz(Protocol):
-    def reproducir(self, clave: str, texto: str, filtro: str | None = None) -> None:
-        """Empieza a decir `texto` (sintetizado o de la caché), con su filtro de voz si lo trae."""
+    def reproducir(self, clave: str, texto: str, filtro: str | None = None,
+                   filtro_parametros: dict | None = None) -> None:
+        """Empieza a decir `texto` (sintetizado o de la caché), con su filtro de voz y sus parámetros
+        (los de emociones.yaml: el adaptador no inventa cómo suena un filtro)."""
 
     def estado(self, clave: str) -> EstadoAudio:
         ...
@@ -67,6 +69,21 @@ class Escena(Protocol):
 
     def musica_detener(self) -> None:
         ...
+
+    # Canto: la canción como interpretación (ver vtshow/nucleo/canto.py). La escena ejecuta el
+    # plan contra el reloj del audio; el Conductor lo vigila con lo que la escena reporta.
+    def cantar(self, clave: str, plan: dict) -> None:
+        """Empieza la canción del plan: mezcla al aire, voz guía SOLO para la boca, letra, expresiones y balanceo."""
+
+    def canto_estado(self, clave: str) -> dict:
+        """Leído del estado real: {estado: reproduciendo|terminado|desconocido, cursor_ms, linea (n en pantalla
+        o None), expresion, guia_al_aire (bool), deriva_ms (desfase del balanceo contra el ritmo)}."""
+
+    def canto_cerrar(self, expresion_final: str | None) -> None:
+        """Quita la letra, apaga la voz guía y regresa el avatar a su lugar (con `expresion_final` si viene)."""
+
+    def canto_limpio(self) -> bool:
+        """Sin letra en pantalla, sin voz guía y el avatar en su lugar."""
 
 
 class Avatar(Protocol):

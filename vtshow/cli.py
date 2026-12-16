@@ -9,6 +9,8 @@
     vtshow respaldar --destino /mnt/respaldos/vtshow --cada-min 60
     vtshow restaurar <respaldo.db> <destino.db>
     vtshow simular --horas 2
+    vtshow arte extraer <modelo.pngRemix> --personaje <slug>
+    vtshow arte verificar --personaje <slug>
 
 Las rutas por defecto salen de VTSHOW_DATOS (./datos) y VTSHOW_PERSONAJES (./personajes).
 """
@@ -150,6 +152,71 @@ def cmd_simular(args) -> int:
         return 0
 
 
+_ENCABEZADO_MANIFIESTO = """\
+# Los binarios (.pngRemix, PNG de expresiones) no van en el repo: viven en
+# $VTSHOW_DATOS/<carpeta>. Cada archivo se registra aquí con su SHA-256 para
+# verificar que el pod usa el correcto. Generado con `vtshow arte extraer`.
+"""
+
+
+def cmd_arte_extraer(args) -> int:
+    import yaml
+    from .arte import remix
+    from .personajes.paquete import AvatarYaml, _yaml
+
+    paquete = _personajes(args) / args.personaje
+    if not paquete.is_dir():
+        print(f"no existe el paquete {paquete}")
+        return 2
+    modelo = Path(args.modelo)
+    carpeta = Path("arte") / args.personaje / re.sub(r"[^a-z0-9]+", "-", modelo.stem.lower()).strip("-")
+    destino = _datos(args) / carpeta
+    try:
+        r = remix.extraer(modelo, destino)
+    except remix.ModeloInvalido as e:
+        print(f"✗ {modelo.name}: {e}")
+        return 1
+    print(f"{len(r['estados'])} expresiones, {r['capas']} capas → {destino}")
+    for aviso in r["avisos"]:
+        print(f"  aviso: {aviso}")
+    if r["imagenes_sin_uso"]:
+        print(f"  imágenes que ningún estado usa (no se copiaron): {', '.join(r['imagenes_sin_uso'])}")
+    manifiesto = paquete / "arte" / "manifiesto.yaml"
+    manifiesto.parent.mkdir(exist_ok=True)
+    cuerpo = {"modelo": modelo.name, "carpeta": carpeta.as_posix(), "archivos": r["manifiesto"]}
+    manifiesto.write_text(_ENCABEZADO_MANIFIESTO + yaml.safe_dump(cuerpo, allow_unicode=True, sort_keys=False,
+                                                                   default_flow_style=None, width=200),
+                          encoding="utf-8")
+    print(f"manifiesto → {manifiesto}")
+    avatar = paquete / "avatar.yaml"
+    if avatar.is_file():
+        estados = set(AvatarYaml(**_yaml(avatar)).estados)
+        nuevos, sobran = sorted(set(r["estados"]) - estados), sorted(estados - set(r["estados"]))
+        if nuevos:
+            print(f"  en el modelo pero no en avatar.yaml: {', '.join(nuevos)}")
+        if sobran:
+            print(f"✗ avatar.yaml pide estados que el modelo no tiene: {', '.join(sobran)}")
+            return 1
+    return 0
+
+
+def cmd_arte_verificar(args) -> int:
+    from .arte import remix
+    from .personajes.paquete import _yaml
+
+    manifiesto = _personajes(args) / args.personaje / "arte" / "manifiesto.yaml"
+    m = _yaml(manifiesto) if manifiesto.is_file() else {}
+    if not m.get("carpeta"):
+        print(f"{manifiesto}: sin carpeta de arte registrada")
+        return 2
+    problemas = remix.verificar(_datos(args) / m["carpeta"], m.get("archivos") or [])
+    if problemas:
+        print("✗ " + "\n✗ ".join(problemas))
+        return 1
+    print(f"✓ {len(m['archivos']) - 1} archivos coinciden con el manifiesto")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="vtshow", description="Motor de shows en vivo para VTubers de IA")
     ap.add_argument("--datos", help="carpeta de datos (por defecto $VTSHOW_DATOS o ./datos)")
@@ -202,6 +269,16 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--horas", type=float, default=2.0)
     s.add_argument("--semilla", type=int, default=7)
     s.set_defaults(f=cmd_simular)
+
+    arte = sub.add_parser("arte", help="arte del personaje (modelos de PNGTuber Remix)").add_subparsers(
+        dest="sub", required=True)
+    s = arte.add_parser("extraer", help="saca las expresiones de un .pngRemix como capas y registra el manifiesto")
+    s.add_argument("modelo")
+    s.add_argument("--personaje", required=True)
+    s.set_defaults(f=cmd_arte_extraer)
+    s = arte.add_parser("verificar", help="revisa que las capas en datos/ coincidan con el manifiesto")
+    s.add_argument("--personaje", required=True)
+    s.set_defaults(f=cmd_arte_verificar)
 
     args = ap.parse_args(argv)
     if args.cmd == "simular" and args.slug is None:

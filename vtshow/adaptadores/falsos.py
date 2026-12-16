@@ -20,6 +20,7 @@ class _Audio:
     fin: int
     cortado: bool = False
     filtro: str | None = None
+    filtro_parametros: dict | None = None
 
 
 class VozFalsa:
@@ -33,9 +34,11 @@ class VozFalsa:
     def duracion(self, texto: str) -> int:
         return max(self.minimo_ms, len(texto) * self.ms_por_caracter)
 
-    def reproducir(self, clave: str, texto: str, filtro: str | None = None) -> None:
+    def reproducir(self, clave: str, texto: str, filtro: str | None = None,
+                   filtro_parametros: dict | None = None) -> None:
         ahora = self.reloj.ahora()
-        audio = _Audio(clave, texto, ahora, ahora + self.duracion(texto), filtro=filtro)
+        audio = _Audio(clave, texto, ahora, ahora + self.duracion(texto), filtro=filtro,
+                       filtro_parametros=filtro_parametros)
         self.registro.append(audio)
         self._por_clave[clave] = audio
 
@@ -66,7 +69,8 @@ class EscenaFalsa:
 
     def __init__(self, reloj: Reloj, inicial: str = "ESPERA", duraciones_ms: dict[str, int] | None = None,
                  rebeldes: dict[str, int] | None = None, duracion_por_defecto_ms: int = 180_000,
-                 volumen_rebelde: bool = False):
+                 volumen_rebelde: bool = False, avatar: "AvatarFalso | None" = None, guia_al_aire: bool = False,
+                 deriva_ms: int = 0, cierre_rebelde: bool = False):
         self.reloj = reloj
         self._actual = inicial
         self.duraciones = duraciones_ms or {}
@@ -81,6 +85,14 @@ class EscenaFalsa:
         self.musicas_iniciadas: list[tuple[int, str, str]] = []
         self._rampa = (0.0, 0.0, 0, 0)       # desde, hacia, inicio, ms
         self.historial_volumen: list[tuple[int, float, int]] = []
+        # canto
+        self.avatar = avatar
+        self.guia_al_aire = guia_al_aire        # simula la voz guía saliendo al aire (no debe pasar)
+        self.deriva_ms = deriva_ms
+        self.cierre_rebelde = cierre_rebelde
+        self._cantos: dict[str, dict] = {}       # clave → {inicio, plan, cortado}
+        self._en_pantalla = False                # letra, guía o avatar fuera de su lugar
+        self.lineas_mostradas: list[tuple[int, int]] = []    # (momento, n)
 
     def cambiar(self, nombre: str) -> None:
         if self.rebeldes.get(nombre, 0) > 0:
@@ -111,6 +123,47 @@ class EscenaFalsa:
         for clave, (inicio, fin, cortado) in list(self._medios.items()):
             if inicio <= ahora < fin and not cortado:
                 self._medios[clave] = (inicio, ahora, True)
+        for c in self._cantos.values():
+            if not c["cortado"] and ahora - c["inicio"] < c["plan"]["duracion_ms"]:
+                c["cortado"] = True
+
+    # ── canto ──
+    def cantar(self, clave: str, plan: dict) -> None:
+        self._cantos[clave] = {"inicio": self.reloj.ahora(), "plan": plan, "cortado": False}
+        self._reproducciones[clave] = self._reproducciones.get(clave, 0) + 1
+        self._en_pantalla = True
+
+    def canto_estado(self, clave: str) -> dict:
+        c = self._cantos.get(clave)
+        if c is None or c["cortado"]:
+            return {"estado": "desconocido"}
+        plan = c["plan"]
+        cursor = min(self.reloj.ahora() - c["inicio"], plan["duracion_ms"])
+        if cursor >= plan["duracion_ms"]:
+            return {"estado": "terminado", "cursor_ms": cursor, "linea": None, "guia_al_aire": False,
+                    "expresion": self.avatar.actual() if self.avatar else None, "deriva_ms": 0}
+        linea = next((x["n"] for x in plan["letra"] if x["inicio_ms"] <= cursor < x["fin_ms"]), None)
+        if linea is not None and (not self.lineas_mostradas or self.lineas_mostradas[-1][1] != linea):
+            self.lineas_mostradas.append((self.reloj.ahora(), linea))
+        cara = None
+        for e in plan["expresiones"]:
+            if e["desde_ms"] <= cursor:
+                cara = e["expresion"]
+        if self.avatar and cara and self.avatar.actual() != cara:
+            self.avatar.expresion(cara)   # la página mueve al avatar con el reloj de la canción
+        return {"estado": "reproduciendo", "cursor_ms": cursor, "linea": linea, "expresion": cara,
+                "guia_al_aire": self.guia_al_aire and bool(plan.get("guia")),
+                "deriva_ms": self.deriva_ms if plan.get("balanceo") else 0}
+
+    def canto_cerrar(self, expresion_final: str | None) -> None:
+        if self.cierre_rebelde:
+            return
+        self._en_pantalla = False
+        if self.avatar and expresion_final:
+            self.avatar.expresion(expresion_final)
+
+    def canto_limpio(self) -> bool:
+        return not self._en_pantalla
 
     def efecto(self, clave: str, nombre: str) -> None:
         self._efectos[clave] = nombre

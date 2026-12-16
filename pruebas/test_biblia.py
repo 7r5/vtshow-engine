@@ -21,8 +21,11 @@ def escribir(ruta, texto):
 
 @pytest.fixture
 def con_biblia(datos, personajes_dir, reloj):
-    """Pixela con módulos, tarjetas, ejemplos y personalidad pública de prueba."""
+    """Pixela con módulos, tarjetas, ejemplos y personalidad pública de prueba (en lugar de los reales)."""
+    import shutil
     b = personajes_dir / "pixela" / "biblia"
+    shutil.rmtree(b / "modulos", ignore_errors=True)
+    (b / "gustos.md").unlink(missing_ok=True)
     escribir(b / "personalidad_publica.md", "PERSONALIDAD PÚBLICA: la misma en todos los canales.")
     escribir(b / "modulos" / "juego.md", "<!-- tags: juego, valorant, lol -->\nCuando juega: narra la partida.")
     escribir(b / "modulos" / "humor.md", "<!-- tags: chiste, humor negro -->\nHumor negro seco sobre ella.")
@@ -249,13 +252,32 @@ def test_la_emocion_llega_al_avatar_y_el_filtro_a_la_voz(con_biblia, reloj):
     m = Mundo(con_biblia, reloj)
     m.vaciar()
     audio = next(a for a in m.voz.registro if a.texto == "Bip. Reiniciando sarcasmo.")
-    assert audio.filtro == "robotico" and "cibernetica" in m.avatar.historial
+    # «cibernetica» es un efecto de voz: la voz va robótica y la cara es el estado real «pensando».
+    assert audio.filtro == "robotico" and m.avatar.historial[-1] == "pensando"
+
+
+def test_al_avatar_solo_llegan_estados_reales_del_modelo(con_biblia, reloj):
+    """Ninguna emoción llega cruda al avatar: o es un estado del modelo o se traduce (y si no, la base)."""
+    avatar = con_biblia.paquete.avatar
+    for emocion in con_biblia.paquete.biblia.emociones.validas:
+        assert avatar.estado_de(emocion) in avatar.estados, emocion
+    assert avatar.estado_de("neutral") == "feliz", "«normal/neutral» ya no existe en el modelo: es la base"
+    assert avatar.estado_de("pensando2") == "pensando 2" and avatar.estado_de("leyendo") == "leyendo chat"
+    assert avatar.estado_de("no-existe") == avatar.base
+    for texto, emo in [("Ay, qué susto.", "sorprendida"), ("Déjame ver el chat.", "leyendo"),
+                       ("Mmm, rico elote.", "comiendo_elote")]:
+        proponer(con_biblia, texto, emocion=emo)
+    m = Mundo(con_biblia, reloj)
+    m.vaciar()
+    assert set(m.avatar.historial) - {"neutral"} <= set(avatar.estados)
+    assert {"sorpresa", "leyendo chat", "comiendo elote"} <= set(m.avatar.historial)
 
 
 def test_saludos_y_alertas_llevan_su_emocion(con_biblia):
     chat(con_biblia, "ana", "hola")
     saludo = con_biblia.db.uno("SELECT payload FROM tareas WHERE tipo = 'saludo'")
-    assert json.loads(saludo["payload"])["emocion"] == "saludando"
+    payload = json.loads(saludo["payload"])
+    assert payload["emocion"] == "saludando" and payload["expresion"] == "saludo"
 
 
 # ── bits y follows: son eventos ───────────────────────────────────
@@ -286,8 +308,15 @@ def test_puede_hablar_de_como_funciona_pero_no_de_que_la_mueve(con_biblia):
 
 def test_validar_detecta_emocion_sin_expresion(personajes_dir):
     ruta = personajes_dir / "pixela" / "avatar.yaml"
-    ruta.write_text(ruta.read_text(encoding="utf-8").replace(", cibernetica]", "]"), encoding="utf-8")
+    ruta.write_text(ruta.read_text(encoding="utf-8").replace("  cibernetica: pensando\n", ""), encoding="utf-8")
     assert any("cibernetica" in x for x in validar(personajes_dir / "pixela"))
+
+
+def test_validar_detecta_emocion_que_apunta_a_un_estado_inexistente(personajes_dir):
+    ruta = personajes_dir / "pixela" / "avatar.yaml"
+    ruta.write_text(ruta.read_text(encoding="utf-8").replace("leyendo: leyendo chat", "leyendo: leyendo"),
+                    encoding="utf-8")
+    assert any("leyendo → leyendo" in x for x in validar(personajes_dir / "pixela"))
 
 
 def test_validar_detecta_modulo_sin_etiquetas(personajes_dir):

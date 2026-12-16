@@ -67,8 +67,8 @@ class Mundo:
         self.p, self.reloj = p, reloj
         escenas = p.paquete.escenas
         self.voz = VozFalsa(reloj)
-        self.escena = EscenaFalsa(reloj, inicial=escenas["EN_VIVO"], **kw_escena)
         self.avatar = AvatarFalso()
+        self.escena = EscenaFalsa(reloj, inicial=escenas["EN_VIVO"], avatar=self.avatar, **kw_escena)
         self.en_vivo = escenas["EN_VIVO"]
 
     def conductor(self, **kw) -> Conductor:
@@ -130,10 +130,19 @@ def pasar_gracia(p, reloj) -> None:
     reloj.avanzar(redacciones.gracia_ms(p) + 1)
 
 
-def cancion_en_fila(p, reloj, titulo: str = "Prueba", duracion_ms: int = 3 * MINUTO) -> int:
-    """Una canción lista y encolada, sin pasar por la cocina."""
+def letra_de_prueba(duracion_ms: int, lineas: int = 6) -> list[dict]:
+    paso = duracion_ms // (lineas + 1)
+    return [{"inicio_ms": paso * k, "fin_ms": paso * k + paso - 200, "texto": f"línea {k}"} for k in range(1, lineas + 1)]
+
+
+def cancion_en_fila(p, reloj, titulo: str = "Prueba", duracion_ms: int = 3 * MINUTO, *, completa: bool = True,
+                    genero: str | None = "ranchera", **extra) -> int:
+    """Una canción lista y encolada, sin pasar por la cocina. `completa`: con voz guía, letra, género y BPM."""
     from vtshow.nucleo import pedidos
     pid = pedidos.desde_manager(p, titulo=titulo, artista="Alguien", url=None, cuando="ya", comando_id=None)
     cid = p.db.valor("SELECT cancion_id FROM pedidos_cancion WHERE id = ?", (pid,))
+    datos = dict(guia_ref=f"canciones/{cid}-guia.wav", guia_sha256="c" * 64, genero=genero, bpm=96.0, desfase_ms=120,
+                 letra=letra_de_prueba(duracion_ms)) if completa else {}
+    datos.update(extra)
     return pedidos.cancion_lista(p, cid, archivo_ref=f"canciones/{cid}.mp3", sha256="a" * 64,
-                                 duracion_ms=duracion_ms)
+                                 duracion_ms=duracion_ms, **datos)

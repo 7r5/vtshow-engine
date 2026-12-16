@@ -378,9 +378,6 @@ class Fila:
             self.db.ejecutar(
                 "UPDATE llegadas SET saludada_en = ? WHERE saludo_tarea_id = ? AND saludada_en IS NULL",
                 (ahora, tarea_id))
-            self.db.ejecutar(
-                "UPDATE regresos SET saludado_en = ? WHERE saludo_tarea_id = ? AND saludado_en IS NULL",
-                (ahora, tarea_id))
             if tarea["cancion_id"]:
                 self.db.ejecutar(
                     "UPDATE pedidos_cancion SET estado = 'cantada', actualizado_en = ? "

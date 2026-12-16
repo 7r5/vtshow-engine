@@ -50,14 +50,19 @@ la música entra, sube al máximo en 3 s y se queda un rato; en cada tramo baja 
 | Si algo falla | Se apaga la música y se regresa a EN VIVO, con alarma | Nunca dejar una pista colgada al aire |
 | Una caída a media mezcla | La pista no vuelve a empezar y ningún tramo se repite | El Conductor pregunta al mundo real antes de repetir |
 
-**Supuestos por confirmar:** «un rato» = 4 s y «un ratito» = 3 s; la bajada al 70 %
-y la subida tardan 1 s cada una; al final la música baja a 0 en 3 s; la pista se
-llama `sonidero-fondo.mp3`; los tramos usan la voz de sonidera.
+**Tiempos (regla del manager, 2026-12-16):** la pista suena sola unos 20 s a
+todo volumen antes de que hable, y 3 s entre tramos. La voz de los tramos es la
+sonidera aprobada (bitácora del 2026-12-12): grave al 60 % (tono 0.40), eco
+0.08/0.03 y ganancia 1.9, con sus parámetros en `emociones.yaml`; el adaptador
+de voz los aplica tal cual y nunca se degrada.
+
+**Supuestos por confirmar:** la bajada al 70 % y la subida tardan 1 s cada una;
+al final la música baja a 0 en 3 s; la pista se llama `sonidero-fondo.mp3`.
 
 ### Contradicciones encontradas
 
 1. **Quién es 7r5 — resuelta (2026-12-16).** 7r5 es el manager; al aire se le dice «manager», como a los managers de las VTubers reales. Se actualizó `canon_core.md` (con fecha) y `manager.yaml`; su cuenta de Twitch se reconoce y se registra con rol `manager`.
-2. **Saludar otra vez — resuelta (2026-12-16).** «El enfoque al público es cercano, aunque con las limitaciones del chat»: el primer saludo es seguro y a quien regresa se le vuelve a saludar, con tope y nunca con mucha gente (ver «Volver a saludar»).
+2. **Saludar otra vez — resuelta (2026-12-16).** Se probó saludar de nuevo a quien regresa y el manager lo quitó el mismo día: un saludo por persona por stream (ver «Un saludo por persona por stream»).
 3. **Interrumpir — resuelta (2026-12-16).** No se corta ninguna frase ni el canto: se espera a que termine y se dice. Si estaba cantando, al terminar hace un comentario corto de la canción y en seguida dice lo urgente («¡Gracias por la sub, Pedrito!»). Se actualizó la regla en `canon_core.md`. El paso `ceder` sigue disponible para recetas que quieran soltar la voz a media receta.
 
 ## Ritmo del chat (2026-12-16)
@@ -98,21 +103,13 @@ El manager: «no tenemos que tener frases exactas… la receta debe decir
 **Supuestos por confirmar:** 2.5 s de espera; «corto» = 90 caracteres; la
 despedida tiene que decir la fecha del próximo stream tal cual.
 
-## Volver a saludar (2026-12-16)
+## Un saludo por persona por stream (2026-12-16)
 
-| Tema | Decisión | Por qué |
-|---|---|---|
-| Cuándo es un regreso | Escribe tras 20 min sin aparecer, o vuelve a saludar («hola», «ya volví») 10 min después de su último saludo | Twitch no avisa de verdad quién entra y sale; lo que se ve es cuándo escribe |
-| Tope | 3 saludos por persona por stream, contando el primero | Cercano sin ser repetitivo |
-| Con mucha gente | En ritmo concurrido no se saluda el regreso (el primer saludo sigue siendo seguro) | «Con las limitaciones del chat» |
-| Prioridad | Saludo aparte de los de llegada (grupo de regreso), prioridad 1, caduca a los 3 min | Si se le saluda 10 minutos después ya no tiene sentido |
-| Un «hola» a secas | Lo contesta el saludo y no se le pasa al Cerebro | Antes recibía saludo y además respuesta: dos veces lo mismo |
-| Una sub o bits al volver | No llevan saludo extra | El agradecimiento ya va por su nombre |
-| Palabras | El Cerebro las escribe (`saludo_regreso`), con respaldo en `frases.yaml` | Nada de frases exactas |
-
-En la simulación de 2 horas con 40 personas que escriben al azar salen unos 50
-saludos de regreso. Si en un stream real se siente mucho, se sube
-`saludos.ausencia_min` en `biblia.yaml`.
+El manager quitó los saludos de regreso («quita los regresos»). A quien llega se
+le saluda por su nombre una vez por stream, aunque cambie de red o se reinicie
+todo; si vuelve a escribir «hola», es plática y lo contesta el saludo pendiente
+o el Cerebro, nunca un segundo saludo. La migración 0007 quita la tabla
+`regresos` y `llegadas.visto_en`.
 
 ## Mensajes al chat (2026-12-16)
 
@@ -145,6 +142,54 @@ eso). v2 hace lo mismo en `vtshow/nucleo/pedidos.py`.
 | Duplicados | Si ya va en camino: «ya está en la fila». Si ya la cantó hoy: «pídeme otra». Si está cocinada de otro día: se canta sin volver a cocinarla | Reglas del Director; la cocina es lo caro |
 | Límites | 5 min entre pedidos (en silencio) y a lo más 2 pendientes por fan; el manager y el equipo sin límites | Igual que el sistema actual |
 | Sin aprobación | Como se decidió para v2: el pedido va directo a la cocina | El Director pedía clic del manager; v2 es automático |
+
+## Canto (2026-12-16)
+
+«La parte de canto es importante, arma bien todo eso.» Portado de
+`canto_vivo.py` y `expresiones.py` del sistema actual, y de «Cómo generamos las
+canciones de Pixela» (2026-12-16). Código: `vtshow/nucleo/canto.py`, paso
+`cantar` del Conductor y `canto.yaml` del personaje.
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| El plan | Al encolar la canción, el Núcleo arma el plan completo: mezcla, voz guía, letra con tiempos, caras cada 14 s, balanceo al BPM y cierre. Es determinista | Todo lo que va a pasar se puede revisar antes de que suene |
+| Voz guía | Solo mueve la boca; si la escena reporta que salió al aire, la canción se corta en ese momento, sin reintento y con alarma crítica | Una guía al aire suena a dos voces encimadas |
+| Adelanto de la guía | 630 ms, un solo valor global (el «−0.63 s» que 7r5 fijó a oído) | La boca abre por umbral y los ataques cruzan tarde |
+| Caras por género | Ranchera: charro y texana. Corrido: texana. Cumbia, rock y metal: las suyas. Por tramos si cambia a mitad. Nunca la misma seguida | La rotación por género del sistema actual |
+| Sin género | No se inventa: rotación general sin sombrero y aviso «pendiente de género». El manager lo pone con `genero_cancion` y las que aún no empiezan se vuelven a planear | Regla del sistema actual: el género nunca se inventa |
+| Nunca dos veces | Si el Conductor cae a media canción, el siguiente sigue vigilando la misma; si deja de sonar o no termina a tiempo, la tarea falla sin volver a empezar | Repetir media canción es peor que cortarla |
+| Fin | «Terminó» sostenido 2 s; luego se quita la letra, se apaga la guía y la cara vuelve a feliz, todo leído de vuelta | Un medio que se reinicia no cierra la canción |
+| Evidencia | Líneas de letra mostradas, cambios de cara, desfase máximo del balanceo, guía nunca al aire, cara final | La simulación revisa cada canción con esto |
+| Mientras canta | El chat se contesta por texto (`respuestas_texto`, solo con una canción sonando); lo contestado así no se repite en voz | Regla del manager (2026-12-08): no hablar encima de la canción |
+| Lo que falta | Sin guía la boca sigue la mezcla; sin letra no hay karaoke; sin BPM no hay balanceo. Se canta igual, con aviso | Mejor cantar con menos que no cantar |
+| La cocina entrega | Mezcla y guía con su SHA-256, duración, BPM, desfase, género, tramos y letra; la base rechaza una letra desordenada o más larga que la canción | Nada a medias en el karaoke |
+
+## Avatar: los estados reales del modelo (2026-12-16)
+
+`vtshow arte extraer <modelo.pngRemix> --personaje <slug>` lee el proyecto de
+PNGTuber Remix (formato de Godot) y deja en `datos/arte/<slug>/<modelo>/` cada
+capa PNG tal cual y `avatar_capas.json` (por estado: capas, centro, z, si se ve
+callada o hablando, cuadros de animación, movimiento). En el repo solo queda
+`arte/manifiesto.yaml` con el SHA-256 de cada archivo; `vtshow arte verificar`
+revisa que el NAS tenga exactamente esos.
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| Nombres | `avatar.yaml` lista los 40 estados del modelo v11 con su nombre exacto («charro grito», «leyendo chat») | Antes eran nombres inventados que el modelo no tenía |
+| Emociones | El Cerebro sigue hablando en emociones (`neutral`, `saludando`, `cibernetica`…); `avatar.yaml` las traduce al estado real y el avatar solo recibe estados | Un nombre desconocido nunca llega al avatar: cae a la base, feliz |
+| «normal» | Ya no existe en el modelo (7r5 lo quitó el 2026-12-10): `neutral` es feliz | La base del show es feliz |
+| Revisión | La extracción se renderizó estado por estado contra el modelo original: idéntica al pixel | Antes de construir el avatar web sobre ella |
+
+## Cocina: una a la vez, y una atorada no se reintenta sola (2026-12-16)
+
+Lección del 2026-12-15 (dos puentes lanzaron cocinas en paralelo y marcaron en
+error una canción cuya cocina seguía viva). Migración `anfitrion/0003`.
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| Si la cocina deja de latir | El trabajo queda «atorado», con alarma crítica; sigue contando como la cocina viva, así que nadie más cocina | El proceso puede seguir vivo en la PC |
+| Si vuelve a latir | El mismo trabajador la retoma y entrega; otro no se la puede apropiar | No se pierde una canción por un corte de red |
+| Destrabar | Solo el manager: `destrabar_cocina` con «reintentar» o «descartar» (riesgo medio) | Nunca un timeout silencioso |
 
 ## Pendientes de verificar antes del primer stream real
 

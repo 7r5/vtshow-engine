@@ -119,12 +119,7 @@ class ImprovisarCfg(BaseModel):
 
 
 class SaludosCfg(BaseModel):
-    """Volver a saludar (regla del manager, 2026-12-16: el enfoque al público es cercano)."""
-    volver_a_saludar: bool = True
-    ausencia_min: int = Field(20, ge=1)            # quien vuelve a escribir tras este rato sin aparecer
-    entre_saludos_min: int = Field(10, ge=1)       # un «hola» otra vez, si pasó esto desde su último saludo
-    max_por_persona: int = Field(3, ge=1, le=10)   # saludos por stream, contando el primero
-    en_concurrido: bool = False                    # con mucha gente, solo el primer saludo es seguro
+    """Qué cuenta como un mensaje que solo saluda (lo contesta el saludo, no el Cerebro)."""
     patron: str = (r"^\W*(hola+s?|holi+s?|holis|buenas|buenos dias|buenas (tardes|noches)|wenas|que onda|"
                    r"ya (volvi|llegue|regrese|estoy aqui)|volvi|regrese|hey)\b")
 
@@ -144,6 +139,7 @@ class BibliaYaml(BaseModel):
 class Filtro(BaseModel):
     filtro: str
     degrada_a: str | None = None           # si llega muy pronto, se dice con esta emoción y sin filtro
+    parametros: dict = {}                  # cómo suena (tono, eco, ganancia…); lo aplica el adaptador de voz
 
 
 class EmocionesYaml(BaseModel):
@@ -171,6 +167,8 @@ class Tarjeta(BaseModel):
     como: str = ""
     tono: str = ""
     no_hace: str = ""
+    ejemplos: list[str] = []               # patrones de voz aprobados: se imitan, no se copian
+    contraejemplo: str = ""                # lo genérico que podría decir cualquier VTuber
     frecuencia: Frecuencia = Frecuencia()
 
 

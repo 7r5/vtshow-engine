@@ -1,8 +1,6 @@
 saludo_uno: ["¡Hola, {nombre}! Bienvenido al stream."]
 saludo_varios: ["¡Hola, {nombres}! Bienvenidos."]
 saludo_generico: ["¡Hola! Bienvenido al stream."]
-saludo_regreso_uno: ["¡{nombre}, qué bueno verte de nuevo por aquí!"]
-saludo_regreso_varios: ["¡{nombres}, qué gusto verlos de nuevo!"]
 chat_cancion: ["🎵 Sonando: {titulo} · dedicada a {nombre} · pide la tuya con !cancion"]
 saludo_cumpleanos: ["¡{nombre}! Hoy es tu cumpleaños. ¡Felicidades!"]
 sub: ["¡{nombre}, gracias por la sub!"]

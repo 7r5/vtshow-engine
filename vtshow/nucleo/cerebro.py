@@ -156,6 +156,7 @@ def contexto(p: "NucleoPersonaje") -> dict:
                                continuar=ritmo.puede_continuar(p, medicion, s["id"]) if s else None),
         "redacciones": redacciones.pendientes(p),
         "chat": chat.resumen_para_cerebro(p, s["id"] if s else None),
+        "canto": _canto_ctx(p),
         "salida": {"largo_maximo": biblia.config.salida.largo_maximo,
                    "formato": {"texto": "lo que dirás en voz alta", "emocion": "una de «emociones»",
                                "tarjeta": "código de la tarjeta que aplicaste o null",
@@ -166,8 +167,46 @@ def contexto(p: "NucleoPersonaje") -> dict:
                                           "debe decir cada nombre de «debe_incluir»"}},
         "reglas": ("Primero escribe las «redacciones» (la voz las espera). Luego responde solo a los mensajes "
                    "o al tema del manager. Sin tema y sin mensajes, no digas nada (o desarrolla con «continua» "
-                   "si el ritmo lo permite)."),
+                   "si el ritmo lo permite). Si «canto» no es null, estás cantando: contesta por texto "
+                   "(respuestas por texto), corto y con el nombre de quien escribió; no propongas voz."),
     }
+
+
+def _canto_ctx(p: "NucleoPersonaje") -> dict | None:
+    from . import canto
+    c = canto.cantando(p)
+    if c is None:
+        return None
+    return {"titulo": c["titulo"], "como_responder": "por texto, en el chat",
+            "largo_maximo": p.paquete.chat.largo_maximo}
+
+
+def responder_por_texto(p: "NucleoPersonaje", *, texto: str, clave: str, atiende: list[int]) -> list[int]:
+    """Mientras canta no habla encima: contesta por texto en el chat (regla del manager, 2026-12-08).
+    Lo respondido así queda como respondido y no se repite en voz."""
+    from . import canto
+    s = p.fila.sesion_activa()
+    if s is None or s["estado"] != "en_vivo":
+        raise Rechazado("sin_sesion_en_vivo", "solo durante el show")
+    if "pausa_cerebro" in p.fila.interruptores_vigentes():
+        raise Rechazado("cerebro_en_pausa", "el Cerebro está en pausa")
+    if canto.cantando(p) is None:
+        raise Rechazado("no_esta_cantando", "por texto solo mientras canta; fuera de la canción se contesta en voz")
+    atiende = list(dict.fromkeys(atiende or []))
+    if not atiende:
+        raise Rechazado("sin_fuente", "una respuesta por texto contesta mensajes reales del chat")
+    marcas = ",".join("?" * len(atiende))
+    filas = p.db.todos(
+        f"SELECT v.id FROM v_interacciones_publicas v JOIN interacciones i ON i.id = v.id "
+        f"WHERE v.id IN ({marcas}) AND v.sesion_id = ? AND i.estado_atencion IN ('nuevo','leido')",
+        (*atiende, s["id"]))
+    if len(filas) != len(atiende):
+        raise Rechazado("fuente_invalida", "algún mensaje no existe, no es público o ya se atendió")
+    with p.db.tx():
+        ids = chat.encolar(p, texto=texto, origen="cerebro", clave=f"texto-{clave}", sesion_id=s["id"])
+        p.db.ejecutar(f"UPDATE interacciones SET estado_atencion = 'respondido' WHERE id IN ({marcas})", tuple(atiende))
+    p.salud.latido("cerebro", f"respondió por texto a {len(atiende)}")
+    return ids
 
 
 # ── proponer ──────────────────────────────────────────────────────
@@ -351,6 +390,9 @@ def proponer(p: "NucleoPersonaje", *, texto: str, clave: str, atiende: list[int]
             payload.update(emocion=filtro.degrada_a, candado=f"{emocion} degradada: solo {distancia} líneas sin filtro")
         else:
             payload["filtro"] = filtro.filtro
+            payload["filtro_parametros"] = filtro.parametros
+    # El avatar recibe el estado real del modelo, nunca el nombre de la emoción.
+    payload["expresion"] = p.paquete.avatar.estado_de(payload["emocion"])
 
     with p.db.tx():
         tarea_id = p.fila.encolar(tipo="linea", prioridad=5, origen="cerebro", clave=clave, texto=texto,

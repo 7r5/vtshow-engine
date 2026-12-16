@@ -11,7 +11,7 @@ from dataclasses import asdict
 
 from ..recetas import materializar
 from ..reloj import Reloj
-from . import chat, redacciones, saludos
+from . import canto, chat, redacciones, saludos
 from .comunidad import Comunidad
 from .fila import Fila
 from .filtro import FiltroSalida
@@ -33,12 +33,26 @@ class NucleoPersonaje:
             terminos_protegidos=secretos.get("terminos_protegidos", []),
             terminos_internos=[*paquete.limites.terminos_internos, *paquete.limites.afirmaciones_prohibidas],
             restricciones=self._restricciones)
+        self._biblia_sin_datos_protegidos(secretos.get("terminos_protegidos", []))
         self.fila = Fila(db, reloj, self.salud,
                          componer_saludo=lambda nombres, semilla: saludos.componer(self, nombres, semilla),
                          al_paso_chat=lambda tarea, paso: chat.paso_de_receta(self, tarea, paso),
                          tras_decir=lambda tarea, textos, payload: chat.tras_decir(self, tarea, textos, payload))
         self._cocina_encolar = cocina_encolar
         self.app = None  # lo pone vtshow.nucleo.app.Nucleo
+
+    def _biblia_sin_datos_protegidos(self, protegidos: list[str]) -> None:
+        """Todo lo de la Biblia viaja al LLM: un nombre real ahí sería una fuga. El Núcleo no arranca así."""
+        solo_protegidos = FiltroSalida(terminos_protegidos=protegidos)
+        b = self.paquete.biblia
+        textos = [(nombre, texto) for nombre, texto in b.capas_fijas] + \
+            [(m.nombre, m.texto) for m in b.modulos] + \
+            [(f"ejemplos ({e.situacion[:30]})", e.respuesta + " " + e.situacion) for e in b.ejemplos] + \
+            [(f"tarjeta {t.codigo}", t.model_dump_json()) for t in b.tarjetas]
+        sucios = [nombre for nombre, texto in textos if not solo_protegidos.permite(texto)]
+        if sucios:
+            raise InvarianteRota("biblia_con_dato_protegido",
+                                 f"la Biblia trae un término protegido en: {', '.join(sucios)}")
 
     @classmethod
     def abrir(cls, ruta_db: Path | str, paquete: Paquete, reloj: Reloj, **kwargs) -> "NucleoPersonaje":
@@ -67,7 +81,9 @@ class NucleoPersonaje:
         if emocion not in biblia.emociones.validas:
             raise InvarianteRota("emocion_invalida", f"«{emocion}» no es una emoción del personaje")
         filtro = biblia.filtro_de(emocion)
-        return {"emocion": emocion, "filtro": filtro.filtro if filtro else None}
+        return {"emocion": emocion, "filtro": filtro.filtro if filtro else None,
+                "filtro_parametros": filtro.parametros if filtro else None,
+                "expresion": self.paquete.avatar.estado_de(emocion)}
 
     def cocina_encolar(self, cancion_id: int, prioridad: int) -> int:
         if self._cocina_encolar is None:
@@ -100,16 +116,29 @@ class NucleoPersonaje:
                     chat.revisar(self, p.texto or "", origen="enlace" if p.parametros.get("enlace") else "receta")
                 except Rechazado as e:
                     raise InvarianteRota(e.codigo, f"el paso de chat de «{nombre}»: {e.detalle}") from e
+            if p.tipo == "expresion":
+                p.parametros["nombre"] = self.paquete.avatar.estado_de(p.parametros["nombre"])
             emocion = p.parametros.get("emocion")
             if emocion:
                 if emocion not in biblia.emociones.validas:
                     raise InvarianteRota("emocion_invalida", f"«{emocion}» no es una emoción del personaje")
+                p.parametros["expresion"] = self.paquete.avatar.estado_de(emocion)
                 filtro = biblia.filtro_de(emocion)
                 if filtro:
                     p.parametros["filtro"] = filtro_de_la_tarea = filtro.filtro
+                    p.parametros["filtro_parametros"] = filtro.parametros
         if filtro_de_la_tarea:
             # Una receta con voz de filtro cuenta para el candado de filtros de voz.
             payload = {**(payload or {}), "filtro": filtro_de_la_tarea}
+        cantar = [p for p in [*pasos, *(seguimiento or [])] if p.tipo == "cantar"]
+        if cantar:
+            if cancion_id is None:
+                raise InvarianteRota("cantar_sin_cancion", f"la receta «{nombre}» canta, pero la tarea no trae canción")
+            plan = canto.plan(self, cancion_id)
+            for p in cantar:
+                p.parametros["plan"] = plan
+            for aviso in canto.avisos_del_plan(plan):
+                self.salud.alarma("canto", "info", f"«{plan['titulo']}»: {aviso}", clave=f"canto-{cancion_id}-{aviso[:12]}")
         # Cada «improvisar» pide su línea al Cerebro desde ya: así escribe el comentario de la canción
         # mientras ella canta, y no cuando la voz ya está esperando.
         improvisados = [p for p in [*pasos, *(seguimiento or [])] if "improvisar" in p.parametros]

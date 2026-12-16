@@ -76,7 +76,9 @@ class Nucleo:
     def cocina_resultado(self, trabajo_id: int, dueno: str, *, ok: bool, archivo_ref: str | None = None,
                          sha256: str | None = None, duracion_ms: int | None = None, bpm: float | None = None,
                          desfase_ms: int | None = None, no_encontrada: bool = False,
-                         error: str | None = None) -> dict:
+                         error: str | None = None, guia_ref: str | None = None, guia_sha256: str | None = None,
+                         genero: str | None = None, tramos: list[dict] | None = None,
+                         letra: list[dict] | None = None) -> dict:
         t = self.anfitrion.trabajo(trabajo_id)
         if t["estado"] not in ("cocinando", "verificando") or t["lease_dueno"] != dueno:
             raise InvarianteRota("trabajo_no_en_curso", f"el trabajo {trabajo_id} no es tuyo o ya cerró")
@@ -86,8 +88,11 @@ class Nucleo:
         if ok:
             if not (archivo_ref and sha256 and duracion_ms):
                 raise InvarianteRota("cocina_lista_requiere_archivo", "falta archivo, sha256 o duración")
+            if guia_ref and not guia_sha256:
+                raise InvarianteRota("cocina_guia_sin_sha", "la voz guía también se verifica con su sha256")
             pedidos.cancion_lista(p, t["cancion_ref"], archivo_ref=archivo_ref, sha256=sha256,
-                                  duracion_ms=duracion_ms, bpm=bpm, desfase_ms=desfase_ms)
+                                  duracion_ms=duracion_ms, bpm=bpm, desfase_ms=desfase_ms, guia_ref=guia_ref,
+                                  guia_sha256=guia_sha256, genero=genero, tramos=tramos, letra=letra)
         elif no_encontrada:
             pedidos.cancion_no_encontrada(p, t["cancion_ref"])
         else:
@@ -96,4 +101,5 @@ class Nucleo:
         return self.anfitrion.cocina_cerrar(
             trabajo_id, dueno, ok=ok, archivo_ref=archivo_ref, sha256=sha256,
             error="no_encontrada" if no_encontrada else error,
-            resultado={"duracion_ms": duracion_ms, "bpm": bpm, "desfase_ms": desfase_ms})
+            resultado={"duracion_ms": duracion_ms, "bpm": bpm, "desfase_ms": desfase_ms, "genero": genero,
+                       "guia": bool(guia_ref), "lineas_de_letra": len(letra or [])})

@@ -33,8 +33,12 @@ falsos. No toca el sistema que hoy transmite.
 | Nada de frases exactas: las recetas describen y el Cerebro escribe; si no llega a tiempo suena el respaldo, nunca silencio | `improvisar` + `redacciones.py` + fila | `test_ritmo_y_redacciones.py`, simulación sin Cerebro |
 | «Gracias por la sub, Pedrito»: lo improvisado tiene que decir el nombre | `redacciones.cumplir()` | `test_ritmo_y_redacciones.py` |
 | Las canciones se piden en lenguaje natural («quiero que cantes X de Y»); sin duplicados, 5 min entre pedidos y 2 pendientes por fan | `pedidos.py` | `test_pedidos_naturales.py` |
-| A quien regresa se le vuelve a saludar, con tope y nunca con mucha gente; un «hola» a secas no se contesta dos veces | `saludos.py` + trigger en `regresos` | `test_regresos_y_chat.py` |
-| Si habla de su Instagram, el link se pega en el chat al terminar la frase; un link cada 3 min; nada de links ajenos ni al aire apagado | `chat.py` + triggers en `mensajes_chat` | `test_regresos_y_chat.py`, simulación |
+| Un saludo por persona por stream; un «hola» a secas no se contesta dos veces | `saludos.py` + `UNIQUE` en `llegadas` | `test_chat.py`, simulación |
+| Si habla de su Instagram, el link se pega en el chat al terminar la frase; un link cada 3 min; nada de links ajenos ni al aire apagado | `chat.py` + triggers en `mensajes_chat` | `test_chat.py`, simulación |
+| Canta con letra en pantalla, caras por género cada 14 s y balanceo al BPM; la voz guía nunca sale al aire; la canción nunca vuelve a empezar; cierra con la cara feliz verificada | `canto.py` + paso `cantar` del Conductor | `test_canto.py`, mutaciones, simulación |
+| Mientras canta, el chat se contesta por texto y no se repite en voz | `cerebro.responder_por_texto()` | `test_canto.py` |
+| Al avatar solo le llegan estados reales del modelo | `avatar.yaml` (`estado_de`) | `test_biblia.py`, `test_arte.py` |
+| Una cocina que deja de latir queda atorada: nadie más cocina hasta que el manager decida | índice único + `cocina_recuperar()` | `test_programador_y_cocina.py` |
 | El motor no conoce a ningún personaje | — | `test_el_motor_no_menciona_a_ningun_personaje` |
 
 ## Estructura
@@ -42,12 +46,13 @@ falsos. No toca el sistema que hoy transmite.
 ```text
 vtshow/            el motor (genérico, sin nombres de personaje)
   db/              conexión, migraciones (SQL versionado con SHA-256)
-  nucleo/          fila, comunidad, saludos, pedidos, cerebro, ritmo, redacciones,
+  nucleo/          fila, comunidad, saludos, pedidos, canto, cerebro, ritmo, redacciones,
                    chat, filtro, comandos, anfitrión (turnos, autorizaciones,
                    cocina), Programador, salud
   recetas/         intérprete de recetas Markdown → pasos (lo improvisado, con su respaldo)
   conductor/       consumidor de referencia + clientes local y HTTP
   adaptadores/     falsos (OBS, voz, avatar, LLM); los reales llegan en hitos 2–5
+  arte/            lee modelos de PNGTuber Remix y saca sus capas (sin binarios en el repo)
   api/             FastAPI con tokens por cliente y personaje
   simulacion.py    shows completos sobre un reloj falso
 personajes/
@@ -55,7 +60,7 @@ personajes/
   pixela/            personaje.yaml, biblia/, frases, límites, escenas, avatar, chat, recetas/
 despliegue/        Dockerfile, compose.yaml para el NAS
 pruebas/           invariantes, fila, caos, saludos, privacidad, comandos, API, aceptación
-datos/             (fuera del repo) anfitrion.db, personajes/<slug>/nucleo.db, secretos/
+datos/             (fuera del repo) anfitrion.db, personajes/<slug>/nucleo.db, secretos/, arte/
 ```
 
 ## Uso rápido
@@ -69,6 +74,8 @@ vtshow validar personajes/<slug>         # revisa un paquete de personaje
 vtshow personaje alta <slug>             # crea su base y lo registra
 vtshow token nuevo --cliente muse --personaje <slug>   # se muestra una sola vez
 vtshow servir --puerto 8770              # API + Programador
+vtshow arte extraer Modelo.pngRemix --personaje <slug>   # capas del avatar a datos/, SHA-256 al repo
+vtshow arte verificar --personaje <slug>                 # que datos/ tenga exactamente esas capas
 ```
 
 Una VTuber nueva: `vtshow personaje nuevo <slug> --nombre "<Nombre>"`, llenar su
@@ -98,7 +105,7 @@ Prefijo `/v1/personajes/{slug}`. Detalle en `vtshow/api/app.py` y en `/docs`
 |---|---|---|
 | Conductor | `fila` | `fila/tomar` (long-poll ≤ 25 s), `tareas/{id}/latido`, `…/pasos/{n}/empezar\|verificar\|saltar\|fallar`, `…/terminar` |
 | Ingesta | `eventos`, `chat` | `eventos`, `audiencia` (espectadores por red), `chat/tomar` (long-poll), `chat/{id}/enviado\|fallido`, `latido` |
-| Cerebro | `cerebro` | `contexto`, `propuestas` (con `continua`), `redacciones` (long-poll ≤ 25 s), `redacciones/{id}` |
+| Cerebro | `cerebro` | `contexto`, `propuestas` (con `continua`), `respuestas_texto` (mientras canta), `redacciones` (long-poll ≤ 25 s), `redacciones/{id}` |
 | Muse | `comandos`, `comunidad`, `observar` | `comandos`, `comandos/{id}/confirmar`, `interacciones`, `personas`, `vinculos`, `fila`, `alarmas` |
 | Cocina | `cocina` | `/v1/cocina/tomar`, `/v1/cocina/{id}/latido`, `/v1/cocina/{id}/resultado` |
 

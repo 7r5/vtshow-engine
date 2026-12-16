@@ -6,7 +6,7 @@ Formato (una lista numerada; todo lo demás es comentario libre):
 
     1. improvisar: presenta la canción {titulo} de {artista} [respaldo: @presentacion_cancion]
     2. escena: CANTO
-    3. reproducir_medio: {archivo}
+    3. cantar
     4. expresion: feliz
     5. celebracion (opcional)
     6. escena: EN_VIVO
@@ -25,6 +25,9 @@ Pasos:
   usa el texto literal, siempre igual (para lo que tiene que ser exacto).
   `[voz: sonidera]` al final de `decir` o `improvisar` lo dice con esa
   emoción y su filtro de voz.
+- `cantar` canta la canción de la tarea completa: mezcla al aire, voz guía solo
+  para la boca, letra karaoke, expresiones por género y balanceo al ritmo (ver
+  nucleo/canto.py). El Núcleo le pone su plan al encolar.
 - `chat: "🎵 Sonando {titulo}"` (o `chat: @frase`) escribe eso en el chat del
   stream al llegar a ese paso; `enlace: instagram` pega un link de chat.yaml.
   La voz no espera a que salga: el mensaje queda en la bandeja del chat.
@@ -52,7 +55,7 @@ from pathlib import Path
 TIPOS = {
     "decir", "improvisar", "esperar_fin_audio", "escena", "reproducir_medio", "expresion",
     "celebracion", "saludar_llegados", "pausa", "musica", "volumen", "detener_musica",
-    "chat", "enlace",
+    "chat", "enlace", "cantar",
 }
 DIRECTIVAS = {"pendientes_cierre", "repetir", "ceder"}
 CON_ARGUMENTO = {"decir", "improvisar", "chat", "enlace", "escena", "reproducir_medio", "expresion", "pausa", "musica", "volumen", "repetir"}
@@ -273,6 +276,9 @@ def _un_paso(p: PasoReceta, *, frases, variables, semilla, escenas, donde, enlac
         if logica not in escenas:
             raise RecetaInvalida(f"{donde}: la escena «{logica}» no está en escenas.yaml")
         return PasoDef("escena", parametros={"logica": logica, "nombre": escenas[logica]}, obligatorio=p.obligatorio)
+    if p.tipo == "cantar":
+        # El plan de canto (mezcla, voz guía, letra, expresiones, balanceo) lo pone el Núcleo al encolar.
+        return PasoDef("cantar", parametros={}, obligatorio=p.obligatorio)
     if p.tipo == "reproducir_medio":
         parametros = {"archivo": _rellenar(p.argumento or "", variables, donde)}
         if "duracion_ms" in variables:

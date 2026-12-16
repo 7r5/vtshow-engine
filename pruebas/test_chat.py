@@ -1,25 +1,18 @@
-"""Volver a saludar y escribir en el chat (reglas del manager, 2026-12-16).
+"""Escribir en el chat (regla del manager, 2026-12-16) y un saludo por persona.
 
-- El enfoque al público es cercano: a quien regresa se le saluda otra vez,
-  con las limitaciones del chat (tope por persona, nada con mucha gente).
-- Pixela puede escribir en el chat: si habla de su Instagram, el link se pega
-  solo; las recetas y el manager también pueden mandar mensajes.
+Pixela puede escribir en el chat: si habla de su Instagram, el link se pega
+solo; las recetas y el manager también pueden mandar mensajes.
 """
 import pytest
 from fastapi.testclient import TestClient
 
 from vtshow.db import de_json
 from vtshow.errores import InvarianteRota, Rechazado
-from vtshow.nucleo import cerebro, chat, ritmo
-from vtshow.nucleo.eventos import Evento, procesar
+from vtshow.nucleo import cerebro, chat
 from vtshow.personajes import validar
 from vtshow.reloj import MINUTO, SEGUNDO
 
-from conftest import cancion_en_fila, chat as escribir, en_vivo, nuevo_nucleo, pasar_gracia, poner_secretos
-
-
-def regresos(p):
-    return [dict(r) for r in p.db.todos("SELECT * FROM regresos ORDER BY id")]
+from conftest import cancion_en_fila, chat as escribir, en_vivo, nuevo_nucleo, poner_secretos
 
 
 def dichos(mundo):
@@ -37,104 +30,17 @@ def bandeja(p):
     return [dict(m) for m in p.db.todos("SELECT * FROM mensajes_chat ORDER BY id")]
 
 
-# ── volver a saludar ──────────────────────────────────────────────
+# ── saludos ───────────────────────────────────────────────────
 
-def test_quien_vuelve_tras_un_rato_se_saluda_otra_vez(p, reloj, mundo):
-    en_vivo(p, reloj)
-    escribir(p, "ana", "hola")
-    mundo.vaciar()
-    reloj.avanzar(25 * MINUTO)
-    escribir(p, "ana", "ya cené, ¿qué me perdí?")
-    mundo.vaciar()
-    r, = regresos(p)
-    assert r["motivo"] == "volvio" and r["saludado_en"] is not None
-    regreso = [d for d in dichos(mundo) if "ana" in d][-1]
-    assert regreso in [f.format(nombre="ana") for f in p.paquete.frases["saludo_regreso_uno"]]
-
-
-def test_un_hola_de_nuevo_se_saluda_si_ya_paso_un_rato(p, reloj, mundo):
-    en_vivo(p, reloj)
-    escribir(p, "ana", "hola")
-    mundo.vaciar()
-    reloj.avanzar(5 * MINUTO)
-    escribir(p, "ana", "holaaa")
-    assert regresos(p) == [], "a los 5 minutos todavía no"
-    reloj.avanzar(6 * MINUTO)
-    escribir(p, "ana", "hola otra vez")
-    r, = regresos(p)
-    assert r["motivo"] == "saludo_otra_vez"
-
-
-def test_no_se_saluda_mas_veces_que_el_tope(p, reloj, mundo):
-    en_vivo(p, reloj)
-    escribir(p, "ana", "hola")
-    mundo.vaciar()
-    for _ in range(5):
-        reloj.avanzar(25 * MINUTO)
-        escribir(p, "ana", "aquí sigo")
-        mundo.vaciar()
-    tope = p.paquete.biblia.config.saludos.max_por_persona
-    assert len(regresos(p)) == tope - 1
-
-
-def test_con_mucha_gente_el_regreso_no_es_seguro(p, reloj, mundo):
-    en_vivo(p, reloj)
-    escribir(p, "ana", "hola")
-    mundo.vaciar()
-    reloj.avanzar(25 * MINUTO)
-    for i in range(12):
-        escribir(p, f"fan{i % 6}", f"comentario número {i} sobre el juego")
-        reloj.avanzar(4 * SEGUNDO)
-    assert ritmo.medir(p).modo == "concurrido"
-    escribir(p, "ana", "volví, ¿qué pasó?")
-    assert regresos(p) == []
-
-
-def test_una_sub_al_regresar_no_lleva_saludo_extra(p, reloj, mundo):
-    en_vivo(p, reloj)
-    escribir(p, "ana", "hola", uid="tw-ana")
-    mundo.vaciar()
-    reloj.avanzar(25 * MINUTO)
-    procesar(p, Evento("twitch", "sub", "s1", "tw-ana", "ana"))
-    assert regresos(p) == [], "la sub ya se agradece por nombre"
-    assert p.db.valor("SELECT visto_en FROM llegadas") == reloj.ahora()
-
-
-def test_si_no_se_alcanza_a_decir_el_regreso_caduca(p, reloj, mundo):
-    en_vivo(p, reloj)
-    escribir(p, "ana", "hola")
-    mundo.vaciar()
-    reloj.avanzar(25 * MINUTO)
-    cancion_en_fila(p, reloj, duracion_ms=5 * MINUTO)
-    pasar_gracia(p, reloj)
-    tid = p.fila.tomar("c")["id"]  # la canción ya tiene la voz
-    escribir(p, "ana", "ya volví")
-    reloj.avanzar(4 * MINUTO)
-    p.fila.recuperar()
-    saludo = p.db.uno("SELECT estado FROM tareas WHERE json_extract(payload, '$.grupo') = 2")
-    assert saludo["estado"] == "caducada" and regresos(p)[0]["saludado_en"] is None
-    assert tid
-
-
-def test_un_regreso_exige_un_primer_saludo(p, reloj):
-    en_vivo(p, reloj)
-    escribir(p, "ana", "hola")
-    llegada = p.db.uno("SELECT id, persona_id, sesion_id FROM llegadas")
-    with pytest.raises(InvarianteRota) as e:
-        p.db.ejecutar("INSERT INTO regresos (sesion_id, persona_id, llegada_id, regreso_en, ausente_ms, motivo) "
-                      "VALUES (?, ?, ?, ?, 0, 'volvio')", (llegada["sesion_id"], llegada["persona_id"], llegada["id"],
-                                                          reloj.ahora()))
-    assert e.value.codigo == "regreso_sin_saludo"
-
-
-def test_volver_a_saludar_se_puede_apagar(p, reloj, mundo):
-    p.paquete.biblia.config.saludos.volver_a_saludar = False
+def test_un_saludo_por_persona_por_stream(p, reloj, mundo):
+    """Sin saludos de regreso (el manager los quitó, 2026-12-16): un «hola» más tarde es plática."""
     en_vivo(p, reloj)
     escribir(p, "ana", "hola")
     mundo.vaciar()
     reloj.avanzar(40 * MINUTO)
-    escribir(p, "ana", "hola de nuevo")
-    assert regresos(p) == []
+    otra = escribir(p, "ana", "hola de nuevo")["interaccion_id"]
+    assert p.db.valor("SELECT COUNT(*) FROM tareas WHERE tipo = 'saludo'") == 1
+    assert otra in [m["id"] for m in cerebro.contexto(p)["mensajes"]]
 
 
 def test_un_hola_a_secas_lo_contesta_el_saludo_no_el_chat(p, reloj, mundo):
@@ -355,7 +261,7 @@ def test_validar_revisa_los_pasos_de_enlace(personajes_dir):
     assert any("facebook" in x for x in validar(personajes_dir / "pixela"))
 
 
-def test_la_simulacion_saluda_regresos_y_escribe_al_chat_sin_problemas(datos, personajes_dir):
+def test_la_simulacion_escribe_al_chat_sin_problemas(datos, personajes_dir):
     from vtshow.reloj import HORA, RelojFalso
     from vtshow.simulacion import Escenario, Simulacion
     reloj = RelojFalso()
@@ -363,5 +269,5 @@ def test_la_simulacion_saluda_regresos_y_escribe_al_chat_sin_problemas(datos, pe
     n.alta_personaje("pixela")
     r = Simulacion(n, "pixela", Escenario(duracion_ms=2 * HORA, canario="CANARIO-7731")).correr()
     assert r.ok, r.problemas
-    assert r.metricas["saludos_de_regreso"] > 0 and r.metricas["mensajes_al_chat"]["receta"] == 3
+    assert r.metricas["mensajes_al_chat"]["receta"] == 3
     assert de_json(n.personaje("pixela").db.valor("SELECT contenido FROM resumenes_sesion"))["mensajes_al_chat"] > 0

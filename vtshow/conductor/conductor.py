@@ -25,6 +25,14 @@ class _Interrumpida(Exception):
     pass
 
 
+class _PasoPerdido(Exception):
+    """El paso no se puede reintentar sin empeorar el show (p. ej. repetir media canción): falla ya."""
+
+    def __init__(self, motivo: str, severidad: str = "critica"):
+        super().__init__(motivo)
+        self.motivo, self.severidad = motivo, severidad
+
+
 class Conductor:
     def __init__(self, nucleo: ClienteNucleo, voz: Voz, escena: Escena, avatar: Avatar, reloj: Reloj, *,
                  dueno: str = "conductor", escena_en_vivo: str = "EN_VIVO", latido_ms: int = 5 * SEGUNDO,
@@ -82,9 +90,10 @@ class Conductor:
         estado = self.voz.estado(clave)
         if estado != "terminado":
             if estado != "sonando":
-                if payload.get("emocion"):
-                    self.avatar.expresion(payload["emocion"])
-                self.voz.reproducir(clave, texto, filtro=payload.get("filtro"))
+                if payload.get("expresion") or payload.get("emocion"):
+                    self.avatar.expresion(payload.get("expresion") or payload["emocion"])
+                self.voz.reproducir(clave, texto, filtro=payload.get("filtro"),
+                                    filtro_parametros=payload.get("filtro_parametros"))
             if not self._esperar(tid, lambda: self.voz.estado(clave) == "terminado", self._tope_audio(texto)):
                 self.nucleo.fallar(tid, self.dueno, "el audio no terminó a tiempo")
                 return
@@ -97,19 +106,27 @@ class Conductor:
         self._caer_si(n, "antes")
         paso = self.nucleo.paso_empezar(tid, n, self.dueno)
         self._caer_si(n, "empezado")
-        evidencia = self._ya_ocurrio(tid, paso, clave) if venia_en_curso else None
         intentos = 0
-        while evidencia is None:
-            intentos += 1
-            evidencia = self._hacer(tid, paso, clave)
-            if evidencia is None and intentos >= paso["max_intentos"]:
-                motivo = f"no se logró «{paso['tipo']}» tras {intentos} intentos"
-                if paso["obligatorio"]:
-                    self.nucleo.paso_fallar(tid, n, self.dueno, motivo)
-                    self._volver_a_en_vivo(tarea)
-                    return False
-                self.nucleo.paso_saltar(tid, n, self.dueno, motivo)
-                return True
+        try:
+            evidencia = self._ya_ocurrio(tid, paso, clave) if venia_en_curso else None
+            while evidencia is None:
+                intentos += 1
+                evidencia = self._hacer(tid, paso, clave)
+                if evidencia is None and intentos >= paso["max_intentos"]:
+                    break
+        except _PasoPerdido as e:
+            self.nucleo.reportar(e.severidad, f"tarea {tid}, paso {n} «{paso['tipo']}»: {e.motivo}")
+            self.nucleo.paso_fallar(tid, n, self.dueno, e.motivo)
+            self._volver_a_en_vivo(tarea)
+            return False
+        if evidencia is None:
+            motivo = f"no se logró «{paso['tipo']}» tras {intentos} intentos"
+            if paso["obligatorio"]:
+                self.nucleo.paso_fallar(tid, n, self.dueno, motivo)
+                self._volver_a_en_vivo(tarea)
+                return False
+            self.nucleo.paso_saltar(tid, n, self.dueno, motivo)
+            return True
         self._caer_si(n, "hecho")
         self.nucleo.paso_verificar(tid, n, self.dueno, evidencia)
         return True
@@ -122,9 +139,10 @@ class Conductor:
             texto = paso.get("texto")
             if not texto:
                 return {"sin_texto": True}
-            if params.get("emocion"):
-                self.avatar.expresion(params["emocion"])
-            self.voz.reproducir(clave, texto, filtro=params.get("filtro"))
+            if params.get("expresion") or params.get("emocion"):
+                self.avatar.expresion(params.get("expresion") or params["emocion"])
+            self.voz.reproducir(clave, texto, filtro=params.get("filtro"),
+                                filtro_parametros=params.get("filtro_parametros"))
             if self._esperar(tid, lambda: self.voz.estado(clave) == "terminado", self._tope_audio(texto)):
                 return {"evento": "fin_audio", "clave": clave}
             return None
@@ -175,6 +193,16 @@ class Conductor:
         if tipo == "chat":
             # El Núcleo ya lo dejó en la bandeja del chat al empezar el paso; la voz no espera el envío.
             return {"chat": "en_bandeja"}
+        if tipo == "cantar":
+            plan = params["plan"]
+            self.escena.cantar(clave, plan)
+            if not self._esperar(tid, lambda: self.escena.canto_estado(clave).get("estado") in
+                                 ("reproduciendo", "terminado"), self.espera_escena_ms):
+                # No arrancó: se limpia y se reintenta desde cero (aún no se oyó nada).
+                self.escena.detener_medio()
+                self.escena.canto_cerrar(None)
+                return None
+            return self._vigilar_canto(tid, paso, clave)
         raise ValueError(f"tipo de paso desconocido: {tipo}")
 
     def _ya_ocurrio(self, tid: int, paso: dict, clave: str) -> dict | None:
@@ -212,7 +240,74 @@ class Conductor:
             return {"musica": "detenida", "recuperado": True} if not self.escena.musica_activa() else None
         if tipo == "chat":
             return {"chat": "en_bandeja", "recuperado": True}  # la bandeja no duplica: misma clave
+        if tipo == "cantar":
+            # La canción sigue sonando (o ya terminó): se retoma la vigilancia, nunca se reinicia.
+            if self.escena.canto_estado(clave).get("estado") in ("reproduciendo", "terminado"):
+                return {**self._vigilar_canto(tid, paso, clave), "recuperado": True}
+            return None
         return None
+
+    def _vigilar_canto(self, tid: int, paso: dict, clave: str) -> dict:
+        """Vigila la canción hasta su fin sostenido y la cierra verificada. Nada de esto se reintenta:
+        repetir sería cantar otra vez desde el principio."""
+        plan = paso["parametros"]["plan"]
+        fin_ms = int(plan.get("fin_sostenido_ms") or 2 * SEGUNDO)
+        deriva_maxima = int(plan.get("deriva_maxima_ms") or 80)
+        visto = {"lineas": set(), "caras": [], "deriva": 0, "terminado_desde": None, "perdido_desde": None,
+                 "aviso_deriva": False, "mitad": False}
+
+        def mirar() -> bool:
+            e = self.escena.canto_estado(clave)
+            ahora = self.reloj.ahora()
+            if e.get("guia_al_aire"):
+                self.escena.detener_medio()
+                self.escena.canto_cerrar(None)
+                raise _PasoPerdido("la voz guía salió al aire: se cortó la canción")
+            estado = e.get("estado")
+            if estado == "desconocido":
+                visto["perdido_desde"] = visto["perdido_desde"] or ahora
+                if ahora - visto["perdido_desde"] >= self.espera_escena_ms:
+                    raise _PasoPerdido("la canción dejó de sonar a media canción", "aviso")
+                return False
+            visto["perdido_desde"] = None
+            if e.get("linea") is not None:
+                visto["lineas"].add(e["linea"])
+            cara = e.get("expresion")
+            if cara and (not visto["caras"] or visto["caras"][-1] != cara):
+                visto["caras"].append(cara)
+            deriva = abs(int(e.get("deriva_ms") or 0))
+            visto["deriva"] = max(visto["deriva"], deriva)
+            if deriva > deriva_maxima and not visto["aviso_deriva"]:
+                visto["aviso_deriva"] = True
+                self.nucleo.reportar("aviso", f"«{plan.get('titulo')}»: el balanceo va {deriva} ms fuera del ritmo")
+            if not visto["mitad"] and int(e.get("cursor_ms") or 0) * 2 >= int(plan["duracion_ms"]):
+                visto["mitad"] = True
+                self._caer_si(paso["n"], "durante")
+            if estado == "terminado":
+                visto["terminado_desde"] = visto["terminado_desde"] if visto["terminado_desde"] is not None else ahora
+                return ahora - visto["terminado_desde"] >= fin_ms
+            visto["terminado_desde"] = None
+            return False
+
+        tope = int(plan["duracion_ms"]) + MINUTO
+        if not self._esperar(tid, mirar, tope):
+            self.escena.detener_medio()
+            self.escena.canto_cerrar(None)
+            raise _PasoPerdido("la canción no terminó a tiempo", "aviso")
+
+        final = plan.get("expresion_final")
+        limpio = False
+        for _ in range(3):
+            self.escena.canto_cerrar(final)
+            if self._esperar(tid, lambda: self.escena.canto_limpio() and (not final or self.avatar.actual() == final),
+                             self.espera_escena_ms):
+                limpio = True
+                break
+        if not limpio:
+            raise _PasoPerdido("no se pudo cerrar el canto: quedó letra, guía o la cara equivocada")
+        return {"canto": "terminado", "clave": clave, "lineas_mostradas": len(visto["lineas"]),
+                "lineas_de_letra": len(plan.get("letra") or []), "cambios_expresion": len(visto["caras"]),
+                "deriva_max_ms": visto["deriva"], "guia_al_aire": False, "expresion_final": self.avatar.actual()}
 
     @staticmethod
     def _cerca(actual: float | None, nivel: float) -> bool:
@@ -245,6 +340,9 @@ class Conductor:
             return
         if self.escena.musica_activa():
             self.escena.musica_detener()
+        if not self.escena.canto_limpio():
+            self.escena.detener_medio()
+            self.escena.canto_cerrar(None)
         if self.escena.actual() == self.escena_en_vivo:
             return
         self.escena.detener_medio()

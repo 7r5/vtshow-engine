@@ -1,4 +1,6 @@
 """El Conductor: pasos verificados, recuperación de escena y caídas a media canción."""
+import json
+
 import pytest
 
 from vtshow.conductor import ConductorCaido
@@ -80,12 +82,31 @@ def test_caida_entre_pasos_retoma_sin_repetir(p, reloj, mundo, n, momento):
     assert mundo.escena.actual() == "EN VIVO"
     if n > 1 or momento == "hecho":
         assert mundo.voz.veces_dicho(presentacion) == 1, "la presentación no se repite"
-    k = numero_del_paso(p, tid, "reproducir_medio")
+    k = numero_del_paso(p, tid, "cantar")
     medio = f"t{tid}p{k}"
     if n > k or (n == k and momento == "hecho"):
         assert mundo.escena.veces_reproducido(medio) == 1, "la canción no vuelve a empezar"
+    assert mundo.escena.canto_limpio() and mundo.avatar.actual() == "feliz", "el canto queda cerrado"
     assert p.db.valor("SELECT COUNT(*) FROM mensajes_chat WHERE tarea_id = ?", (tid,)) == 1, \
         "el aviso del chat no se duplica"
+
+
+def test_caida_a_media_cancion_retoma_sin_volver_a_empezar(p, reloj, mundo):
+    """Se mata al Conductor con la canción a la mitad: el siguiente sigue vigilando la misma, no la reinicia."""
+    en_vivo(p, reloj)
+    tid = cancion_en_fila(p, reloj)
+    pasar_gracia(p, reloj)
+    k = numero_del_paso(p, tid, "cantar")
+    with pytest.raises(ConductorCaido):
+        mundo.conductor(dueno="c1", falla=(k, "durante")).ejecutar_una()
+    reloj.avanzar(LEASE_MS + SEGUNDO)
+    p.fila.recuperar()
+    mundo.conductor(dueno="c2").ejecutar_una()
+    assert p.fila.detalle(tid)["estado"] == "hecha"
+    assert mundo.escena.veces_reproducido(f"t{tid}p{k}") == 1, "la canción no vuelve a empezar"
+    evidencia = json.loads(p.db.valor("SELECT verificacion FROM pasos WHERE tarea_id = ? AND n = ?", (tid, k)))
+    assert evidencia["recuperado"] and evidencia["canto"] == "terminado"
+    assert mundo.escena.canto_limpio() and mundo.avatar.actual() == "feliz"
 
 
 def test_conductor_por_http_contra_la_api(nucleo, p, reloj, mundo):

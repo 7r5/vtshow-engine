@@ -9,6 +9,7 @@
       escenas.yaml      nombre lógico → escena real
       avatar.yaml       expresiones y parámetros del avatar
       chat.yaml         (opcional) lo que escribe en el chat: links de sus redes y candados
+      canto.yaml        (opcional) cómo canta: expresiones por género, balanceo, voz guía
       recetas/*.md      secciones del show
 
 Nunca entran al paquete: secretos, datos vivos ni binarios (solo su SHA-256).
@@ -22,7 +23,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from ..recetas import Receta, RecetaInvalida, cargar as cargar_receta, validar as validar_receta, variables_de
 from . import biblia as _biblia
@@ -39,8 +40,6 @@ FRASES_REQUERIDAS: dict[str, set[str]] = {
     "saludo_varios": {"nombres"},
     "saludo_generico": set(),
     "saludo_cumpleanos": {"nombre"},
-    "saludo_regreso_uno": {"nombre"},
-    "saludo_regreso_varios": {"nombres"},
     "sub": {"nombre"},
     "donacion": {"nombre"},
     "bits": {"nombre", "cantidad"},
@@ -182,15 +181,79 @@ class ChatYaml(BaseModel):
         return self.formato_enlace.format(etiqueta=e.etiqueta, url=e.url)
 
 
+class PerfilBalanceo(BaseModel):
+    amplitud_px: float = Field(12, ge=0, le=80)      # de lado a lado
+    rebote_px: float = Field(4, ge=0, le=40)         # arriba y abajo
+    golpes_por_tiempo: float = Field(1, gt=0, le=4)  # vaivenes por cada tiempo del compás
+
+
+class CantoYaml(BaseModel):
+    """Cómo canta el personaje (portado de canto_vivo.py del sistema actual)."""
+    expresion_final: str = "feliz"                   # al terminar de cantar, verificada
+    cada_expresion_s: float = Field(14, ge=3, le=120)
+    rotacion: dict[str, list[str]] = {"sin_sombrero": ["feliz"]}
+    alias_genero: dict[str, str] = {}                # como viene el género → clave de `rotacion`
+    balanceo: dict[str, PerfilBalanceo] = {"por_defecto": PerfilBalanceo()}
+    guia_adelanto_ms: int = Field(0, ge=-2000, le=2000)
+    fin_sostenido_ms: int = Field(2000, ge=0, le=10000)
+    deriva_maxima_ms: int = Field(80, ge=10, le=1000)
+
+    @model_validator(mode="after")
+    def _coherente(self):
+        if not self.rotacion.get("sin_sombrero"):
+            raise ValueError("canto.yaml: «rotacion» necesita «sin_sombrero» (lo que se usa sin género conocido)")
+        vacias = [g for g, lista in self.rotacion.items() if not lista]
+        if vacias:
+            raise ValueError(f"canto.yaml: rotaciones vacías {vacias}")
+        raros = {a: g for a, g in self.alias_genero.items() if g not in self.rotacion}
+        if raros:
+            raise ValueError(f"canto.yaml: alias a géneros sin rotación {raros}")
+        if "por_defecto" not in self.balanceo:
+            raise ValueError("canto.yaml: «balanceo» necesita «por_defecto»")
+        return self
+
+    def expresiones(self) -> set[str]:
+        return {e for lista in self.rotacion.values() for e in lista} | \
+            {k for k in self.balanceo if k != "por_defecto"} | {self.expresion_final}
+
+
 class EscenasYaml(BaseModel):
     escenas: dict[str, str]
 
 
 class AvatarYaml(BaseModel):
-    expresiones: list[str]
+    """Los estados REALES del modelo y cómo llega a ellos cada emoción del Cerebro.
+
+    Un nombre que el modelo no tiene nunca llega al avatar: `estado_de` lo traduce
+    (emoción → su estado) o cae a la `base`."""
+    modelo: dict = {}
+    base: str
+    estados: list[str] = Field(min_length=1)
+    emociones: dict[str, str] = {}
     respiracion: dict = {}
     boca: dict = {}
     balanceo: dict = {}
+
+    @model_validator(mode="after")
+    def _coherente(self):
+        if len(set(self.estados)) != len(self.estados):
+            raise ValueError("estados repetidos")
+        if self.base not in self.estados:
+            raise ValueError(f"la base «{self.base}» no es un estado del modelo")
+        malas = sorted(f"{k} → {v}" for k, v in self.emociones.items() if v not in self.estados)
+        if malas:
+            raise ValueError(f"emociones que apuntan a estados que no existen: {', '.join(malas)}")
+        return self
+
+    @property
+    def expresiones(self) -> list[str]:
+        """Todo nombre que se puede pedir: los estados y las emociones traducibles."""
+        return list(dict.fromkeys([*self.estados, *self.emociones]))
+
+    def estado_de(self, nombre: str | None) -> str:
+        if nombre in self.estados:
+            return nombre
+        return self.emociones.get(nombre or "", self.base)
 
 
 @dataclass
@@ -205,6 +268,7 @@ class Paquete:
     avatar: AvatarYaml
     recetas: dict[str, Receta] = field(default_factory=dict)
     chat: ChatYaml = field(default_factory=ChatYaml)
+    canto: CantoYaml = field(default_factory=CantoYaml)
 
     @property
     def slug(self) -> str:
@@ -271,6 +335,7 @@ def _cargar_sin_validar(ruta: Path) -> Paquete:
         avatar=AvatarYaml(**_yaml(ruta / "avatar.yaml")),
         recetas=recetas,
         chat=ChatYaml(**_yaml(ruta / "chat.yaml")) if (ruta / "chat.yaml").is_file() else ChatYaml(),
+        canto=CantoYaml(**_yaml(ruta / "canto.yaml")) if (ruta / "canto.yaml").is_file() else CantoYaml(),
     )
 
 
@@ -296,6 +361,8 @@ def validar(ruta: Path) -> list[str]:
     }
     if (ruta / "chat.yaml").is_file():
         modelos["chat.yaml"] = ChatYaml
+    if (ruta / "canto.yaml").is_file():
+        modelos["canto.yaml"] = CantoYaml
     for nombre, modelo in modelos.items():
         try:
             modelo(**_yaml(ruta / nombre))
@@ -352,6 +419,10 @@ def validar(ruta: Path) -> list[str]:
         for clave in chat.enlaces:
             if len(chat.texto_enlace(clave)) > chat.largo_maximo:
                 problemas.append(f"chat.yaml: el link «{clave}» no cabe en el chat ({chat.largo_maximo} caracteres)")
+
+    sin_expresion = sorted(paquete.canto.expresiones() - set(paquete.avatar.expresiones))
+    if sin_expresion:
+        problemas.append(f"canto.yaml: expresiones que el avatar no tiene: {', '.join(sin_expresion)}")
 
     faltan = RECETAS_REQUERIDAS - paquete.recetas.keys()
     if faltan:

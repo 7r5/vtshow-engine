@@ -1,4 +1,13 @@
-expresiones: [neutral, sonrisa, feliz, triste, sorprendida, pensando, saludando, corazon]
+# Los estados reales del modelo del personaje, con su nombre exacto (sácalos con
+# `vtshow arte extraer <modelo.pngRemix> --personaje <slug>`), la base del show y
+# cómo llega cada emoción del Cerebro a un estado cuando el nombre no es igual.
+modelo: {}
+base: feliz
+estados: [feliz, sonrisa, triste, sorpresa, pensando, saludo, corazon]
+emociones:
+  neutral: feliz
+  sorprendida: sorpresa
+  saludando: saludo
 respiracion: {amplitud_px: 4, periodo_ms: 3800}
 boca: {umbral: 0.08, suavizado_ms: 60, histeresis: 0.02}
 balanceo: {amplitud_px: 12}

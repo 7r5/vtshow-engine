@@ -66,7 +66,7 @@ _MAPA: list[tuple[str, str]] = [
     ("UNIQUE constraint failed: mensajes_chat.red", "un_envio_por_red"),
     ("mensajes_chat.clave_idempotencia", "chat_duplicado"),
     ("chat: solo se escribe", "chat_solo_al_aire"),
-    ("un regreso solo cuenta", "regreso_sin_saludo"),
+    ("letra: las l", "letra_en_orden"),
     ("redacciones.clave", "redaccion_duplicada"),
     ("FOREIGN KEY constraint failed", "referencia_invalida"),
 ]

@@ -33,6 +33,8 @@ def test_la_mezcla_sigue_la_receta(p, reloj):
     anuncio, tramo1, tramo2 = [a for a in m.voz.registro]
     assert anuncio.filtro is None and "Pepe" in anuncio.texto, "el anuncio va con su voz normal"
     assert tramo1.filtro == tramo2.filtro == "grave_eco", "los tramos van con voz de sonidera"
+    assert tramo1.filtro_parametros == {"tono": 0.40, "eco": [0.08, 0.03], "ganancia": 1.9}, \
+        "la voz sonidera aprobada: grave al 60 %, eco 0.08/0.03, ganancia 1.9"
 
     rampas = m.escena.historial_volumen
     assert rampas[0][1:] == (1.0, 3000), "sube al máximo en 3 segundos"
@@ -43,7 +45,9 @@ def test_la_mezcla_sigue_la_receta(p, reloj):
     assert rampas[-1][1] == 0.0 and not m.escena.musica_activa(), "al final la música se apaga"
     assert [n for _, n in m.escena.historial][-2:] == ["SONIDERA", "EN VIVO"]
     assert m.escena.musicas_iniciadas[0][0] >= anuncio.fin, "la pista entra cuando termina el anuncio, no antes"
-    assert reloj.ahora() - inicio < 60 * SEGUNDO
+    arriba = rampas[0][0] + 3 * SEGUNDO
+    assert 20 * SEGUNDO <= tramo1.inicio - arriba < 23 * SEGUNDO, "unos 20 s de música sola antes de hablar"
+    assert reloj.ahora() - inicio < 90 * SEGUNDO
 
 
 def test_si_el_volumen_no_responde_se_apaga_la_musica_y_se_regresa(p, reloj):
@@ -75,12 +79,12 @@ def test_una_caida_a_media_mezcla_no_reinicia_la_pista_ni_repite_tramos(p, reloj
 def test_el_comando_filtra_el_saludo(datos, personajes_dir, reloj):
     from conftest import poner_secretos
     from vtshow.nucleo.app import Nucleo
-    poner_secretos(datos, "pixela", {"terminos_protegidos": ["Nombre Real"]})
+    poner_secretos(datos, "pixela", {"terminos_protegidos": ["Fulano Verdadero"]})
     n = Nucleo(datos=datos, personajes_dir=personajes_dir, reloj=reloj)
     p = n.alta_personaje("pixela")
     en_vivo(p, reloj)
     r = n.comandos["pixela"].recibir(clave="x", comando="saludo_sonidero",
-                                   args={"para": "Pepe", "texto": "Saludos de parte de Nombre Real."})
+                                   args={"para": "Pepe", "texto": "Saludos de parte de Fulano Verdadero."})
     assert r["estado"] == "rechazado" and r["resultado"]["codigo"] == "filtro_salida"
 
 
@@ -134,3 +138,19 @@ def test_la_migracion_conserva_los_pasos_existentes(tmp_path):
     b.ejecutar("INSERT INTO pasos (tarea_id, n, tipo, parametros) VALUES (1, 3, 'volumen', '{\"nivel\": 0.7}')")
     with pytest.raises(InvarianteRota):
         b.ejecutar("INSERT INTO pasos (tarea_id, n, tipo, parametros) VALUES (1, 4, 'volumen', '{\"nivel\": 7}')")
+
+
+def test_la_voz_sonidera_nunca_se_degrada_ni_pierde_su_sonido(p, reloj):
+    """Aunque acabe de salir otra línea con filtro, la sonidera suena con sus parámetros completos."""
+    from conftest import chat
+    from vtshow.nucleo import cerebro
+    en_vivo(p, reloj)
+    iid = chat(p, "fan", "modo robot!")["interaccion_id"]
+    cerebro.proponer(p, texto="Bip. Modo robot activado.", clave="cb", atiende=[iid], emocion="cibernetica")
+    tid = sonidero(p, clave="s-degr")
+    m = Mundo(p, reloj)
+    m.vaciar()
+    assert p.fila.detalle(tid)["estado"] == "hecha"
+    tramos = [a for a in m.voz.registro if a.filtro == "grave_eco"]
+    assert len(tramos) == 2
+    assert all(a.filtro_parametros == {"tono": 0.40, "eco": [0.08, 0.03], "ganancia": 1.9} for a in tramos)

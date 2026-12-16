@@ -223,6 +223,43 @@ def saltar_cancion(p, args, cid):
     return {"cancelada": pendiente["id"]}
 
 
+def genero_cancion(p, args, cid):
+    """«Esa es ranchera», «la 12 empieza en rock y a los 2:10 se vuelve cumbia»."""
+    from . import canto
+    cancion_id = args.get("cancion_id")
+    if cancion_id is None:
+        titulo = _texto(args, "titulo")
+        fila = p.db.uno("SELECT id FROM canciones WHERE titulo = ? COLLATE NOCASE ORDER BY id DESC LIMIT 1", (titulo,))
+        if fila is None:
+            raise Rechazado("cancion_desconocida", f"no tengo una canción «{titulo}»")
+        cancion_id = fila["id"]
+    tramos = args.get("tramos") or []
+    if not isinstance(tramos, list) or len(tramos) > MAX_TRAMOS or \
+            any(not isinstance(t, dict) or "desde_ms" not in t or "genero" not in t for t in tramos):
+        raise Rechazado("argumento_invalido", "«tramos» es una lista de {desde_ms, genero}")
+    return canto.poner_genero(p, int(cancion_id), _texto(args, "genero"), tramos)
+
+
+def destrabar_cocina(p, args, cid):
+    """«La cocina se atoró: vuélvela a intentar» / «descártala». Solo el manager destraba una cocina."""
+    app = _app(p)
+    accion = _texto(args, "accion")
+    trabajo_id = args.get("trabajo_id")
+    if trabajo_id is None:
+        fila = app.anfitrion.db.uno("SELECT id FROM trabajos_cocina WHERE estado = 'atorada' AND personaje_slug = ?",
+                                    (p.slug,))
+        if fila is None:
+            raise Rechazado("sin_cocina_atorada", "no hay una cocina atorada")
+        trabajo_id = fila["id"]
+    t = app.anfitrion.trabajo(int(trabajo_id))
+    if t["personaje_slug"] != p.slug:
+        raise Rechazado("trabajo_ajeno", "ese trabajo es de otro personaje")
+    r = app.anfitrion.cocina_destrabar(int(trabajo_id), accion)
+    if accion == "descartar":
+        p.db.ejecutar("UPDATE canciones SET estado = 'fallida' WHERE id = ? AND estado <> 'lista'", (t["cancion_ref"],))
+    return {"trabajo_id": r["id"], "estado": r["estado"]}
+
+
 MAX_TRAMOS = 8
 
 
@@ -376,6 +413,8 @@ CATALOGO: dict[str, Comando] = {c.nombre: c for c in [
     Comando("evitar", "bajo", "no vuelvas a decir eso", evitar),
     Comando("pedir_cancion", "bajo", "produce esta canción y mándala", pedir_cancion),
     Comando("saltar_cancion", "medio", "brinca esa canción", saltar_cancion),
+    Comando("destrabar_cocina", "medio", "la cocina se atoró: reintenta o descarta", destrabar_cocina),
+    Comando("genero_cancion", "bajo", "esa canción es ranchera (o cambia de género a la mitad)", genero_cancion),
     Comando("agregar_a_cierre", "bajo", "al despedirte di…", agregar_a_cierre),
     Comando("saludo_sonidero", "bajo", "manda un saludo sonidero para…", saludo_sonidero),
     Comando("mandar_al_chat", "bajo", "pon en el chat…", mandar_al_chat),

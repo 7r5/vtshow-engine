@@ -129,11 +129,11 @@ class Anfitrion:
     def cocina_encolar(self, slug: str, cancion_ref: int, prioridad: int = 5) -> int:
         self.db.ejecutar(
             "INSERT INTO trabajos_cocina (personaje_slug, cancion_ref, prioridad, creado_en) VALUES (?, ?, ?, ?) "
-            "ON CONFLICT (personaje_slug, cancion_ref) WHERE estado IN ('pendiente','cocinando','verificando','lista') "
-            "DO NOTHING", (slug, cancion_ref, prioridad, self.reloj.ahora()))
+            "ON CONFLICT (personaje_slug, cancion_ref) WHERE estado IN ('pendiente','cocinando','verificando',"
+            "'atorada','lista') DO NOTHING", (slug, cancion_ref, prioridad, self.reloj.ahora()))
         return self.db.valor(
             "SELECT id FROM trabajos_cocina WHERE personaje_slug = ? AND cancion_ref = ? "
-            "AND estado IN ('pendiente','cocinando','verificando','lista')", (slug, cancion_ref))
+            "AND estado IN ('pendiente','cocinando','verificando','atorada','lista')", (slug, cancion_ref))
 
     def trabajo(self, trabajo_id: int) -> dict:
         fila = self.db.uno("SELECT * FROM trabajos_cocina WHERE id = ?", (trabajo_id,))
@@ -142,10 +142,10 @@ class Anfitrion:
         return dict(fila)
 
     def cocina_tomar(self, dueno: str) -> dict | None:
-        """El siguiente trabajo, si no hay otra cocina viva. La base garantiza una a la vez."""
+        """El siguiente trabajo, si no hay otra cocina viva (ni atorada). La base garantiza una a la vez."""
         ahora = self.reloj.ahora()
         with self.db.tx():
-            if self.db.uno("SELECT 1 FROM trabajos_cocina WHERE estado IN ('cocinando','verificando')"):
+            if self.db.uno("SELECT 1 FROM trabajos_cocina WHERE estado IN ('cocinando','verificando','atorada')"):
                 return None
             fila = self.db.uno("SELECT id FROM trabajos_cocina WHERE estado = 'pendiente' "
                                "ORDER BY prioridad, creado_en, id LIMIT 1")
@@ -165,7 +165,7 @@ class Anfitrion:
 
     def _trabajo_propio(self, trabajo_id: int, dueno: str) -> dict:
         t = self.trabajo(trabajo_id)
-        if t["estado"] not in ("cocinando", "verificando"):
+        if t["estado"] not in ("cocinando", "verificando", "atorada"):
             raise InvarianteRota("trabajo_no_en_curso", f"el trabajo {trabajo_id} está {t['estado']}")
         if t["lease_dueno"] != dueno:
             raise InvarianteRota("trabajo_ajeno", f"el trabajo {trabajo_id} lo tiene {t['lease_dueno']}")
@@ -174,12 +174,16 @@ class Anfitrion:
     def cocina_latido(self, trabajo_id: int, dueno: str, fase: str | None = None) -> dict:
         with self.db.tx():
             try:
-                self._trabajo_propio(trabajo_id, dueno)
+                t = self._trabajo_propio(trabajo_id, dueno)
             except InvarianteRota:
                 return {"continuar": False}
-            estado = "verificando" if fase == "verificando" else None
-            self.db.ejecutar("UPDATE trabajos_cocina SET lease_hasta = ?, estado = COALESCE(?, estado) WHERE id = ?",
+            estado = "verificando" if fase == "verificando" else ("cocinando" if t["estado"] == "atorada" else None)
+            self.db.ejecutar("UPDATE trabajos_cocina SET lease_hasta = ?, estado = COALESCE(?, estado), "
+                             "error = CASE WHEN estado = 'atorada' THEN NULL ELSE error END WHERE id = ?",
                              (self.reloj.ahora() + COCINA_LEASE_MS, estado, trabajo_id))
+        if t["estado"] == "atorada":
+            self.salud.resolver(f"cocina-atorada-{trabajo_id}")
+            self.salud.alarma("cocina", "aviso", f"la cocina del trabajo {trabajo_id} volvió a latir y sigue")
         self.salud.latido("cocina", f"cocinando {trabajo_id}")
         return {"continuar": True}
 
@@ -200,25 +204,43 @@ class Anfitrion:
         return self.trabajo(trabajo_id)
 
     def cocina_recuperar(self) -> int:
+        """Una cocina que dejó de latir queda ATORADA: no se reintenta sola (su proceso puede seguir vivo
+        en la PC) y nadie más cocina hasta que vuelva a latir o el manager la destrabe."""
         ahora = self.reloj.ahora()
         n = 0
         with self.db.tx():
-            for t in self.db.todos("SELECT id, intentos, max_intentos FROM trabajos_cocina "
+            for t in self.db.todos("SELECT id, cancion_ref, personaje_slug FROM trabajos_cocina "
                                    "WHERE estado IN ('cocinando','verificando') AND lease_hasta < ?", (ahora,)):
-                if t["intentos"] < t["max_intentos"]:
-                    self.db.ejecutar("UPDATE trabajos_cocina SET estado = 'pendiente', lease_dueno = NULL, "
-                                     "lease_hasta = NULL WHERE id = ?", (t["id"],))
-                else:
-                    self.db.ejecutar("UPDATE trabajos_cocina SET estado = 'fallida', error = 'la cocina dejó de latir', "
-                                     "terminado_en = ? WHERE id = ?", (ahora, t["id"]))
-                self.salud.alarma("cocina", "aviso", f"la cocina dejó de latir con el trabajo {t['id']}")
+                self.db.ejecutar("UPDATE trabajos_cocina SET estado = 'atorada', error = 'la cocina dejó de latir' "
+                                 "WHERE id = ?", (t["id"],))
+                self.salud.alarma("cocina", "critica",
+                                  f"la cocina dejó de latir con el trabajo {t['id']} ({t['personaje_slug']}, canción "
+                                  f"{t['cancion_ref']}): nadie más cocina hasta que vuelva o el manager la destrabe",
+                                  clave=f"cocina-atorada-{t['id']}")
                 n += 1
         return n
+
+    def cocina_destrabar(self, trabajo_id: int, accion: str) -> dict:
+        """Decisión del manager sobre una cocina atorada: «reintentar» (vuelve a la fila) o «descartar»."""
+        if accion not in ("reintentar", "descartar"):
+            raise InvarianteRota("accion_invalida", "la acción es «reintentar» o «descartar»")
+        with self.db.tx():
+            t = self.trabajo(trabajo_id)
+            if t["estado"] != "atorada":
+                raise InvarianteRota("cocina_no_atorada", f"el trabajo {trabajo_id} está {t['estado']}, no atorado")
+            if accion == "reintentar":
+                self.db.ejecutar("UPDATE trabajos_cocina SET estado = 'pendiente', lease_dueno = NULL, "
+                                 "lease_hasta = NULL, error = NULL WHERE id = ?", (trabajo_id,))
+            else:
+                self.db.ejecutar("UPDATE trabajos_cocina SET estado = 'fallida', error = 'descartada por el manager', "
+                                 "terminado_en = ? WHERE id = ?", (self.reloj.ahora(), trabajo_id))
+        self.salud.resolver(f"cocina-atorada-{trabajo_id}")
+        return self.trabajo(trabajo_id)
 
     def cocina_resumen(self, slug: str | None = None) -> dict:
         condicion, params = ("WHERE personaje_slug = ?", (slug,)) if slug else ("", ())
         conteo = {f["estado"]: f["n"] for f in self.db.todos(
             f"SELECT estado, COUNT(*) n FROM trabajos_cocina {condicion} GROUP BY estado", params)}
-        viva = self.db.uno("SELECT id, personaje_slug, cancion_ref, empezado_en FROM trabajos_cocina "
-                           "WHERE estado IN ('cocinando','verificando')")
+        viva = self.db.uno("SELECT id, personaje_slug, cancion_ref, empezado_en, estado FROM trabajos_cocina "
+                           "WHERE estado IN ('cocinando','verificando','atorada')")
         return {"por_estado": conteo, "cocinando": dict(viva) if viva else None}

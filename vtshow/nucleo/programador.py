@@ -201,8 +201,6 @@ class Programador:
                                              "AND tipo = 'chat' AND estado_atencion = 'ignorado'"),
             "lineas_improvisadas": cuenta("SELECT COUNT(*) FROM redacciones r JOIN tareas t ON t.id = r.tarea_id "
                                           "WHERE t.sesion_id = ? AND r.estado = 'usada'"),
-            "saludos_de_regreso": cuenta("SELECT COUNT(*) FROM regresos WHERE sesion_id = ? "
-                                         "AND saludado_en IS NOT NULL"),
             "mensajes_al_chat": cuenta("SELECT COUNT(*) FROM mensajes_chat WHERE sesion_id = ? AND estado = 'enviado'"),
             "lineas_con_respaldo": cuenta("SELECT COUNT(*) FROM redacciones r JOIN tareas t ON t.id = r.tarea_id "
                                           "WHERE t.sesion_id = ? AND r.estado = 'tarde'"),

@@ -64,6 +64,12 @@ class LatidoIn(BaseModel):
     detalle: str | None = Field(None, max_length=200)
 
 
+class RespuestaTextoIn(BaseModel):
+    clave: str = Field(min_length=1, max_length=200)
+    texto: str = Field(min_length=1, max_length=500)
+    atiende: list[int] = Field(min_length=1)
+
+
 class PropuestaIn(BaseModel):
     clave: str = Field(min_length=1, max_length=200)
     texto: str = Field("", max_length=1000)
@@ -149,13 +155,29 @@ class CocinaLatido(Dueno):
     fase: Literal["cocinando", "verificando"] | None = None
 
 
+class LineaLetra(BaseModel):
+    inicio_ms: int = Field(ge=0)
+    fin_ms: int = Field(gt=0)
+    texto: str = Field(min_length=1, max_length=200)
+
+
+class TramoGenero(BaseModel):
+    desde_ms: int = Field(ge=0)
+    genero: str = Field(min_length=1, max_length=40)
+
+
 class CocinaResultado(Dueno):
     ok: bool
-    archivo_ref: str | None = None
+    archivo_ref: str | None = None              # la mezcla: lo que suena al aire
     sha256: str | None = Field(None, pattern=r"^[a-f0-9]{64}$")
     duracion_ms: int | None = Field(None, gt=0)
     bpm: float | None = None
-    desfase_ms: int | None = None
+    desfase_ms: int | None = None               # el primer tiempo fuerte, para el balanceo
+    guia_ref: str | None = None                 # la voz guía (stem seco): solo mueve la boca
+    guia_sha256: str | None = Field(None, pattern=r"^[a-f0-9]{64}$")
+    genero: str | None = Field(None, max_length=40)
+    tramos: list[TramoGenero] | None = None     # si la canción cambia de género a la mitad
+    letra: list[LineaLetra] | None = Field(None, max_length=400)
     no_encontrada: bool = False
     error: str | None = None
 
@@ -311,6 +333,11 @@ def crear_app(nucleo: Nucleo, tokens: Tokens, *, programar_cada_s: float | None 
                                tarjeta=cuerpo.tarjeta, intento=cuerpo.intento, continua=cuerpo.continua,
                                enlace=cuerpo.enlace)
         return {"tarea_id": tid or None}
+
+    @app.post(P + "/respuestas_texto")
+    def respuesta_texto(cuerpo: RespuestaTextoIn, p: NucleoPersonaje = Depends(cerebro_)):
+        return {"mensajes": cerebro.responder_por_texto(p, texto=cuerpo.texto, clave=cuerpo.clave,
+                                                        atiende=cuerpo.atiende)}
 
     @app.get(P + "/redacciones")
     def ver_redacciones(espera_ms: int = 0, p: NucleoPersonaje = Depends(cerebro_)):

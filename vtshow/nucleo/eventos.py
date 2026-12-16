@@ -69,8 +69,8 @@ def procesar(p: "NucleoPersonaje", ev: Evento) -> dict:
         return resultado
 
     if sesion_en_vivo and ev.tipo in ("chat", "llegada", "sub", "donacion", "bits", "canje", "raid"):
-        llegada = saludos.registrar_llegada(p, sesion_en_vivo["id"], persona_id, identidad_id, evento=ev.tipo,
-                                            texto=ev.texto, interaccion_id=interaccion_id)
+        llegada = saludos.registrar_llegada(p, sesion_en_vivo["id"], persona_id, identidad_id, texto=ev.texto,
+                                            interaccion_id=interaccion_id)
         resultado["llegada_id"] = llegada
 
     if p.comunidad.tiene_regla(persona_id, "tono_serio_y_escalar") and ev.tipo == "chat":

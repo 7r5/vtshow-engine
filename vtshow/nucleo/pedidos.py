@@ -25,6 +25,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
+from ..db import a_json
 from ..errores import InvarianteRota, NoEncontrado
 from ..personajes.biblia import normalizar
 from ..recetas import elegir_frase
@@ -261,7 +262,11 @@ def desde_manager(p: "NucleoPersonaje", *, titulo: str, artista: str | None, url
 
 
 def cancion_lista(p: "NucleoPersonaje", cancion_id: int, *, archivo_ref: str, sha256: str, duracion_ms: int,
-                  bpm: float | None = None, desfase_ms: int | None = None) -> int | None:
+                  bpm: float | None = None, desfase_ms: int | None = None, guia_ref: str | None = None,
+                  guia_sha256: str | None = None, genero: str | None = None, tramos: list[dict] | None = None,
+                  letra: list[dict] | None = None) -> int | None:
+    """La cocina entregó: mezcla (al aire), voz guía (solo para la boca), género, tramos y letra con tiempos."""
+    from . import canto
     ahora = p.reloj.ahora()
     with p.db.tx():
         c = p.db.uno("SELECT estado FROM canciones WHERE id = ?", (cancion_id,))
@@ -270,8 +275,11 @@ def cancion_lista(p: "NucleoPersonaje", cancion_id: int, *, archivo_ref: str, sh
         if c["estado"] != "lista":
             p.db.ejecutar(
                 "UPDATE canciones SET estado = 'lista', archivo_ref = ?, sha256 = ?, duracion_ms = ?, bpm = ?, "
-                "desfase_ms = ?, lista_en = ? WHERE id = ?",
-                (archivo_ref, sha256, duracion_ms, bpm, desfase_ms, ahora, cancion_id))
+                "desfase_ms = ?, guia_ref = ?, guia_sha256 = ?, genero = ?, tramos = ?, lista_en = ? WHERE id = ?",
+                (archivo_ref, sha256, duracion_ms, bpm, desfase_ms, guia_ref, guia_sha256, genero,
+                 a_json(tramos) if tramos else None, ahora, cancion_id))
+            if letra:
+                canto.guardar_letra(p, cancion_id, letra)
             p.db.ejecutar("UPDATE pedidos_cancion SET estado = 'lista', actualizado_en = ? "
                           "WHERE cancion_id = ? AND estado = 'en_produccion'", (ahora, cancion_id))
     pedido = p.db.uno("SELECT * FROM pedidos_cancion WHERE cancion_id = ? AND estado = 'lista' "

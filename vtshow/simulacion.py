@@ -65,9 +65,9 @@ class Simulacion:
         self.azar = random.Random(self.e.semilla)
         escenas = self.p.paquete.escenas
         self.voz = VozFalsa(self.reloj)
-        self.escena = EscenaFalsa(self.reloj, inicial=escenas["ESPERA"],
-                                  duracion_por_defecto_ms=self.e.duracion_cancion_ms)
         self.avatar = AvatarFalso()
+        self.escena = EscenaFalsa(self.reloj, inicial=escenas["ESPERA"],
+                                  duracion_por_defecto_ms=self.e.duracion_cancion_ms, avatar=self.avatar)
         self.conductor = Conductor(ClienteLocal(self.p), self.voz, self.escena, self.avatar, self.reloj,
                                    escena_en_vivo=escenas["EN_VIVO"])
         self.rechazos: Counter = Counter()
@@ -254,10 +254,19 @@ class Simulacion:
             if "inexistente" in c["titulo"].lower() and not c["fuente_url"]:
                 self.n.cocina_resultado(t["id"], "cocina-falsa", ok=False, no_encontrada=True)
             else:
-                sha = hashlib.sha256(f"cancion-{t['cancion_ref']}".encode()).hexdigest()
+                cid = t["cancion_ref"]
+                sha = hashlib.sha256(f"cancion-{cid}".encode()).hexdigest()
+                guia = hashlib.sha256(f"guia-{cid}".encode()).hexdigest()
+                dur = self.e.duracion_cancion_ms
+                paso = dur // 12
+                letra = [{"inicio_ms": paso * k, "fin_ms": paso * k + paso - 300, "texto": f"verso {k}"}
+                         for k in range(1, 12)]
+                genero = ("ranchera", "corrido tumbado", "cumbia", None)[cid % 4]   # a veces sin género
                 self.n.cocina_resultado(t["id"], "cocina-falsa", ok=True,
-                                        archivo_ref=f"canciones/cancion-{t['cancion_ref']}-completa.mp3",
-                                        sha256=sha, duracion_ms=self.e.duracion_cancion_ms, bpm=96.0, desfase_ms=120)
+                                        archivo_ref=f"canciones/cancion-{cid}-completa.mp3",
+                                        sha256=sha, duracion_ms=dur, bpm=96.0, desfase_ms=120,
+                                        guia_ref=f"canciones/cancion-{cid}-guia.wav", guia_sha256=guia,
+                                        genero=genero, letra=letra)
             self._trabajo = None
         elif ahora - self._latido_cocina >= 20 * SEGUNDO:
             a.cocina_latido(t["id"], "cocina-falsa")
@@ -287,23 +296,14 @@ class Simulacion:
         tareas = [dict(t) for t in db.todos("SELECT * FROM tareas WHERE sesion_id = ? ORDER BY id", (sid,))]
         hechas = sorted((t for t in tareas if t["estado"] == "hecha"), key=lambda t: t["tomada_en"])
 
-        # Saludos: nadie sin saludo, nadie con dos primeros saludos; los de regreso, con su motivo y su tope.
+        # Saludos: nadie sin saludo, nadie dos veces.
         llegadas = [dict(l) for l in db.todos("SELECT * FROM llegadas WHERE sesion_id = ?", (sid,))]
         sin_saludo = [l["persona_id"] for l in llegadas if l["saludada_en"] is None]
         veces = Counter()
-        regresos_dichos = Counter()
         for t in hechas:
             if t["tipo"] == "saludo":
-                payload = de_json(t["payload"], {})
-                for pid in payload.get("personas", []):
-                    (regresos_dichos if payload.get("grupo") == 2 else veces)[pid] += 1
-        cfg_saludos = self.p.paquete.biblia.config.saludos
-        de_mas = [pid for pid, n in regresos_dichos.items() if 1 + n > cfg_saludos.max_por_persona]
-        if de_mas:
-            problemas.append(f"{len(de_mas)} personas saludadas más veces que el tope")
-        for r in db.todos("SELECT * FROM regresos WHERE sesion_id = ?", (sid,)):
-            if r["motivo"] == "volvio" and r["ausente_ms"] < cfg_saludos.ausencia_min * MINUTO:
-                problemas.append(f"el regreso {r['id']} se saludó sin que la persona se hubiera ido")
+                for pid in de_json(t["payload"], {}).get("personas", []):
+                    veces[pid] += 1
         for l in llegadas:
             if l["saludada_en"] and l["saludo_tarea_id"] and \
                     db.valor("SELECT tipo FROM tareas WHERE id = ?", (l["saludo_tarea_id"],)) != "saludo":
@@ -351,6 +351,19 @@ class Simulacion:
                         and de_json(x["parametros"], {}).get("nombre") == en_vivo and x["estado"] == "hecho"]
             if not regresos or de_json(regresos[-1]["verificacion"], {}).get("escena_leida") != en_vivo:
                 problemas.append(f"la canción {t['id']} no tiene el regreso a EN VIVO verificado")
+            canto = next((de_json(x["verificacion"], {}) for x in pasos if x["tipo"] == "cantar"), None)
+            if not canto or canto.get("canto") != "terminado" or canto.get("guia_al_aire") is not False:
+                problemas.append(f"la canción {t['id']} no tiene su canto verificado")
+            elif canto["lineas_mostradas"] != canto["lineas_de_letra"]:
+                problemas.append(f"la canción {t['id']} mostró {canto['lineas_mostradas']} de "
+                                 f"{canto['lineas_de_letra']} líneas de letra")
+            elif canto.get("expresion_final") != self.p.paquete.canto.expresion_final:
+                problemas.append(f"la canción {t['id']} cerró con la cara «{canto.get('expresion_final')}»")
+            claves = [f"t{t['id']}p{x['n']}" for x in pasos if x["tipo"] == "cantar"]
+            if any(self.escena.veces_reproducido(c) != 1 for c in claves):
+                problemas.append(f"la canción {t['id']} se reprodujo más de una vez")
+        if not self.escena.canto_limpio():
+            problemas.append("al final quedó letra o voz guía en pantalla")
         if len(cantadas) != self.e.canciones:
             problemas.append(f"se cantaron {len(cantadas)} de {self.e.canciones} canciones")
         if self.cocina_concurrencia_max > 1:
@@ -393,7 +406,6 @@ class Simulacion:
             "por_tipo": Counter(t["tipo"] for t in hechas),
             "llegadas": len(llegadas),
             "saludos_dados": sum(veces.values()),
-            "saludos_de_regreso": sum(regresos_dichos.values()),
             "mensajes_al_chat": Counter(m["origen"] for m in enviados),
             "espera_max_sub_ms": max(esperas_sub, default=None),
             "canciones_cantadas": len(cantadas),

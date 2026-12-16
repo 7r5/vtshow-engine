@@ -121,13 +121,57 @@ def test_dos_cocineros_y_solo_uno_cocina(nucleo, p, reloj):
     assert e.value.codigo == "una_cocina_viva"
 
 
-def test_cocina_que_deja_de_latir_se_reintenta(nucleo, p, reloj):
+def test_cocina_que_deja_de_latir_queda_atorada_y_no_se_reintenta_sola(nucleo, p, reloj):
+    """Lección del 2026-12-15: el proceso puede seguir vivo en la PC. Nadie más cocina; decide el manager."""
     en_vivo(p, reloj)
     chat(p, "ana", "!cancion Cielito lindo de Alguien")
-    t = nucleo.anfitrion.cocina_tomar("pc-1")
+    chat(p, "beto", "!cancion Bésame mucho de Alguien")
+    a = nucleo.anfitrion
+    t = a.cocina_tomar("pc-1")
     reloj.avanzar(COCINA_LEASE_MS + SEGUNDO)
-    nucleo.anfitrion.cocina_recuperar()
-    assert nucleo.anfitrion.cocina_tomar("pc-2")["id"] == t["id"]
+    a.cocina_recuperar()
+    assert a.trabajo(t["id"])["estado"] == "atorada"
+    reloj.avanzar(60 * MINUTO)
+    a.cocina_recuperar()
+    assert a.cocina_tomar("pc-2") is None, "una atorada bloquea: nunca dos cocinas, nunca un timeout silencioso"
+    assert any(x["severidad"] == "critica" and "destrabe" in x["mensaje"]
+               for x in a.salud.alarmas_abiertas())
+    with pytest.raises(InvarianteRota) as e:
+        a.db.ejecutar("UPDATE trabajos_cocina SET estado = 'cocinando', lease_dueno = 'pc-2', lease_hasta = 1 "
+                      "WHERE estado = 'pendiente'")
+    assert e.value.codigo == "una_cocina_viva"
+
+
+def test_si_la_cocina_atorada_vuelve_a_latir_sigue_y_entrega(nucleo, p, reloj):
+    en_vivo(p, reloj)
+    chat(p, "ana", "!cancion Cielito lindo de Alguien")
+    a = nucleo.anfitrion
+    t = a.cocina_tomar("pc-1")
+    reloj.avanzar(COCINA_LEASE_MS + SEGUNDO)
+    a.cocina_recuperar()
+    assert a.cocina_latido(t["id"], "pc-1")["continuar"] is True
+    assert a.trabajo(t["id"])["estado"] == "cocinando"
+    assert a.cocina_latido(t["id"], "pc-2")["continuar"] is False, "otro trabajador no se la apropia"
+    nucleo.cocina_resultado(t["id"], "pc-1", ok=True, archivo_ref="c.mp3", sha256="b" * 64, duracion_ms=3 * MINUTO)
+    assert a.trabajo(t["id"])["estado"] == "lista"
+    assert not [x for x in a.salud.alarmas_abiertas() if x["severidad"] == "critica"]
+
+
+@pytest.mark.parametrize("accion, estado", [("reintentar", "pendiente"), ("descartar", "fallida")])
+def test_el_manager_destraba_la_cocina(nucleo, p, reloj, accion, estado):
+    en_vivo(p, reloj)
+    chat(p, "ana", "!cancion Cielito lindo de Alguien")
+    a = nucleo.anfitrion
+    t = a.cocina_tomar("pc-1")
+    reloj.avanzar(COCINA_LEASE_MS + SEGUNDO)
+    a.cocina_recuperar()
+    r = nucleo.comandos["pixela"].recibir(clave="d1", comando="destrabar_cocina", args={"accion": accion})
+    assert r["estado"] == "hecho" and r["riesgo"] == "medio"
+    assert a.trabajo(t["id"])["estado"] == estado
+    if accion == "reintentar":
+        assert a.cocina_tomar("pc-2")["id"] == t["id"]
+    else:
+        assert p.db.valor("SELECT estado FROM canciones WHERE id = ?", (t["cancion_ref"],)) == "fallida"
 
 
 def test_cancion_lista_entra_a_la_fila_y_se_canta(nucleo, p, reloj, mundo):
