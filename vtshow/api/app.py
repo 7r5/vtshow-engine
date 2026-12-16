@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..errores import ErrorVtshow, NoAutenticado, SinPermiso
-from ..nucleo import cerebro, chat, redacciones, ritmo
+from ..nucleo import cerebro, chat, consumo, redacciones, ritmo
 from ..nucleo.app import Nucleo
 from ..nucleo.eventos import Evento, procesar
 from ..nucleo.personaje import NucleoPersonaje
@@ -68,6 +68,18 @@ class RespuestaTextoIn(BaseModel):
     clave: str = Field(min_length=1, max_length=200)
     texto: str = Field(min_length=1, max_length=500)
     atiende: list[int] = Field(min_length=1)
+
+
+class ConsumoIn(BaseModel):
+    """Una llamada al LLM, con o sin éxito. Nunca trae texto: solo cuentas y un código corto."""
+    proposito: Literal["turno", "redaccion", "prueba"]
+    modelo: str = Field(min_length=1, max_length=100)
+    resultado: Literal["ok", "incompleto", "rechazo_del_modelo", "json_invalido", "error_http", "error_red"]
+    http_estado: int | None = Field(None, ge=100, le=599)
+    entrada_tokens: int = Field(0, ge=0, le=2_000_000)
+    cacheados_tokens: int = Field(0, ge=0, le=2_000_000)
+    salida_tokens: int = Field(0, ge=0, le=2_000_000)
+    detalle: str | None = Field(None, max_length=300)
 
 
 class PropuestaIn(BaseModel):
@@ -149,6 +161,14 @@ class VinculoIn(BaseModel):
 class AlarmaIn(BaseModel):
     severidad: Literal["info", "aviso", "critica"]
     mensaje: str = Field(min_length=1, max_length=500)
+
+
+class AlarmaCerebroIn(AlarmaIn):
+    clave: str | None = Field(None, min_length=1, max_length=100, pattern=r"^[a-z0-9_.:-]+$")
+
+
+class ResolverAlarmaCerebroIn(BaseModel):
+    clave: str = Field(min_length=1, max_length=100, pattern=r"^[a-z0-9_.:-]+$")
 
 
 class CocinaLatido(Dueno):
@@ -353,6 +373,35 @@ def crear_app(nucleo: Nucleo, tokens: Tokens, *, programar_cada_s: float | None 
     def redactar(redaccion_id: int, cuerpo: RedaccionIn, p: NucleoPersonaje = Depends(cerebro_)):
         return redacciones.cumplir(p, redaccion_id, texto=cuerpo.texto, intento=cuerpo.intento)
 
+    @app.post(P + "/cerebro/alarmas")
+    def alarma_cerebro(cuerpo: AlarmaCerebroIn, p: NucleoPersonaje = Depends(cerebro_)):
+        """Con clave, una falla abierta no se duplica. Las claves del Cerebro son suyas: no toca las de otros."""
+        mensaje = consumo.LLAVE.sub("«key»", cuerpo.mensaje)      # una key en un mensaje jamás llega a la base
+        clave = f"cerebro-{cuerpo.clave}" if cuerpo.clave else None
+        return {"alarma_id": p.salud.alarma("cerebro", cuerpo.severidad, mensaje, clave=clave)}
+
+    @app.post(P + "/cerebro/alarmas/resolver")
+    def resolver_alarma_cerebro(cuerpo: ResolverAlarmaCerebroIn, p: NucleoPersonaje = Depends(cerebro_)):
+        p.salud.resolver(f"cerebro-{cuerpo.clave}")
+        return {"ok": True}
+
+    @app.get(P + "/cerebro/config")
+    def config_cerebro(p: NucleoPersonaje = Depends(cerebro_)):
+        """Modelo, precios, topes y memoria: no son secretos y el trabajador no necesita el paquete."""
+        return p.paquete.cerebro.model_dump(mode="json")
+
+    @app.get(P + "/presupuesto")
+    def presupuesto(estimado_microusd: int = 0, p: NucleoPersonaje = Depends(cerebro_)):
+        """¿Puedo llamar? Se pregunta ANTES de cada llamada, con lo máximo que costaría."""
+        return consumo.estado(p, max(estimado_microusd, 0))
+
+    @app.post(P + "/consumo")
+    def registrar_consumo(cuerpo: ConsumoIn, p: NucleoPersonaje = Depends(cerebro_)):
+        return consumo.registrar(p, proposito=cuerpo.proposito, modelo=cuerpo.modelo, resultado=cuerpo.resultado,
+                                 http_estado=cuerpo.http_estado, entrada=cuerpo.entrada_tokens,
+                                 cacheados=cuerpo.cacheados_tokens, salida=cuerpo.salida_tokens,
+                                 detalle=cuerpo.detalle)
+
     # Muse y panel: comandos ───────────────────────────────────────
     @app.post(P + "/comandos")
     def comando(cuerpo: ComandoIn, slug: str, p: NucleoPersonaje = Depends(comandos_),
@@ -417,6 +466,10 @@ def crear_app(nucleo: Nucleo, tokens: Tokens, *, programar_cada_s: float | None 
     @app.get(P + "/tareas/{tarea_id}")
     def ver_tarea(tarea_id: int, p: NucleoPersonaje = Depends(observar_)):
         return p.fila.detalle(tarea_id)
+
+    @app.get(P + "/gasto")
+    def gasto_llm(p: NucleoPersonaje = Depends(observar_)):
+        return consumo.resumen(p)
 
     @app.get(P + "/alarmas")
     def alarmas(p: NucleoPersonaje = Depends(observar_)):

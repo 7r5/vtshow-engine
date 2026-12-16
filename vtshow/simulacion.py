@@ -10,11 +10,15 @@ caer a media canción igual que en vivo.
 from __future__ import annotations
 
 import hashlib
+import json
 import random
 from collections import Counter
 from dataclasses import dataclass, field
 
 from .adaptadores.falsos import AvatarFalso, EscenaFalsa, LLMFalso, VozFalsa
+from .adaptadores.openai_falso import OpenAIFalso
+from .cerebro.backend import BackendLocal
+from .cerebro.trabajador import Cerebro
 from .conductor import ClienteLocal, Conductor
 from .db import de_json
 from .errores import Rechazado
@@ -40,6 +44,20 @@ class Escenario:
     ingesta_cae_en_ms: int | None = None
     encargos_cierre: list[str] = field(default_factory=list)
     cerebro_caido: bool = False          # sin Cerebro, todo sale con frases de respaldo
+    cerebro: str = "falso"               # «falso» (LLMFalso en proceso) u «openai-falso» (el Cerebro real contra un OpenAI de mentiras)
+    openai_fallas: list[tuple[int, list[str]]] = field(default_factory=list)   # (ms desde el inicio, fallas por inyectar)
+    memoria: str | None = None           # texto de un MEMORIA-STREAMS.md (de mentiras) para importar antes del show
+
+
+def _sin_trabajo(peticion: dict) -> bool:
+    """Una llamada de turno sin mensajes, sin tema y sin línea que continuar: gasto en vacío."""
+    tipo, _, resto = peticion["input"][1]["content"].partition("\n")
+    if tipo != "LLAMADA: turno":
+        return False
+    datos = json.loads(resto)
+    trabajo = (datos.get("trabajo") or {}).get("tipo")
+    return not ((trabajo == "mensajes" and datos.get("mensajes")) or (trabajo == "tema" and datos.get("tema_manager"))
+                or (trabajo == "continuar" and (datos.get("ritmo") or {}).get("puede_continuar")))
 
 
 @dataclass
@@ -71,6 +89,11 @@ class Simulacion:
         self.conductor = Conductor(ClienteLocal(self.p), self.voz, self.escena, self.avatar, self.reloj,
                                    escena_en_vivo=escenas["EN_VIVO"])
         self.rechazos: Counter = Counter()
+        self.openai: OpenAIFalso | None = None
+        self.cerebro_real: Cerebro | None = None
+        if self.e.cerebro == "openai-falso":
+            self.openai = OpenAIFalso()
+            self.cerebro_real = Cerebro(BackendLocal(self.p), self.openai.cliente(), self.reloj, slug=slug)
         self.cocina_concurrencia_max = 0
         self._trabajo: dict | None = None
         self._fin_trabajo = 0
@@ -97,6 +120,11 @@ class Simulacion:
         self.reloj.cada(30 * SEGUNDO, self._latido_ingesta)
         if self.e.ingesta_cae_en_ms is not None:
             self.reloj.en(self.inicio + self.e.ingesta_cae_en_ms, self._tumbar_ingesta)
+        if self.e.memoria:
+            from .nucleo import memoria
+            memoria.importar(self.p, self.e.memoria, fuente="MEMORIA-FALSA.md")
+        for cuando, fallas in self.e.openai_fallas:
+            self.reloj.en(self.inicio + cuando, lambda f=tuple(fallas): self.openai.fallas.extend(f))
         self._programar_chat()
         for i, texto in enumerate(self.e.encargos_cierre):
             self.reloj.en(self.inicio + 5 * MINUTO + i, lambda t=texto, i=i: self._encargo(t, i))
@@ -184,6 +212,10 @@ class Simulacion:
         s = self.p.fila.sesion_activa()
         if not s or s["estado"] != "en_vivo":
             return
+        if self.cerebro_real is not None:
+            if not self.e.cerebro_caido:
+                self.cerebro_real.turno()
+            return
         if self.p.db.uno("SELECT 1 FROM tareas WHERE sesion_id = ? AND origen = 'cerebro' "
                          "AND estado IN ('pendiente','tomada','sonando')", (s["id"],)):
             return
@@ -212,6 +244,9 @@ class Simulacion:
     def _redactor(self) -> None:
         """El mismo Cerebro, escribiendo lo que piden las recetas (presentaciones, agradecimientos, saludos)."""
         if self.e.cerebro_caido:
+            return
+        if self.cerebro_real is not None:
+            self.cerebro_real.redactar_pendientes()
             return
         for r in redacciones.pendientes(self.p):
             for intento in (1, 2):
@@ -286,6 +321,34 @@ class Simulacion:
         while self.reloj.ahora() < limite:
             if self.conductor.ejecutar_una() is None:
                 self.reloj.dormir(500)
+
+    def _revisar_llm(self, problemas: list[str]) -> dict:
+        """El gasto y el ritmo del Cerebro real: cada regla de presupuesto, comprobada contra el libro."""
+        from .nucleo import consumo
+        db, cfg = self.p.db, self.p.paquete.cerebro
+        filas = [dict(f) for f in db.todos("SELECT * FROM consumo_llm ORDER BY creado_en")]
+        gastado = sum(f["costo_microusd"] for f in filas)
+        if gastado > consumo.usd_a_micro(cfg.presupuesto.diario_usd):
+            problemas.append(f"el Cerebro gastó ${consumo.micro_a_usd(gastado):.2f}, más que su tope diario")
+        for i, f in enumerate(filas):                       # ritmo: nunca más de N intentos en un minuto
+            ventana = [x for x in filas[: i + 1] if x["creado_en"] > f["creado_en"] - MINUTO]
+            if len(ventana) > cfg.presupuesto.llamadas_por_minuto:
+                problemas.append(f"{len(ventana)} llamadas a OpenAI en un minuto (tope {cfg.presupuesto.llamadas_por_minuto})")
+                break
+        if len(self.openai.peticiones) != len(filas):
+            problemas.append(f"{len(self.openai.peticiones)} peticiones a OpenAI pero {len(filas)} filas en el libro del gasto")
+        vacias = [c for c in self.openai.peticiones if _sin_trabajo(c)]
+        if vacias:
+            problemas.append(f"{len(vacias)} llamadas a OpenAI sin nada que decidir")
+        fijos = {c["input"][0]["content"] for c in self.openai.peticiones}
+        if len(fijos) > 1:
+            problemas.append(f"la parte fija del prompt cambió {len(fijos)} veces: la caché no sirve")
+        entrada = sum(f["entrada_tokens"] for f in filas)
+        return {"llamadas": len(filas), "por_resultado": dict(Counter(f["resultado"] for f in filas)),
+                "por_proposito": dict(Counter(f["proposito"] for f in filas)),
+                "costo_usd": round(consumo.micro_a_usd(gastado), 4),
+                "caché": round(sum(f["cacheados_tokens"] for f in filas) / entrada, 3) if entrada else 0,
+                "bloqueadas": dict(self.cerebro_real.llamador.bloqueadas), "turnos": dict(self.cerebro_real.metricas)}
 
     def sesion_id(self) -> int:
         return self.p.db.valor("SELECT id FROM sesiones ORDER BY id DESC LIMIT 1")
@@ -398,7 +461,10 @@ class Simulacion:
                 problemas.append("el canario apareció en el chat")
             if any(self.e.canario in str(c) for c in self.llm.contextos_vistos):
                 problemas.append("el canario apareció en el contexto del Cerebro")
+            if self.openai and any(self.e.canario in json.dumps(c, ensure_ascii=False) for c in self.openai.peticiones):
+                problemas.append("el canario viajó a OpenAI")
 
+        llm = self._revisar_llm(problemas) if self.cerebro_real else None
         sesion = self.p.sesion(sid)
         metricas = {
             "sesion_estado": sesion["estado"],
@@ -414,6 +480,7 @@ class Simulacion:
             "redacciones": dict(Counter(f["estado"] for f in db.todos(
                 "SELECT r.estado FROM redacciones r JOIN tareas t ON t.id = r.tarea_id WHERE t.sesion_id = ?", (sid,)))),
             "continuaciones": self.continuaciones,
+            "llm": llm,
             "mensajes_dejados_ir": db.valor("SELECT COUNT(*) FROM interacciones WHERE sesion_id = ? "
                                             "AND estado_atencion = 'ignorado'", (sid,)),
             "mensajes_atendidos": db.valor("SELECT COUNT(*) FROM interacciones WHERE sesion_id = ? "

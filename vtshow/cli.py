@@ -12,6 +12,10 @@
     vtshow simular --horas 2
     vtshow arte extraer <modelo.pngRemix> --personaje <slug>
     vtshow arte verificar --personaje <slug>
+    vtshow memoria importar <MEMORIA-STREAMS.md> --personaje <slug> [--revisar]
+    vtshow cerebro --api http://nucleo:8770 --personaje <slug>
+    vtshow cerebro llave
+    vtshow cerebro probar --personaje <slug> [--completo]
 
 Las rutas por defecto salen de VTSHOW_DATOS (./datos) y VTSHOW_PERSONAJES (./personajes).
 """
@@ -150,7 +154,8 @@ def cmd_simular(args) -> int:
         n = Nucleo(datos=Path(tmp), personajes_dir=_personajes(args), reloj=RelojFalso())
         n.alta_personaje(args.slug)
         inicio = time.time()
-        reporte = Simulacion(n, args.slug, Escenario(semilla=args.semilla, duracion_ms=int(args.horas * HORA))).correr()
+        reporte = Simulacion(n, args.slug, Escenario(semilla=args.semilla, duracion_ms=int(args.horas * HORA),
+                                                     cerebro=args.cerebro)).correr()
         print(json.dumps(reporte.metricas, indent=2, ensure_ascii=False, default=str))
         print(f"\n{args.horas} h simuladas en {time.time() - inicio:.1f} s")
         if reporte.problemas:
@@ -225,6 +230,36 @@ def cmd_arte_verificar(args) -> int:
     return 0
 
 
+def cmd_memoria_importar(args) -> int:
+    import hashlib
+    from .nucleo import memoria
+    archivo = Path(args.archivo)
+    if not archivo.is_file():
+        print(f"no existe {archivo}")
+        return 2
+    n = _nucleo(args)
+    p = n.personaje(args.personaje)
+    texto = archivo.read_text(encoding="utf-8")
+    r = memoria.importar(p, texto, fuente=archivo.name, guardar=not args.revisar)
+    print(("Revisión (no se guardó nada)" if args.revisar else "Importado") + f": {archivo.name} "
+          f"({hashlib.sha256(texto.encode()).hexdigest()[:12]})")
+    print(json.dumps(r, indent=2, ensure_ascii=False))
+    if r["con_termino_protegido_cambiado"]:
+        print(f"  {r['con_termino_protegido_cambiado']} fragmento(s) traían un término protegido y quedó como «el manager».")
+    print(f"  en la base: {memoria.total(p)} fragmentos. Los datos viven en {p.db.ruta}, fuera del repo.")
+    return 0
+
+
+def cmd_cerebro(args) -> int:
+    from .cerebro import servicio
+    if args.sub == "llave":
+        return servicio.guardar(_datos(args))
+    if args.sub == "probar":
+        return servicio.probar(datos=_datos(args), personajes_dir=_personajes(args), slug=args.personaje,
+                               completo=args.completo)
+    return servicio.servir(datos=_datos(args), api=args.api, slug=args.personaje, token_archivo=args.token_archivo)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="vtshow", description="Motor de shows en vivo para VTubers de IA")
     ap.add_argument("--datos", help="carpeta de datos (por defecto $VTSHOW_DATOS o ./datos)")
@@ -283,6 +318,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--slug", default=None)
     s.add_argument("--horas", type=float, default=2.0)
     s.add_argument("--semilla", type=int, default=7)
+    s.add_argument("--cerebro", choices=["falso", "openai-falso"], default="falso",
+                   help="«openai-falso» corre el Cerebro real (prompt, presupuesto, guardias) contra un OpenAI de mentiras")
     s.set_defaults(f=cmd_simular)
 
     arte = sub.add_parser("arte", help="arte del personaje (modelos de PNGTuber Remix)").add_subparsers(
@@ -295,7 +332,26 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--personaje", required=True)
     s.set_defaults(f=cmd_arte_verificar)
 
+    mem = sub.add_parser("memoria", help="memoria de streams y de fans").add_subparsers(dest="sub", required=True)
+    s = mem.add_parser("importar", help="importa MEMORIA-STREAMS.md (que vive fuera del repo) a la base del personaje")
+    s.add_argument("archivo")
+    s.add_argument("--personaje", required=True)
+    s.add_argument("--revisar", action="store_true", help="solo cuenta y revisa; no guarda nada")
+    s.set_defaults(f=cmd_memoria_importar)
+
+    cer = sub.add_parser("cerebro", help="el Cerebro con OpenAI: servicio, key y prueba")
+    cer.add_argument("sub", nargs="?", choices=["servir", "llave", "probar"], default="servir")
+    cer.add_argument("--api", default=os.environ.get("VTSHOW_API", "http://127.0.0.1:8770"),
+                     help="URL de la API del Núcleo (privada)")
+    cer.add_argument("--personaje", help="el personaje del Cerebro")
+    cer.add_argument("--token-archivo", help="archivo con el token del cliente «cerebro» (si no, VTSHOW_TOKEN_CEREBRO)")
+    cer.add_argument("--completo", action="store_true", help="con `probar`: dos llamadas con la Biblia, para ver la caché")
+    cer.set_defaults(f=cmd_cerebro)
+
     args = ap.parse_args(argv)
+    if args.cmd == "cerebro" and args.sub != "llave" and not args.personaje:
+        print("falta --personaje")
+        return 2
     if args.cmd == "simular" and args.slug is None:
         candidatos = sorted(d.name for d in _personajes(args).iterdir() if d.is_dir() and not d.name.startswith("_"))
         if not candidatos:
