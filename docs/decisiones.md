@@ -180,6 +180,47 @@ revisa que el NAS tenga exactamente esos.
 | «normal» | Ya no existe en el modelo (7r5 lo quitó el 2026-12-10): `neutral` es feliz | La base del show es feliz |
 | Revisión | La extracción se renderizó estado por estado contra el modelo original: idéntica al pixel | Antes de construir el avatar web sobre ella |
 
+## Avatar web (2026-12-16)
+
+Código: `vtshow/avatar/` (el motor puro `web/motor.js`, la página `web/avatar.js`, el servidor, el adaptador
+`AvatarWeb` y la revisión del arte); parámetros: `avatar.yaml` (respiración, boca, balanceo de reserva, memoria,
+sincronía). Todo se probó con un modelo sintético de 40 estados (`pruebas/modelo_falso.py`): el modelo real de
+130 MB no está en el repo ni en el entorno de pruebas.
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| Un motor puro | Qué se ve y cuándo (`caraEn`, `letraEn`, `balanceo`, `pose`, la boca, la caché de imágenes) vive en `motor.js` sin DOM, sin audio y sin reloj: el tiempo entra como argumento | Se prueba en Node con tiempos exactos y se simula una canción entera cuadro a cuadro |
+| El reloj es el del audio | `cursor = ctx.currentTime − outputLatency − t0` (+ `sincronia.ajuste_ms`); la mezcla se agenda 0.25 s adelante. Nada se mide con `setTimeout` | Letra, caras y balanceo siguen lo que suena, aunque el dibujo pierda cuadros |
+| La guía nunca sale al aire | Se baja, se verifica su SHA-256, se decodifica solo para sacar una envolvente RMS (ventanas de 10 ms) y se descarta. No existe un nodo de audio suyo conectado a la salida; `guia_al_aire` se reporta de lo que está conectado de verdad | Una guía al aire suena a dos voces: que sea estructuralmente imposible, no solo vigilada |
+| La boca | Binaria: abre al cruzar `umbral`, cierra bajo `umbral − histeresis` y no cambia más seguido que `suavizado_ms`. Lee la envolvente en `cursor + guia_adelanto_ms` | Es el criterio del canto en vivo (umbral y adelanto fijados a oído); `avatar.yaml` manda sobre los `sensibilidad`/`retardo` del Remix, que se guardan pero no se usan |
+| Balanceo | `x = rampa·amplitud·sen(2πφ)`, `y = −rampa·rebote·\|sen(πφ)\|`, `φ = (t − desfase)/(tiempo/golpes)`; rampa de 2 tiempos al entrar y al salir. La cara sin perfil usa el `por_defecto` del plan y, si no, el de `avatar.yaml` | El perfil por cara es de `canto.yaml`; sin rampa el avatar salta al empezar y al cerrar. Un perfil roto no hace desaparecer al avatar (había un NaN: ya se atrapa) |
+| Movimiento del modelo | Cada estado trae `movimiento{callada,hablando}`; «Wobble» es un seno por eje (amplitud y frecuencia en Hz). Un tipo que no conocemos se dibuja como Wobble y sale como aviso | Mejor mover que congelar, pero que se note |
+| Memoria | Los PNG se decodifican ya al tamaño de pantalla y se guardan con un presupuesto en bytes (LRU, lo fijado nunca se suelta). Lo fijado es la base, la cara actual y las dos que siguen; la que sigue se precarga 4 s antes. Si lo fijado solo no cabe, se queda y se avisa | El modelo real pesa 130 MB y la RAM del pod es finita |
+| Una imagen que falta | El estado nuevo no se muestra hasta tener todas sus capas: se queda la cara anterior, el error se reporta y el avatar nunca se pinta a medias | Mejor la cara de antes que una cara rota en el aire |
+| Una canción no vuelve a empezar | La página recuerda las claves que ya empezaron a sonar (aunque se cierren) e ignora duplicados y reintentos; una carga fallida sí se puede reintentar | Mismo principio que el Conductor: repetir media canción es peor que cortarla |
+| El navegador manda | Si el audio está bloqueado (autoplay), la página dice que no puede y el paso `cantar` falla; no finge. El pod tiene que lanzar Chromium con `--autoplay-policy=no-user-gesture-required` | Fingir que canta dejaría la letra y la boca moviéndose sin sonido |
+| La página no confía en el plan | `validarPlan` revisa rutas (sin `..`, sin URLs, solo mp3/wav/ogg/flac/m4a), SHA-256, tiempos, caras y perfiles antes de bajar nada; el servidor revisa lo suyo (estado desconocido → 409, campos de más → 422) | Defensa en las dos puntas |
+| Servidor | Solo 127.0.0.1 y sin tokens (vive en el pod); sirve las capas y el audio con lista blanca de extensiones y sin salirse de su carpeta. `/audio/{ref}` toma la raíz `datos/personajes/<slug>` | Lo que no se sirve no se puede filtrar |
+| Estado viejo | Un reporte de hace más de 3 s se lee como «desconocido»: el Conductor no da por bueno un avatar que no contesta | Verificar contra el mundo real, no contra lo último que se dijo |
+| Probado | 41 pruebas del motor (Node), 37 del servidor, 20 en Chromium real (los 40 estados píxel por píxel, canción completa, corte, SHA alterado, autoplay bloqueado), 2 de punta a punta con el Núcleo y el Conductor reales, una simulación de canciones de 3-4 min en 5 géneros y 133 mutaciones a propósito (107 del motor, 16 de la página, 10 de la simulación). Al romper cosas sobrevivieron 20: ahora cada una tiene su prueba | Regla del manager: cada regla nueva se rompe a propósito |
+
+### Lo que apareció al probar
+
+- Un balanceo con una cara sin `golpes_por_tiempo` daba NaN y el avatar desaparecía: ahora el perfil de reserva trae uno por tiempo y el motor lo atrapa.
+- `AudioContext.resume()` con el autoplay bloqueado no falla: se queda colgado. `audioListo()` espera 1.5 s y avisa.
+- Al cambiar de cara el balanceo cambia de perfil en el mismo cuadro (salto de unos 5 px que coincide con el cambio de imagen). No es feo, pero no es continuo: si 7r5 lo ve, se hace continuo guardando la fase.
+- El Conductor espera 3 s a que la escena confirme (`espera_escena_ms`): bajar la mezcla y la guía tarda más. Para `cantar` hay que subirlo o mandar `precargar` antes: la prueba de punta a punta lo sube a 5 s con archivos locales; con el NAS por la red hay que medirlo (el hito 2).
+
+### Pendiente de calibrar (con el modelo real y a oído)
+
+1. **Adelanto de la guía (630 ms):** el motor lee la guía en `cursor + 630`. Si «la guía va 630 ms antes que la mezcla» quiere decir lo contrario, es cambiar un signo en `seguirCancion` (una línea) y su prueba de Chromium lo delata. Falta que 7r5 lo confirme con una canción.
+2. **Amplitud del balanceo:** hoy es el pico a cada lado (± `amplitud_px`); si en el canto en vivo era pico a pico, se divide a la mitad en `canto.yaml`.
+3. **«Wobble» del Remix:** la fórmula (seno por eje, Hz) es nuestra lectura; hay que compararla con el modelo real, y qué hacen los tipos que no sean Wobble.
+4. **Umbral absoluto de la boca (0.08):** salió del canto en vivo, pero era sobre otra normalización de la señal; probar con la guía real.
+5. **Sincronía de imagen y sonido:** `sincronia.ajuste_ms` (0 por defecto) compensa la latencia del pod; se mide en el hito 2 con el video real.
+6. **Memoria con las 133 capas reales:** el presupuesto de 256 MB es una suposición; medir el consumo del Chromium del pod.
+7. **`/audio` y la cocina:** el avatar lee el audio de `datos/personajes/<slug>/` (`canciones/…`); hay que confirmar que la cocina de la PC lo deja ahí.
+
 ## Cocina: una a la vez, y una atorada no se reintenta sola (2026-12-16)
 
 Lección del 2026-12-15 (dos puentes lanzaron cocinas en paralelo y marcaron en
