@@ -93,7 +93,8 @@ def test_probar_cocina_una_cancion_con_un_nucleo_efimero_y_deja_las_copias_en_la
     r = probar(cfg, MetadatosFalsos(), titulo="Amor eterno", artista="Rocío Dúrcal", link=URL, personajes=RAIZ_PERSONAJES)
     assert r["estado"] == "lista" and r["trabajo"] == "lista" and r["cocina_n"] == 1001
     assert r["letra"]["lineas"] == 3 and r["letra"]["primeras"][0] == {"inicio_ms": 12340, "fin_ms": 15000, "texto": "primer verso"}
-    assert r["bpm"] == 96.5 and r["duracion_ms"] == 180_000 and r["boca_por"] == "guia"
+    assert r["bpm"] == 96.5 and r["duracion_ms"] == 180_000 and r["boca_por"] == "envolvente"
+    assert r["boca_niveles"] == 9000 and r["genero"] is None and r["genero_fuente"] is None
     assert r["copias"] == ["1001 - Amor eterno (completa).mp3"]
     assert any("género" in a for a in r["avisos_del_plan"])
     assert (raiz / "canciones" / "cancion-1001-completa.mp3").is_file(), "lo cocinado se queda en la PC aunque la base se tira"
@@ -108,3 +109,33 @@ def test_probar_cuenta_cuando_la_cancion_no_se_pudo(tmp_path, monkeypatch):
     r = probar(config(raiz), MetadatosFalsos(resultados=[]), titulo="Rarísima", artista="Nadie", link=None,
                personajes=RAIZ_PERSONAJES)
     assert r["estado"] == "espera_link" and r["error"] == "no_encontrada"
+
+
+def test_probar_dice_el_genero_que_averiguo_y_de_donde(tmp_path, monkeypatch):
+    from vtshow.cocina.prueba import probar
+    from cocina_comun import URL, RAIZ_PERSONAJES
+    from test_cocina_genero import GenerosFalsos, e
+    raiz = tmp_path / "pc"
+    raiz.mkdir()
+    monkeypatch.setenv("COCINA_FALSA_RAIZ", str(raiz))
+    monkeypatch.setenv("COCINA_FALSA", "ok")
+    r = probar(config(raiz), MetadatosFalsos(), titulo="Amor eterno", artista="Rocío Dúrcal", link=URL,
+               personajes=RAIZ_PERSONAJES, generos=GenerosFalsos([e("ranchera", 3)]))
+    assert r["genero"] == "ranchera" and r["genero_fuente"] == "internet"
+    assert not any("género" in a for a in r["avisos_del_plan"])
+
+
+def test_revisar_prueba_tambien_la_consulta_de_genero_y_dice_si_esta_apagada(pc):
+    from vtshow.cocina.genero import GenerosNoDisponible
+    from test_cocina_genero import GenerosFalsos, e
+    cfg = config(pc, yt_dlp=sys.executable, ffprobe=sys.executable)
+    m = MetadatosFalsos(resultados=[Candidato("dQw4w9WgXcQ", "Amor eterno", "Rocío Dúrcal - Topic", 190.0)])
+    buscar = ("Amor eterno", "Rocío Dúrcal")
+    bien = textos(revisar(cfg, None, m, buscar, generos=GenerosFalsos([e("ranchera", 7), e("bolero", 2, "artista")])))
+    assert any(t.startswith("✓ género por internet") and "ranchera (7)" in t for t in bien)
+    vacio = textos(revisar(cfg, None, m, buscar, generos=GenerosFalsos([])))
+    assert any(t.startswith("✗ género por internet") and "no tiene etiquetas" in t for t in vacio)
+    caido = textos(revisar(cfg, None, m, buscar, generos=GenerosFalsos(error=GenerosNoDisponible("sin red"))))
+    assert any(t.startswith("✗ género por internet") and "sin red" in t for t in caido)
+    apagado = textos(revisar(config(pc, genero_por_internet=False), None, m, buscar, generos=None))
+    assert any(t.startswith("✓ género por internet apagado") for t in apagado)

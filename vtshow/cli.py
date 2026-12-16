@@ -136,6 +136,11 @@ def _cocina_pc(args):
     return cfg, cliente, MetadatosYtDlp(cfg.yt_dlp) if cfg.yt_dlp else None
 
 
+def _generos(cfg):
+    from .cocina.genero import GenerosMusicBrainz
+    return GenerosMusicBrainz(contacto=cfg.contacto) if cfg.genero_por_internet else None
+
+
 def cmd_cocina_servir(args) -> int:
     import logging
     from .cocina.adaptador import Adaptador
@@ -144,7 +149,7 @@ def cmd_cocina_servir(args) -> int:
     if cliente is None or metadatos is None:
         print(f"✗ falta el token en {cfg.token_env} o yt_dlp en la configuración; corre `vtshow cocina revisar`")
         return 2
-    adaptador = Adaptador(cfg, cliente, metadatos)
+    adaptador = Adaptador(cfg, cliente, metadatos, generos=_generos(cfg))
     try:
         adaptador.servir(una_vez=args.una_vez)
     except KeyboardInterrupt:
@@ -162,7 +167,7 @@ def cmd_cocina_probar(args) -> int:
         print("✗ falta yt_dlp en la configuración; corre `vtshow cocina revisar`")
         return 2
     r = probar(cfg, metadatos, titulo=args.titulo, artista=args.artista, link=args.link, personajes=_personajes(args),
-               slug=args.personaje)
+               slug=args.personaje, generos=_generos(cfg))
     print(json.dumps(r, indent=2, ensure_ascii=False))
     if r["estado"] == "lista":
         print("✓ canción lista: mezcla con dos copias iguales, guía, BPM y letra verificados")
@@ -174,7 +179,7 @@ def cmd_cocina_probar(args) -> int:
 def cmd_cocina_revisar(args) -> int:
     from .cocina.revision import revisar
     cfg, cliente, metadatos = _cocina_pc(args)
-    lineas = revisar(cfg, cliente, metadatos, (args.buscar, args.artista) if args.buscar else None)
+    lineas = revisar(cfg, cliente, metadatos, (args.buscar, args.artista) if args.buscar else None, generos=_generos(cfg))
     for ok, texto in lineas:
         print(("✓ " if ok else "✗ ") + texto)
     return 0 if all(ok for ok, _ in lineas) else 1

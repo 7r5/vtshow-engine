@@ -7,8 +7,9 @@ import yaml
 
 from ..errores import InvarianteRota, NoEncontrado
 from ..personajes import cargar as cargar_paquete
+from ..personajes.biblia import normalizar
 from ..reloj import Reloj
-from . import pedidos
+from . import boca as boca_mod, canto, pedidos
 from .anfitrion import Anfitrion
 from .comandos import Comandos
 from .personaje import NucleoPersonaje
@@ -86,16 +87,34 @@ class Nucleo:
             fila = None  # el paquete del personaje no cargó: la cocina lo reporta como falla, no se pierde
         return {**t, "cancion": dict(fila) if fila else None}
 
+    @staticmethod
+    def _genero_averiguado(p: NucleoPersonaje, cancion_id: int, candidatos: list[dict]
+                           ) -> tuple[str | None, list[str], str | None]:
+        """Entre las etiquetas que la cocina encontró por internet, la primera que tiene rotación propia en este
+        personaje (las de la canción antes que las del artista; luego, las de más votos). El género que puso
+        el manager no se toca. Regresa (género, etiquetas vistas, aviso si ninguna sirvió)."""
+        if p.db.valor("SELECT genero_fuente FROM canciones WHERE id = ?", (cancion_id,)) == "manager":
+            return None, [], None
+        orden = sorted(candidatos, key=lambda g: (g.get("de") != "cancion", -int(g.get("votos") or 0), g["nombre"]))
+        vistos = list(dict.fromkeys(normalizar(g["nombre"]) for g in orden))[:10]
+        for nombre in vistos:
+            if canto.genero_de(p, nombre) != "sin_sombrero":
+                return nombre, vistos, None
+        return None, vistos, ("género: en internet figura como " + ", ".join(f"«{v}»" for v in vistos[:5])
+                              + ", sin rotación propia; ponlo con genero_cancion")
+
     def cocina_resultado(self, trabajo_id: int, dueno: str, *, ok: bool, archivo_ref: str | None = None,
                          sha256: str | None = None, duracion_ms: int | None = None, bpm: float | None = None,
                          desfase_ms: int | None = None, no_encontrada: bool = False,
                          error: str | None = None, guia_ref: str | None = None, guia_sha256: str | None = None,
                          genero: str | None = None, tramos: list[dict] | None = None,
-                         letra: list[dict] | None = None, avisos: list[str] | None = None) -> dict:
+                         letra: list[dict] | None = None, avisos: list[str] | None = None,
+                         boca: dict | None = None, generos: list[dict] | None = None) -> dict:
         t = self.anfitrion.trabajo(trabajo_id)
         if t["estado"] not in ("cocinando", "verificando") or t["lease_dueno"] != dueno:
             raise InvarianteRota("trabajo_no_en_curso", f"el trabajo {trabajo_id} no es tuyo o ya cerró")
         p = self.personaje(t["personaje_slug"])
+        vistos: list[str] = []
         # Primero el personaje (idempotente), luego el anfitrión: si algo cae a la mitad,
         # el lease vence, el trabajo se reintenta y nada se duplica.
         if ok:
@@ -103,12 +122,28 @@ class Nucleo:
                 raise InvarianteRota("cocina_lista_requiere_archivo", "falta archivo, sha256 o duración")
             if guia_ref and not guia_sha256:
                 raise InvarianteRota("cocina_guia_sin_sha", "la voz guía también se verifica con su sha256")
+            avisos = list(avisos or [])
+            if boca is not None:
+                try:
+                    boca_mod.validar(boca, duracion_ms)
+                except boca_mod.BocaInvalida as e:
+                    avisos.append(f"la envolvente de la boca no sirve ({e}): la boca seguirá la voz guía")
+                    boca = None
+            fuente_genero = "cocina"
+            if genero is None and generos:
+                genero, vistos, aviso = self._genero_averiguado(p, t["cancion_ref"], generos)
+                fuente_genero = "internet"
+                if aviso:
+                    avisos.append(aviso)
             pedidos.cancion_lista(p, t["cancion_ref"], archivo_ref=archivo_ref, sha256=sha256,
                                   duracion_ms=duracion_ms, bpm=bpm, desfase_ms=desfase_ms, guia_ref=guia_ref,
-                                  guia_sha256=guia_sha256, genero=genero, tramos=tramos, letra=letra)
+                                  guia_sha256=guia_sha256, genero=genero, tramos=tramos, letra=letra, boca=boca,
+                                  genero_fuente=fuente_genero)
             if avisos:
                 p.salud.alarma("cocina", "aviso",
                                f"la canción {t['cancion_ref']} llegó con avisos: " + "; ".join(avisos)[:450])
+            guardado = p.db.uno("SELECT genero, genero_fuente FROM canciones WHERE id = ?", (t["cancion_ref"],))
+            genero, fuente_genero = guardado["genero"], guardado["genero_fuente"]    # lo que quedó: el del manager gana
         elif no_encontrada:
             pedidos.cancion_no_encontrada(p, t["cancion_ref"])
         else:
@@ -118,4 +153,6 @@ class Nucleo:
             trabajo_id, dueno, ok=ok, archivo_ref=archivo_ref, sha256=sha256,
             error="no_encontrada" if no_encontrada else error,
             resultado={"duracion_ms": duracion_ms, "bpm": bpm, "desfase_ms": desfase_ms, "genero": genero,
-                       "guia": bool(guia_ref), "lineas_de_letra": len(letra or []), "avisos": avisos or []})
+                       "genero_fuente": fuente_genero if ok else None, "generos_vistos": vistos,
+                       "guia": bool(guia_ref), "boca": bool(boca), "lineas_de_letra": len(letra or []),
+                       "avisos": avisos or []})

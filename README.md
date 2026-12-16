@@ -45,7 +45,9 @@ falsos. No toca el sistema que hoy transmite.
 | Solo se cocina una versión verificada: link de YouTube de un video suelto de duración de canción, o una subida claramente oficial; si no, se pide el link | `cocina/fuente.py` | `test_cocina_fuente.py` |
 | La letra llega en milisegundos, en orden y dentro de la canción; lo que se descarta se avisa | `cocina/letra.py` | `test_cocina_letra_y_entrega.py` |
 | Lo que un fan escribe (título, link) nunca llega a un shell ni sale de la carpeta de canciones | `fuente.py`, `entrega.py` | `test_cocina_fuente.py`, `test_cocina_letra_y_entrega.py` |
-| El género que puso el manager no se pisa cuando la cocina entrega | `pedidos.cancion_lista` | `test_cocina_adaptador.py` |
+| El género que puso el manager no se pisa nunca: ni al entregar la cocina ni con lo que se averigua por internet | `genero_fuente` en `pedidos.cancion_lista` y `Nucleo._genero_averiguado` | `test_cocina_genero.py` (también cuando lo pone mientras se cocina) |
+| El género de internet solo se acepta de una canción que COINCIDE (título y artista) y con una rotación propia en el personaje; si no, queda pendiente y se dice qué etiquetas se vieron | `cocina/genero.py` + el Núcleo elige | `test_cocina_genero.py` |
+| La boca sigue la mezcla con UN solo reloj: la envolvente se mide al cocinar y se lee con el cursor de la mezcla (sin segunda reproducción que se desfase); si no sirve, se entrega con aviso y la guía de respaldo | `cocina/envolvente.py`, `nucleo/boca.py` | `test_cocina_boca.py` |
 | Muse habla con el show por MCP con su mismo token: el MCP no tiene permisos propios, cada herramienta es una ruta de la API y la API decide | `vtshow/mcp/` reenvía el token | `test_mcp.py` (403 de la API por herramienta) |
 | Cada ruta que Muse alcanza en la API tiene su herramienta MCP, y ninguna más | — | `test_mcp.py` |
 | Un comando de riesgo alto pedido por MCP espera confirmación; solo `confirmar_comando` lo ejecuta | tabla `comandos` + herramienta destructiva | `test_mcp.py`, cliente oficial de punta a punta |
@@ -128,7 +130,7 @@ Prefijo `/v1/personajes/{slug}`. Detalle en `vtshow/api/app.py` y en `/docs`
 | Ingesta | `eventos`, `chat` | `eventos`, `audiencia` (espectadores por red), `chat/tomar` (long-poll), `chat/{id}/enviado\|fallido`, `latido` |
 | Cerebro | `cerebro` | `contexto`, `propuestas` (con `continua`), `respuestas_texto` (mientras canta), `redacciones` (long-poll ≤ 25 s), `redacciones/{id}` |
 | Muse | `comandos`, `comunidad`, `observar` | `comandos`, `comandos/{id}/confirmar`, `interacciones`, `personas`, `vinculos`, `fila`, `alarmas` |
-| Cocina | `cocina` | `/v1/cocina/tomar` (trae título, artista y link), `GET /v1/cocina/{id}`, `/v1/cocina/{id}/latido`, `/v1/cocina/{id}/resultado` (mezcla, guía, BPM, género, letra en ms, avisos) |
+| Cocina | `cocina` | `/v1/cocina/tomar` (trae título, artista y link), `GET /v1/cocina/{id}`, `/v1/cocina/{id}/latido`, `/v1/cocina/{id}/resultado` (mezcla, guía, envolvente de la boca, BPM, género o etiquetas de género, letra en ms, avisos) |
 
 Una escritura que rompe una regla responde `409 {"codigo": "<regla>"}`.
 

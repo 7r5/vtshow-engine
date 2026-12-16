@@ -93,13 +93,15 @@ def plan(p: "NucleoPersonaje", cancion_id: int) -> dict:
                 for cara in caras}
     letra = [dict(f) for f in p.db.todos("SELECT n, inicio_ms, fin_ms, texto FROM letras WHERE cancion_id = ? "
                                          "ORDER BY n", (cancion_id,))]
+    boca = de_json(c["boca"], None) if c["boca"] else None
     return {
         "cancion_id": cancion_id,
         "titulo": c["titulo"],
         "mezcla": c["archivo_ref"], "mezcla_sha256": c["sha256"],
         "guia": c["guia_ref"], "guia_sha256": c["guia_sha256"],
         "guia_adelanto_ms": cfg.guia_adelanto_ms,
-        "boca_por": "guia" if c["guia_ref"] else "mezcla",
+        "boca": boca, "boca_adelanto_ms": cfg.boca_adelanto_ms,
+        "boca_por": "envolvente" if boca else "guia" if c["guia_ref"] else "mezcla",
         "duracion_ms": c["duracion_ms"],
         "letra": letra,
         "expresiones": caras,
@@ -119,8 +121,10 @@ def avisos_del_plan(pl: dict) -> list[str]:
         avisos.append("pendiente de género: se canta con la rotación general, sin sombrero")
     elif pl["genero_rotacion"] == "sin_sombrero":
         avisos.append(f"género «{pl['genero']}» sin rotación propia: se canta con la general")
-    if not pl["guia"]:
+    if pl["boca_por"] == "mezcla":
         avisos.append("sin voz guía: la boca sigue la mezcla")
+    elif pl["boca_por"] == "guia":
+        avisos.append("sin envolvente de boca: la boca sigue la voz guía tocada aparte, que puede ir desfasada")
     if not pl["letra"]:
         avisos.append("sin letra: no hay karaoke en pantalla")
     if not pl["balanceo"]:
@@ -151,7 +155,7 @@ def poner_genero(p: "NucleoPersonaje", cancion_id: int, genero: str, tramos: lis
         raise InvarianteRota("cancion_inexistente", f"no existe la canción {cancion_id}")
     limpios = [{"desde_ms": int(t["desde_ms"]), "genero": str(t["genero"])} for t in tramos or []]
     with p.db.tx():
-        p.db.ejecutar("UPDATE canciones SET genero = ?, tramos = ? WHERE id = ?",
+        p.db.ejecutar("UPDATE canciones SET genero = ?, genero_fuente = 'manager', tramos = ? WHERE id = ?",
                       (genero, a_json(limpios) if limpios else None, cancion_id))
         replaneadas = 0
         if p.db.valor("SELECT estado FROM canciones WHERE id = ?", (cancion_id,)) == "lista":

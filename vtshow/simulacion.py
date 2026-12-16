@@ -18,7 +18,7 @@ from .adaptadores.falsos import AvatarFalso, EscenaFalsa, LLMFalso, VozFalsa
 from .conductor import ClienteLocal, Conductor
 from .db import de_json
 from .errores import Rechazado
-from .nucleo import cerebro, chat, redacciones, ritmo
+from .nucleo import boca as boca_mod, cerebro, chat, redacciones, ritmo
 from .nucleo.app import Nucleo
 from .nucleo.eventos import Evento, procesar
 from .reloj import HORA, MINUTO, SEGUNDO, RelojFalso
@@ -261,12 +261,15 @@ class Simulacion:
                 paso = dur // 12
                 letra = [{"inicio_ms": paso * k, "fin_ms": paso * k + paso - 300, "texto": f"verso {k}"}
                          for k in range(1, 12)]
-                genero = ("ranchera", "corrido tumbado", "cumbia", None)[cid % 4]   # a veces sin género
+                genero = ("ranchera", "corrido tumbado", "cumbia", None)[cid % 4]   # a veces sin género…
+                etiquetas = None if genero else [{"nombre": "pop", "votos": 5, "de": "cancion"},     # …y entonces la cocina
+                                                 {"nombre": "rock", "votos": 2, "de": "cancion"}]    # trae etiquetas de internet
+                boca = boca_mod.codificar((bytes([0, 180, 255, 90]) * (dur // 80 + 1))[: dur // boca_mod.PASO_MS])
                 self.n.cocina_resultado(t["id"], "cocina-falsa", ok=True,
                                         archivo_ref=f"canciones/cancion-{cid}-completa.mp3",
                                         sha256=sha, duracion_ms=dur, bpm=96.0, desfase_ms=120,
                                         guia_ref=f"canciones/cancion-{cid}-guia.wav", guia_sha256=guia,
-                                        genero=genero, letra=letra)
+                                        genero=genero, generos=etiquetas, boca=boca, letra=letra)
             self._trabajo = None
         elif ahora - self._latido_cocina >= 20 * SEGUNDO:
             a.cocina_latido(t["id"], "cocina-falsa")

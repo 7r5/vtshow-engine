@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Callable
 
 from ..errores import ErrorVtshow, InvarianteRota, NoAutenticado, NoEncontrado, SinPermiso
-from . import entrega, fuente, letra
+from . import entrega, envolvente, fuente, genero, letra
 from .cliente import ClienteCocina, ErrorRed
 from .pc import Candado, ConfigPC, Diario, DiarioDanado, Proceso, Pulso, cocinas_vivas, lanzar, leer_cola, ultimo_json
 
@@ -38,6 +38,7 @@ class Trabajo:
     titulo: str
     artista: str | None
     fuente_url: str | None
+    genero: str | None = None       # si ya tiene, lo puso el manager: no se busca otro
 
 
 class Latidor(threading.Thread):
@@ -93,8 +94,9 @@ class Adaptador:
     def __init__(self, cfg: ConfigPC, cliente: ClienteCocina, metadatos: fuente.Metadatos, *,
                  tiempos: Tiempos = Tiempos(), candado: Candado | None = None,
                  duracion: Callable[[Path], float | None] | None = None,
-                 procesos_vivos: Callable = cocinas_vivas):
+                 procesos_vivos: Callable = cocinas_vivas, generos: genero.Generos | None = None):
         self.cfg, self.cliente, self.metadatos, self.t = cfg, cliente, metadatos, tiempos
+        self.generos = generos
         self.candado = candado or Candado(cfg.estado / "cocina.lock", cfg.mutex)
         self.diario = Diario(cfg.estado / "trabajo-en-curso.json")
         self.duracion = duracion or self._ffprobe
@@ -164,7 +166,8 @@ class Adaptador:
     def _trabajo(self, t: dict) -> Trabajo:
         c = t.get("cancion") or {}
         return Trabajo(t["id"], t["personaje_slug"], t["cancion_ref"], self.cfg.kid(t["id"]),
-                       c.get("titulo") or "", c.get("artista"), c.get("fuente_url"))
+                       c.get("titulo") or "", c.get("artista"), c.get("fuente_url"),
+                       (c.get("genero") or None))
 
     # ── un trabajo ─────────────────────────────────────────────────
 
@@ -289,6 +292,14 @@ class Adaptador:
         if guia.is_file():
             destino = self.cfg.canciones / f"cancion-{kid}-guia.wav"
             datos.update(guia_ref=f"canciones/{destino.name}", guia_sha256=entrega.entregar_guia(guia, destino))
+            try:      # la boca sobre el reloj de la mezcla: una medición al cocinar, no una segunda reproducción
+                datos["boca"] = envolvente.desde_wav(destino, duracion_ms)
+            except envolvente.EnvolventeIlegible as e:
+                avisos.append(f"sin envolvente de boca ({e}): la boca seguirá la voz guía tocada aparte")
+            except Exception as e:                      # un fallo inesperado midiendo NO echa a perder 20 min de cocina
+                log.exception("trabajo %s: falló la medición de la boca", tr.id)
+                avisos.append(f"sin envolvente de boca (falló la medición: {e.__class__.__name__}): "
+                              "la boca seguirá la voz guía tocada aparte")
         else:
             avisos.append("sin voz guía: la boca seguirá la mezcla")
 
@@ -303,6 +314,8 @@ class Adaptador:
             datos["desfase_ms"] = desfase
         if isinstance(res.get("genero"), str) and res["genero"].strip():
             datos["genero"] = res["genero"].strip()[:40]
+        elif not tr.genero:
+            self._averiguar_genero(tr, datos, avisos)
 
         try:
             crudo = json.loads((self.cfg.canciones / f"cancion-{kid}-letra.json").read_text(encoding="utf-8"))
@@ -319,6 +332,29 @@ class Adaptador:
         if avisos:
             datos["avisos"] = [a[:300] for a in avisos[:10]]
         return datos
+
+    def _averiguar_genero(self, tr: Trabajo, datos: dict, avisos: list[str]) -> None:
+        """Las etiquetas de género de internet. Que falle o no encuentre NUNCA estorba la entrega: queda un aviso y el
+        manager lo pone con `genero_cancion`. Quien elige el género (y si tiene rotación propia) es el Núcleo."""
+        if self.generos is None:
+            return
+        if not tr.artista:
+            avisos.append("género sin averiguar: la canción no trae artista con el cual buscarla")
+            return
+        try:
+            etiquetas = self.generos.buscar(tr.titulo, tr.artista)
+        except genero.GenerosNoDisponible as e:
+            log.warning("trabajo %s: no pude averiguar el género: %s", tr.id, e)
+            avisos.append(f"género sin averiguar: {e}"[:200])
+            return
+        except Exception as e:                                  # un servicio externo jamás tumba la entrega
+            log.exception("trabajo %s: falló la búsqueda del género", tr.id)
+            avisos.append(f"género sin averiguar: falló la búsqueda ({e.__class__.__name__})")
+            return
+        if etiquetas:
+            datos["generos"] = etiquetas
+        else:
+            avisos.append("género sin averiguar: no encontré esta canción con certeza en MusicBrainz")
 
     def _cerrar(self, tr: Trabajo, lat: Latidor, *, ok: bool, no_encontrada: bool = False,
                 error: str | None = None, **datos) -> None:

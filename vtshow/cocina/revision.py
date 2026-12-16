@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import fuente
+from . import fuente, genero
 from .cliente import ClienteHttp, ErrorRed
 from .pc import Candado, ConfigPC, cocinas_vivas
 
@@ -14,7 +14,7 @@ Linea = tuple[bool, str]
 
 
 def revisar(cfg: ConfigPC, cliente: ClienteHttp | None, metadatos: fuente.Metadatos | None,
-            buscar: tuple[str, str | None] | None = None) -> list[Linea]:
+            buscar: tuple[str, str | None] | None = None, generos: genero.Generos | None = None) -> list[Linea]:
     r: list[Linea] = []
 
     def ok(cond: bool, bien: str, mal: str) -> bool:
@@ -71,4 +71,15 @@ def revisar(cfg: ConfigPC, cliente: ClienteHttp | None, metadatos: fuente.Metada
             ok(False, "", f"búsqueda de prueba «{artista} {titulo}»: no hay versión clara ({e})")
         except fuente.FuenteNoDisponible as e:
             ok(False, "", f"búsqueda de prueba: no pude consultar YouTube ({e})")
+    if buscar and buscar[1] and generos is not None:
+        titulo, artista = buscar
+        try:
+            etiquetas = generos.buscar(titulo, artista)
+            ok(bool(etiquetas), "género por internet «{} {}»: {}".format(artista, titulo, ", ".join(
+                f"{e['nombre']} ({e['votos']})" for e in etiquetas[:6])),
+               f"género por internet: MusicBrainz no tiene etiquetas de «{artista} {titulo}» con certeza")
+        except genero.GenerosNoDisponible as e:
+            ok(False, "", f"género por internet: no pude consultar MusicBrainz ({e})")
+    elif not cfg.genero_por_internet:
+        r.append((True, "género por internet apagado en la configuración: el manager lo pone con genero_cancion"))
     return r

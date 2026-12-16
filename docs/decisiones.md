@@ -210,15 +210,18 @@ paquete la corre como proceso, no la importa). Código: `vtshow/cocina/`; guía 
 | Entrega | Dos copias de la mezcla con el mismo SHA-256 leído de nuevo del disco; la voz guía copiada y verificada; si algo no coincide, falla y no hay «lista» | «Sin esto, no está entregada». La copia con nombre la hace el adaptador (la de la cocina depende de la fila local del sistema anterior; si dejó una suelta, se renombra, no se duplica) |
 | Letra | Segundos → milisegundos, ordenada, recortada a la duración, líneas inservibles descartadas con aviso, sin karaoke si pasa de 400 líneas | La base rechaza lo desordenado o más largo que la canción; mejor cantar sin karaoke con aviso que no cantar |
 | Avisos | El resultado puede traer `avisos`; el Núcleo levanta una alarma de aviso por canción | Sin guía, BPM fuera de rango o sin letra se canta igual, pero el manager se entera |
-| Género | La cocina no lo mide: llega vacío y no pisa el que ya puso el manager (`COALESCE`) | El género nunca se inventa; antes una entrega sin género borraba el del manager |
+| Género | Se busca por internet (MusicBrainz) con título y artista, solo si la grabación **coincide**; la PC reporta etiquetas con votos y el **Núcleo** elige la primera con rotación propia en el personaje (canción antes que artista, luego votos). El del manager siempre gana (`genero_fuente`: `manager`/`internet`/`cocina`); sin coincidencia o sin rotación no se inventa y se avisa qué etiquetas se vieron | Pregunta del manager (2026-12-16): «con una llamada api o buscar en internet». Quién decide qué es «ranchera» para el personaje es el personaje, no la PC; y el género nunca se inventa |
+| Boca | La cocina mide la voz guía **una vez** (nivel cada 20 ms) y entrega la envolvente (`canciones.boca`, migración 0008); la escena la lee con el cursor de la mezcla. La guía queda de respaldo (con `guia_adelanto_ms`) para canciones sin envolvente; `boca_adelanto_ms` (0) es el único ajuste fino | Respuesta del manager: el desfase salía de dos reproducciones que arrancan con latencias distintas y «si puedes arreglarlo, mejor». Con un solo reloj no hay latencia aparte que compensar con un número fijo. La mezcla se arma con ambas pistas desde el segundo 0, así que la guía ya está en la línea de tiempo de la mezcla |
+| Envolvente inservible | Guía ilegible, en silencio o que no dura lo de la mezcla (±2 s): se entrega igual, sin envolvente, con aviso; el Núcleo vuelve a validar y descarta una que no cuadre | Una mejora de la boca no debe tumbar una canción de 20 minutos de cocina |
+| Servicio externo | MusicBrainz: una petición por segundo, `User-Agent` propio sin contacto inventado (`contacto` opcional), tiempo máximo total, un reintento tras 429/503. Si falla, aviso y la entrega sigue | Un servicio de terceros no puede frenar ni tumbar la cocina; y no se manda ningún dato del proyecto fuera |
 | Fuente | Con link: solo YouTube, un video suelto, no en vivo, 45 s–12 min, normalizado a `watch?v=<id>`. Sin link: búsqueda y subida claramente oficial; si no, `no_encontrada` | «Un link cualquiera no basta». Sin aprobación del manager, un fan podría mandar cualquier URL |
 | Seguridad | Título, artista y link de un fan van como argumento (nunca por un shell), con `--` antes del link; el título del archivo se limpia (rutas, nombres reservados de Windows, control) | Es texto de un fan que acaba en nombres de archivo y en una línea de comandos |
 | Token | Solo en una variable de entorno; el YAML rechaza un campo `token` | Un secreto no vive en un archivo |
 
-**Supuestos por confirmar con el manager:** (1) la voz guía («stem seco clásico») es la voz convertida y nivelada
-que deja la cocina, no el `vocals.wav` de Demucs; (2) el adelanto de la guía de 630 ms es «la guía va antes que la
-mezcla» (ya así en `canto.yaml`); (3) el género llega del manager, no de la cocina; (4) 15 s entre latidos,
-15 min sin avance, 45 s–12 min de duración.
+**Confirmado por el manager (2026-12-16):** la voz guía es la voz convertida y nivelada que deja la cocina, no el
+`vocals.wav` de Demucs; el género se averigua por API/internet; el desfase de la boca se arregla de raíz.
+**Por confirmar:** 15 s entre latidos, 15 min sin avance, 45 s–12 min de duración; y que MusicBrainz responda
+como su documentación (se verifica en vivo con `vtshow cocina revisar --buscar … --artista …`).
 
 ## Pendientes de verificar antes del primer stream real
 

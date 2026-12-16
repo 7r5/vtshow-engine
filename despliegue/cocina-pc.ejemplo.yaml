@@ -16,8 +16,8 @@ con_nombre: C:\LunikaTV\director\canciones-con-nombre        # la copia con nomb
 yt_dlp: C:\Python313\Scripts\yt-dlp.exe
 ffprobe: C:\LunikaTV\cocina\ffmpeg\ffprobe.exe
 
-# SUPUESTO por confirmar con el manager: la voz guía que mueve la boca (el «stem seco») es la voz ya convertida
-# y nivelada que deja la cocina, no el vocals.wav de Demucs (que la propia receta dice que desfasa la boca).
+# Confirmado por el manager: la voz guía que mueve la boca es la voz ya convertida y nivelada que deja la cocina,
+# no el vocals.wav de Demucs. De aquí sale la envolvente de la boca, medida una vez sobre el reloj de la mezcla.
 guia: "{trabajo}\\cancion-{kid}\\completa\\voz-pixela-completa-norm.wav"
 
 estado: C:\LunikaTV\vtshow\estado            # diario del trabajo en curso, salidas de la cocina y candado
@@ -27,3 +27,7 @@ mutex: LunikaCocina-Global                   # el mismo mutex del lanzador viejo
 # Tiempos (números por confirmar).
 latido_cada_s: 15                            # el Núcleo da 60 s: sin latido la cocina queda «atorada»
 sin_progreso_s: 900                          # 15 min sin CPU, sin salida y sin archivos nuevos = deja de latir (no se mata)
+
+# El género se busca en MusicBrainz (sin llave) con el título y el artista; el del manager siempre gana.
+genero_por_internet: true
+# contacto: tu-correo@ejemplo.org            # opcional: MusicBrainz pide un contacto en el User-Agent; sin esto no se manda ninguno

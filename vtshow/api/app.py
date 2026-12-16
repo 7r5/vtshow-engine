@@ -166,6 +166,19 @@ class TramoGenero(BaseModel):
     genero: str = Field(min_length=1, max_length=40)
 
 
+class BocaEnvolvente(BaseModel):
+    """Cuánto abre la voz en cada `paso_ms`, sobre el reloj de la mezcla (ver vtshow/nucleo/boca.py)."""
+    paso_ms: int = Field(ge=10, le=100)
+    niveles: str = Field(min_length=4, max_length=100_000, pattern=r"^[A-Za-z0-9+/]+={0,2}$")
+
+
+class GeneroCandidato(BaseModel):
+    """Una etiqueta de género que la cocina encontró por internet para la canción (o, si no, para el artista)."""
+    nombre: str = Field(min_length=1, max_length=40)
+    votos: int = Field(0, ge=0)
+    de: Literal["cancion", "artista"] = "cancion"
+
+
 class CocinaResultado(Dueno):
     ok: bool
     archivo_ref: str | None = None              # la mezcla: lo que suena al aire
@@ -175,7 +188,9 @@ class CocinaResultado(Dueno):
     desfase_ms: int | None = None               # el primer tiempo fuerte, para el balanceo
     guia_ref: str | None = None                 # la voz guía (stem seco): solo mueve la boca
     guia_sha256: str | None = Field(None, pattern=r"^[a-f0-9]{64}$")
+    boca: BocaEnvolvente | None = None          # lo que abre la boca, medido sobre la mezcla: no hay segundo reloj
     genero: str | None = Field(None, max_length=40)
+    generos: list[GeneroCandidato] | None = Field(None, max_length=30)   # etiquetas de internet: el Núcleo elige
     tramos: list[TramoGenero] | None = None     # si la canción cambia de género a la mitad
     letra: list[LineaLetra] | None = Field(None, max_length=400)
     avisos: list[Annotated[str, Field(min_length=1, max_length=300)]] | None = Field(None, max_length=10)

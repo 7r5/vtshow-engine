@@ -50,6 +50,8 @@ class ConfigPC(BaseModel):
     latido_cada_s: float = Field(15.0, gt=0, le=20)    # el Núcleo da 60 s de margen
     espera_s: float = Field(5.0, gt=0)
     sin_progreso_s: float = Field(900.0, gt=0)
+    genero_por_internet: bool = True               # buscar el género en MusicBrainz si el manager no lo ha puesto
+    contacto: str | None = Field(None, max_length=120)   # opcional: va en el User-Agent de MusicBrainz, que lo pide
 
     @field_validator("api")
     @classmethod

@@ -194,7 +194,8 @@ class CantoYaml(BaseModel):
     rotacion: dict[str, list[str]] = {"sin_sombrero": ["feliz"]}
     alias_genero: dict[str, str] = {}                # como viene el género → clave de `rotacion`
     balanceo: dict[str, PerfilBalanceo] = {"por_defecto": PerfilBalanceo()}
-    guia_adelanto_ms: int = Field(0, ge=-2000, le=2000)
+    guia_adelanto_ms: int = Field(0, ge=-2000, le=2000)   # solo para canciones SIN envolvente (guía tocada aparte)
+    boca_adelanto_ms: int = Field(0, ge=-500, le=500)      # ajuste fino de la envolvente (retardo del códec, etc.)
     fin_sostenido_ms: int = Field(2000, ge=0, le=10000)
     deriva_maxima_ms: int = Field(80, ge=10, le=1000)
 

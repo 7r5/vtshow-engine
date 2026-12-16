@@ -97,7 +97,7 @@ def test_una_cancion_de_punta_a_punta(nucleo, p, raiz, cliente):
                      (3, 30_000, 30_500, "sin duración")]
     # Sin género no se inventa: queda pendiente (lo dice el plan de canto), y lo que se descartó se avisó.
     pl = canto.plan(p, cid)
-    assert pl["boca_por"] == "guia" and any("género" in a for a in canto.avisos_del_plan(pl))
+    assert pl["boca_por"] == "envolvente" and any("género" in a for a in canto.avisos_del_plan(pl))
     assert any("letra" in a and "descartadas" in a for a in alarmas(p))
     # La cocina recibió el link normalizado y el número de cocina propio (no choca con las 1–99 del sistema anterior).
     assert (raiz / "recibido.txt").read_text() == f"{kid} https://www.youtube.com/watch?v={ID}"
