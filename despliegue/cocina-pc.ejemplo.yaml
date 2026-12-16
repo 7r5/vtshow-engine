@@ -1,0 +1,33 @@
+# vtshow · la cocina en la PC. Copia este archivo (p. ej. a C:\LunikaTV\vtshow\cocina-pc.yaml), ajusta lo que
+# cambie en tu PC y corre:
+#   vtshow cocina revisar --config C:\LunikaTV\vtshow\cocina-pc.yaml
+# El TOKEN no va aquí: se pone en la variable de entorno de abajo (token_env) y nunca se escribe en un archivo.
+
+api: http://nas.tu-tailnet.ts.net:8770       # la API del Núcleo (por la tailnet; nunca se publica a internet)
+token_env: VTSHOW_TOKEN_COCINA               # variable con el token de `vtshow token nuevo --cliente cocina`
+dueno: pc-cocina                             # nombre de esta PC en el Núcleo (una sola PC cocina a la vez)
+
+# La cocina que ya existe (se envuelve, no se cambia).
+script: C:\LunikaTV\director\cocina_completa.py
+python: C:\Python313\python.exe
+trabajo: C:\LunikaTV\cocina\trabajo                          # donde la cocina deja cancion-<n>\
+canciones: C:\LunikaTV\director\canciones                    # copia de sistema, letra y voz guía
+con_nombre: C:\LunikaTV\director\canciones-con-nombre        # la copia con nombre legible
+yt_dlp: C:\Python313\Scripts\yt-dlp.exe
+ffprobe: C:\LunikaTV\cocina\ffmpeg\ffprobe.exe
+
+# Confirmado por el manager: la voz guía que mueve la boca es la voz ya convertida y nivelada que deja la cocina,
+# no el vocals.wav de Demucs. De aquí sale la envolvente de la boca, medida una vez sobre el reloj de la mezcla.
+guia: "{trabajo}\\cancion-{kid}\\completa\\voz-pixela-completa-norm.wav"
+
+estado: C:\LunikaTV\vtshow\estado            # diario del trabajo en curso, salidas de la cocina y candado
+base_id: 1000                                # número de cocina = base_id + trabajo: no choca con las canciones 1–99 del sistema anterior
+mutex: LunikaCocina-Global                   # el mismo mutex del lanzador viejo (cocina_job.ps1): se cuidan entre sí
+
+# Tiempos (números por confirmar).
+latido_cada_s: 15                            # el Núcleo da 60 s: sin latido la cocina queda «atorada»
+sin_progreso_s: 900                          # 15 min sin CPU, sin salida y sin archivos nuevos = deja de latir (no se mata)
+
+# El género se busca en MusicBrainz (sin llave) con el título y el artista; el del manager siempre gana.
+genero_por_internet: true
+# contacto: tu-correo@ejemplo.org            # opcional: MusicBrainz pide un contacto en el User-Agent; sin esto no se manda ninguno

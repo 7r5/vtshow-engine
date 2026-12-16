@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 
+from ..nucleo.boca import nivel_en
 from ..reloj import Reloj
 
 
@@ -151,7 +152,8 @@ class EscenaFalsa:
                 cara = e["expresion"]
         if self.avatar and cara and self.avatar.actual() != cara:
             self.avatar.expresion(cara)   # la página mueve al avatar con el reloj de la canción
-        return {"estado": "reproduciendo", "cursor_ms": cursor, "linea": linea, "expresion": cara,
+        boca = nivel_en(plan["boca"], cursor, plan.get("boca_adelanto_ms", 0)) if plan.get("boca") else None
+        return {"estado": "reproduciendo", "cursor_ms": cursor, "linea": linea, "expresion": cara, "boca": boca,
                 "guia_al_aire": self.guia_al_aire and bool(plan.get("guia")),
                 "deriva_ms": self.deriva_ms if plan.get("balanceo") else 0}
 

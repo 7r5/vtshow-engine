@@ -39,6 +39,15 @@ falsos. No toca el sistema que hoy transmite.
 | Mientras canta, el chat se contesta por texto y no se repite en voz | `cerebro.responder_por_texto()` | `test_canto.py` |
 | Al avatar solo le llegan estados reales del modelo | `avatar.yaml` (`estado_de`) | `test_biblia.py`, `test_arte.py` |
 | Una cocina que deja de latir queda atorada: nadie más cocina hasta que el manager decida | índice único + `cocina_recuperar()` | `test_programador_y_cocina.py` |
+| Una canción cocinada no está entregada hasta que existan, en la PC, dos copias de la mezcla con el mismo SHA-256 (y la voz guía con el suyo) | `cocina/entrega.py` + el adaptador reporta solo después de verificar | `test_cocina_letra_y_entrega.py`, `test_cocina_adaptador.py` (copia corrompida a propósito) |
+| La cocina de la PC es una sola: candado del sistema + ningún proceso de cocina vivo; si no puede verificarlo, no toma nada | `cocina/pc.py` | `test_cocina_adaptador.py`, `test_cocina_pc.py` |
+| La cocina late solo mientras avanza; si se cuelga deja de latir (queda atorada) y ni se mata ni se reintenta sola; si el manager la descarta, se detiene | `Latidor` + `Pulso` | `test_cocina_adaptador.py` |
+| Solo se cocina una versión verificada: link de YouTube de un video suelto de duración de canción, o una subida claramente oficial; si no, se pide el link | `cocina/fuente.py` | `test_cocina_fuente.py` |
+| La letra llega en milisegundos, en orden y dentro de la canción; lo que se descarta se avisa | `cocina/letra.py` | `test_cocina_letra_y_entrega.py` |
+| Lo que un fan escribe (título, link) nunca llega a un shell ni sale de la carpeta de canciones | `fuente.py`, `entrega.py` | `test_cocina_fuente.py`, `test_cocina_letra_y_entrega.py` |
+| El género que puso el manager no se pisa nunca: ni al entregar la cocina ni con lo que se averigua por internet | `genero_fuente` en `pedidos.cancion_lista` y `Nucleo._genero_averiguado` | `test_cocina_genero.py` (también cuando lo pone mientras se cocina) |
+| El género de internet solo se acepta de una canción que COINCIDE (título y artista) y con una rotación propia en el personaje; si no, queda pendiente y se dice qué etiquetas se vieron | `cocina/genero.py` + el Núcleo elige | `test_cocina_genero.py` |
+| La boca sigue la mezcla con UN solo reloj: la envolvente se mide al cocinar y se lee con el cursor de la mezcla (sin segunda reproducción que se desfase); si no sirve, se entrega con aviso y la guía de respaldo | `cocina/envolvente.py`, `nucleo/boca.py` | `test_cocina_boca.py` |
 | Muse habla con el show por MCP con su mismo token: el MCP no tiene permisos propios, cada herramienta es una ruta de la API y la API decide | `vtshow/mcp/` reenvía el token | `test_mcp.py` (403 de la API por herramienta) |
 | Cada ruta que Muse alcanza en la API tiene su herramienta MCP, y ninguna más | — | `test_mcp.py` |
 | Un comando de riesgo alto pedido por MCP espera confirmación; solo `confirmar_comando` lo ejecuta | tabla `comandos` + herramienta destructiva | `test_mcp.py`, cliente oficial de punta a punta |
@@ -75,6 +84,7 @@ vtshow/            el motor (genérico, sin nombres de personaje)
   arte/            lee modelos de PNGTuber Remix y saca sus capas (sin binarios en el repo)
   api/             FastAPI con tokens por cliente y personaje
   mcp/             servidor MCP para Muse: capa delgada sobre la API, mismos tokens
+  cocina/          adaptador de la cocina en la PC: toma trabajos, la envuelve, verifica y reporta
   voz/             la voz: ElevenLabs, voz local de pruebas, filtros (sonidera…), caché, cliente
   simulacion.py    shows completos sobre un reloj falso (con el Cerebro real contra un OpenAI de mentiras: `--cerebro openai-falso`)
 personajes/
@@ -97,6 +107,9 @@ vtshow personaje alta <slug>             # crea su base y lo registra
 vtshow token nuevo --cliente muse --personaje <slug>   # se muestra una sola vez
 vtshow servir --puerto 8770              # API + Programador
 vtshow mcp --api http://127.0.0.1:8770 --puerto 8771   # MCP para Muse (POST /mcp)
+vtshow cocina revisar --config cocina-pc.yaml           # en la PC de la cocina: ¿está todo para cocinar?
+vtshow cocina probar --config cocina-pc.yaml --titulo "…"   # cocina UNA canción de verdad, sin el NAS
+vtshow cocina servir --config cocina-pc.yaml            # toma trabajos de la API y los cocina, uno a la vez
 vtshow arte extraer Modelo.pngRemix --personaje <slug>   # capas del avatar a datos/, SHA-256 al repo
 vtshow arte verificar --personaje <slug>                 # que datos/ tenga exactamente esas capas
 vtshow voz estado                        # qué voz suena y por qué (real o de pruebas)
@@ -139,7 +152,7 @@ Prefijo `/v1/personajes/{slug}`. Detalle en `vtshow/api/app.py` y en `/docs`
 | Ingesta | `eventos`, `chat` | `eventos`, `audiencia` (espectadores por red), `chat/tomar` (long-poll), `chat/{id}/enviado\|fallido`, `latido` |
 | Cerebro | `cerebro` | `contexto`, `propuestas` (con `continua`), `respuestas_texto` (mientras canta), `redacciones` (long-poll ≤ 25 s), `redacciones/{id}`, `cerebro/config`, `presupuesto` (¿puedo llamar?), `consumo` (el libro del gasto), `cerebro/alarmas[/resolver]` |
 | Muse | `comandos`, `comunidad`, `observar` | `comandos`, `comandos/{id}/confirmar`, `interacciones`, `personas`, `vinculos`, `fila`, `alarmas`, `gasto` (lo que va del Cerebro, sin texto de nadie) |
-| Cocina | `cocina` | `/v1/cocina/tomar`, `/v1/cocina/{id}/latido`, `/v1/cocina/{id}/resultado` |
+| Cocina | `cocina` | `/v1/cocina/tomar` (trae título, artista y link), `GET /v1/cocina/{id}`, `/v1/cocina/{id}/latido`, `/v1/cocina/{id}/resultado` (mezcla, guía, envolvente de la boca, BPM, género o etiquetas de género, letra en ms, avisos) |
 
 Una escritura que rompe una regla responde `409 {"codigo": "<regla>"}`.
 
@@ -215,6 +228,12 @@ vtshow voz probar --guardar ./wavs         # una por cada filtro de voz del pers
 **Filtros** (`biblia/emociones.yaml`, `filtros_de_voz`): se aplican sobre la voz limpia y se guardan aparte,
 así que reajustarlos no gasta créditos. `grave_eco` es la voz sonidera aprobada; `aguda` y `robotico` son los
 de la sorpresa y la cibernética. Un nombre de filtro o de parámetro que no existe es un error de `vtshow validar`.
+
+## La cocina en la PC
+
+`vtshow cocina servir` envuelve a `cocina_completa.py` en la PC de la cocina. Cómo funciona, cómo se instala y
+cómo se hace la primera prueba: [`docs/cocina-pc.md`](docs/cocina-pc.md); configuración de ejemplo en
+`despliegue/cocina-pc.ejemplo.yaml`.
 
 ## Siguiente
 

@@ -19,7 +19,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+pc = ["psutil>=5.9"]                # el adaptador de la cocina, en la PC
+dev = ["pytest>=8", "psutil>=5.9"]
 
 [project.scripts]
 vtshow = "vtshow.cli:main"

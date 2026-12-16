@@ -7,6 +7,9 @@
     vtshow migrar
     vtshow servir --puerto 8770
     vtshow mcp --api http://127.0.0.1:8770 --puerto 8771
+    vtshow cocina servir --config cocina-pc.yaml       (en la PC de la cocina)
+    vtshow cocina revisar --config cocina-pc.yaml
+    vtshow cocina probar --config cocina-pc.yaml --titulo "…" --artista "…" [--link …]
     vtshow respaldar --destino /mnt/respaldos/vtshow --cada-min 60
     vtshow restaurar <respaldo.db> <destino.db>
     vtshow simular --horas 2 [--voz local]
@@ -128,6 +131,65 @@ def cmd_mcp(args) -> int:
     from .mcp.servidor import crear_app_mcp
     uvicorn.run(crear_app_mcp(args.api), host=args.host, port=args.puerto, log_level="info")
     return 0
+
+
+def _cocina_pc(args):
+    from .cocina.cliente import ClienteHttp
+    from .cocina.fuente import MetadatosYtDlp
+    from .cocina.pc import ConfigPC
+    cfg = ConfigPC.desde_yaml(Path(args.config))
+    token = os.environ.get(cfg.token_env, "")
+    cliente = ClienteHttp(cfg.api, token) if token else None
+    return cfg, cliente, MetadatosYtDlp(cfg.yt_dlp) if cfg.yt_dlp else None
+
+
+def _generos(cfg):
+    from .cocina.genero import GenerosMusicBrainz
+    return GenerosMusicBrainz(contacto=cfg.contacto) if cfg.genero_por_internet else None
+
+
+def cmd_cocina_servir(args) -> int:
+    import logging
+    from .cocina.adaptador import Adaptador
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    cfg, cliente, metadatos = _cocina_pc(args)
+    if cliente is None or metadatos is None:
+        print(f"✗ falta el token en {cfg.token_env} o yt_dlp en la configuración; corre `vtshow cocina revisar`")
+        return 2
+    adaptador = Adaptador(cfg, cliente, metadatos, generos=_generos(cfg))
+    try:
+        adaptador.servir(una_vez=args.una_vez)
+    except KeyboardInterrupt:
+        adaptador.parar.set()
+        print("detenido; si había una cocina en marcha sigue viva y la retomo al volver a arrancar")
+    return 0
+
+
+def cmd_cocina_probar(args) -> int:
+    import logging
+    from .cocina.prueba import probar
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    cfg, _, metadatos = _cocina_pc(args)
+    if metadatos is None:
+        print("✗ falta yt_dlp en la configuración; corre `vtshow cocina revisar`")
+        return 2
+    r = probar(cfg, metadatos, titulo=args.titulo, artista=args.artista, link=args.link, personajes=_personajes(args),
+               slug=args.personaje, generos=_generos(cfg))
+    print(json.dumps(r, indent=2, ensure_ascii=False))
+    if r["estado"] == "lista":
+        print("✓ canción lista: mezcla con dos copias iguales, guía, BPM y letra verificados")
+        return 0
+    print(f"✗ la canción quedó «{r['estado']}» (trabajo: {r['trabajo']}, {r['error']})")
+    return 1
+
+
+def cmd_cocina_revisar(args) -> int:
+    from .cocina.revision import revisar
+    cfg, cliente, metadatos = _cocina_pc(args)
+    lineas = revisar(cfg, cliente, metadatos, (args.buscar, args.artista) if args.buscar else None, generos=_generos(cfg))
+    for ok, texto in lineas:
+        print(("✓ " if ok else "✗ ") + texto)
+    return 0 if all(ok for ok, _ in lineas) else 1
 
 
 def cmd_respaldar(args) -> int:
@@ -316,6 +378,24 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--host", default="0.0.0.0")
     s.add_argument("--puerto", type=int, default=8771)
     s.set_defaults(f=cmd_mcp)
+
+    coc = sub.add_parser("cocina", help="la cocina de canciones en la PC").add_subparsers(dest="sub", required=True)
+    s = coc.add_parser("servir", help="toma trabajos de la API y los cocina, uno a la vez")
+    s.add_argument("--config", required=True, help="cocina-pc.yaml (ver despliegue/cocina-pc.ejemplo.yaml)")
+    s.add_argument("--una-vez", action="store_true", help="cocina un trabajo y sale (la primera prueba)")
+    s.set_defaults(f=cmd_cocina_servir)
+    s = coc.add_parser("probar", help="cocina UNA canción de verdad con un Núcleo efímero en esta PC (sin el NAS)")
+    s.add_argument("--config", required=True)
+    s.add_argument("--titulo", required=True)
+    s.add_argument("--artista")
+    s.add_argument("--link", help="un link de YouTube; sin él se busca la versión oficial")
+    s.add_argument("--personaje", help="el paquete de personaje a cargar (por defecto el primero)")
+    s.set_defaults(f=cmd_cocina_probar)
+    s = coc.add_parser("revisar", help="revisa la PC, el token y la búsqueda antes de cocinar de verdad")
+    s.add_argument("--config", required=True)
+    s.add_argument("--buscar", help="título de una canción para probar la búsqueda de la versión oficial")
+    s.add_argument("--artista")
+    s.set_defaults(f=cmd_cocina_revisar)
 
     s = sub.add_parser("respaldar", help="respalda todas las bases")
     s.add_argument("--destino", required=True)

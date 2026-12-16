@@ -43,6 +43,17 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: pytest -m mutacion
 
+  # La cocina corre en una PC con Windows: su candado (mutex), sus procesos y sus rutas se prueban ahí también.
+  cocina-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -e ".[dev]"
+      - run: pytest pruebas/test_cocina_letra_y_entrega.py pruebas/test_cocina_fuente.py pruebas/test_cocina_pc.py pruebas/test_cocina_adaptador.py pruebas/test_cocina_boca.py pruebas/test_cocina_genero.py
+
   imagen:
     runs-on: ubuntu-latest
     steps:
