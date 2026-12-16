@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import threading
 from contextlib import asynccontextmanager
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, Request
 from fastapi.responses import JSONResponse
@@ -178,8 +178,9 @@ class CocinaResultado(Dueno):
     genero: str | None = Field(None, max_length=40)
     tramos: list[TramoGenero] | None = None     # si la canción cambia de género a la mitad
     letra: list[LineaLetra] | None = Field(None, max_length=400)
+    avisos: list[Annotated[str, Field(min_length=1, max_length=300)]] | None = Field(None, max_length=10)
     no_encontrada: bool = False
-    error: str | None = None
+    error: str | None = Field(None, max_length=600)
 
 
 # ── aplicación ────────────────────────────────────────────────────
@@ -430,7 +431,13 @@ def crear_app(nucleo: Nucleo, tokens: Tokens, *, programar_cada_s: float | None 
     # Anfitrión ────────────────────────────────────────────────────
     @app.post("/v1/cocina/tomar")
     def cocina_tomar(cuerpo: Dueno, cred: Credencial = Depends(anfitrion_con("cocina"))):
-        return nucleo.anfitrion.cocina_tomar(cuerpo.dueno)
+        return nucleo.cocina_tomar(cuerpo.dueno)
+
+    @app.get("/v1/cocina/{trabajo_id}")
+    def cocina_ver(trabajo_id: int, cred: Credencial = Depends(anfitrion_con("cocina"))):
+        """Solo lectura: la cocina atorada pregunta si el manager ya decidió, sin latir (latir la «revive»)."""
+        t = nucleo.anfitrion.trabajo(trabajo_id)
+        return {k: t[k] for k in ("id", "estado", "lease_dueno", "personaje_slug", "cancion_ref")}
 
     @app.post("/v1/cocina/{trabajo_id}/latido")
     def cocina_latido(trabajo_id: int, cuerpo: CocinaLatido, cred: Credencial = Depends(anfitrion_con("cocina"))):

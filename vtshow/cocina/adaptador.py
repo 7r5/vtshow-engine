@@ -1,0 +1,371 @@
+"""El ciclo de la cocina en la PC: tomar → latir → cocinar → verificar → reportar.
+
+Una cocina a la vez. Si la cocina deja de avanzar, el adaptador deja de latir, el Núcleo la marca
+«atorada» y se queda así hasta que el manager decida (`destrabar_cocina`): ni se mata, ni se reintenta,
+ni hay un timeout silencioso. Si el Núcleo dice que el trabajo ya no es nuestro, se detiene la cocina.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+from ..errores import ErrorVtshow, InvarianteRota, NoAutenticado, NoEncontrado, SinPermiso
+from . import entrega, fuente, letra
+from .cliente import ClienteCocina, ErrorRed
+from .pc import Candado, ConfigPC, Diario, DiarioDanado, Proceso, Pulso, cocinas_vivas, lanzar, leer_cola, ultimo_json
+
+log = logging.getLogger("vtshow.cocina")
+BPM_MIN, BPM_MAX = 40, 250          # lo que acepta la base
+
+
+@dataclass(frozen=True)
+class Tiempos:
+    sondeo_s: float = 0.5           # cada cuánto se mira si la cocina terminó
+    reintento_max_s: float = 30.0   # espera máxima entre reintentos de red
+
+
+@dataclass(frozen=True)
+class Trabajo:
+    id: int
+    personaje: str
+    cancion_ref: int
+    kid: int
+    titulo: str
+    artista: str | None
+    fuente_url: str | None
+
+
+class Latidor(threading.Thread):
+    """Late mientras la cocina avanza. Corre aparte: ni la búsqueda ni los hashes pueden hacerle perder el trabajo."""
+
+    def __init__(self, cliente: ClienteCocina, trabajo_id: int, dueno: str, cada_s: float):
+        super().__init__(daemon=True, name=f"latidor-{trabajo_id}")
+        self.cliente, self.trabajo_id, self.dueno, self.cada_s = cliente, trabajo_id, dueno, cada_s
+        self.progreso: Callable[[], bool] = lambda: True
+        self.fase: str | None = None
+        self.perdido = threading.Event()          # el Núcleo dijo que el trabajo ya no es nuestro
+        self.sin_avance = False                   # la cocina no avanza: se deja de latir
+        self._alto = threading.Event()
+
+    def run(self) -> None:
+        primero = True
+        while primero or not self._alto.wait(self.cada_s):
+            primero = False
+            try:
+                if not self.progreso():
+                    if not self.sin_avance:
+                        log.error("trabajo %s: la cocina no avanza; dejo de latir (el Núcleo la marcará atorada "
+                                  "y decide el manager)", self.trabajo_id)
+                    self.sin_avance = True
+                    # Sin latir (latir la «revive»), solo se pregunta si el manager ya decidió: si descartó o
+                    # regresó el trabajo, esta cocina ya no es de nadie y se detiene.
+                    t = self.cliente.ver(self.trabajo_id)
+                    if t.get("estado") not in ("cocinando", "verificando", "atorada") or t.get("lease_dueno") != self.dueno:
+                        self.perdido.set()
+                        return
+                    continue
+                self.sin_avance = False
+                if not self.cliente.latido(self.trabajo_id, self.dueno, self.fase).get("continuar"):
+                    self.perdido.set()
+                    return
+            except NoEncontrado:
+                self.perdido.set()
+                return
+            except ErrorRed as e:
+                log.warning("trabajo %s: sin red para latir (%s)", self.trabajo_id, e)
+            except (NoAutenticado, SinPermiso) as e:
+                log.error("trabajo %s: la API rechazó mi token (%s); sigo cocinando, el manager decide", self.trabajo_id, e)
+            except Exception:                              # el latidor nunca se muere en silencio
+                log.exception("trabajo %s: error al latir", self.trabajo_id)
+
+    def parar(self) -> None:
+        self._alto.set()
+        if self.is_alive():
+            self.join(timeout=5)
+
+
+class Adaptador:
+    def __init__(self, cfg: ConfigPC, cliente: ClienteCocina, metadatos: fuente.Metadatos, *,
+                 tiempos: Tiempos = Tiempos(), candado: Candado | None = None,
+                 duracion: Callable[[Path], float | None] | None = None,
+                 procesos_vivos: Callable = cocinas_vivas):
+        self.cfg, self.cliente, self.metadatos, self.t = cfg, cliente, metadatos, tiempos
+        self.candado = candado or Candado(cfg.estado / "cocina.lock", cfg.mutex)
+        self.diario = Diario(cfg.estado / "trabajo-en-curso.json")
+        self.duracion = duracion or self._ffprobe
+        self.procesos_vivos = procesos_vivos
+        self.parar = threading.Event()
+        self.actual: Latidor | None = None            # el latidor del trabajo en curso (para diagnóstico y pruebas)
+        self._dicho: dict[str, float] = {}
+
+    # ── bucle ──────────────────────────────────────────────────────
+
+    def _aviso(self, clave: str, mensaje: str, *args, cada_s: float = 300.0) -> None:
+        """Un aviso que se repetiría cada ciclo se dice una vez cada `cada_s`."""
+        ahora = time.monotonic()
+        if ahora - self._dicho.get(clave, -cada_s) >= cada_s:
+            self._dicho[clave] = ahora
+            log.warning(mensaje, *args)
+
+    def servir(self, una_vez: bool = False) -> int:
+        """Corre hasta `parar`. `una_vez`: sale después del primer trabajo cocinado. Regresa los trabajos cocinados."""
+        cocinados, espera = 0, self.cfg.espera_s
+        while not self.parar.is_set():
+            try:
+                hizo = self.ciclo()
+                espera = self.cfg.espera_s
+            except (NoAutenticado, SinPermiso) as e:
+                raise SystemExit(f"la API rechazó el token de la cocina: {e}") from e
+            except DiarioDanado:
+                raise
+            except ErrorRed as e:
+                hizo, espera = False, min(max(espera * 2, self.cfg.espera_s), 60.0)
+                log.warning("sin red hacia la API (%s); reintento en %.0f s", e, espera)
+            except Exception:                              # un error mío no tumba al servicio; el trabajo queda
+                hizo, espera = False, min(max(espera * 2, self.cfg.espera_s), 60.0)   # en el diario o se atora
+                log.exception("error inesperado en el ciclo; reintento en %.0f s", espera)
+            cocinados += hizo
+            if hizo and una_vez:
+                break
+            if not hizo:
+                self.parar.wait(espera)
+        return cocinados
+
+    def ciclo(self) -> bool:
+        """Un intento: retoma el trabajo en curso o toma uno nuevo. True si cocinó algo."""
+        previo = self.diario.leer()
+        if not self.candado.tomar():
+            self._aviso("candado", "hay otra cocina viva en esta PC (candado): no tomo nada")
+            return False
+        try:
+            if previo:
+                return self._retomar(previo)
+            try:
+                ajenas = self.procesos_vivos(self.cfg.procesos_de_cocina)
+            except Exception as e:                         # si no se puede verificar, no se lanza
+                self._aviso("sonda", "no pude verificar si hay una cocina viva (%s): no tomo nada", e)
+                return False
+            if ajenas:
+                self._aviso("ajena", "ya hay una cocina viva en la PC (%s): no tomo nada", ajenas[0])
+                return False
+            t = self.cliente.tomar(self.cfg.dueno)
+            if not t:
+                return False
+            self._cocinar(self._trabajo(t))
+            return True
+        finally:
+            self.candado.soltar()
+
+    def _trabajo(self, t: dict) -> Trabajo:
+        c = t.get("cancion") or {}
+        return Trabajo(t["id"], t["personaje_slug"], t["cancion_ref"], self.cfg.kid(t["id"]),
+                       c.get("titulo") or "", c.get("artista"), c.get("fuente_url"))
+
+    # ── un trabajo ─────────────────────────────────────────────────
+
+    def _cocinar(self, tr: Trabajo) -> None:
+        log.info("trabajo %s: «%s» (canción %s de %s), cocina n.º %s", tr.id, tr.titulo, tr.cancion_ref, tr.personaje, tr.kid)
+        lat = self.actual = Latidor(self.cliente, tr.id, self.cfg.dueno, self.cfg.latido_cada_s)
+        lat.start()
+        try:
+            if not tr.titulo:
+                return self._cerrar(tr, lat, ok=False, error="el Núcleo no tiene los datos de la canción")
+            try:
+                video = fuente.resolver(tr.titulo, tr.artista, tr.fuente_url, self.metadatos)
+            except fuente.NoEncontrada as e:
+                log.info("trabajo %s: no encontrada (%s)", tr.id, e)
+                return self._cerrar(tr, lat, ok=False, no_encontrada=True, error=str(e))
+            except fuente.FuenteNoDisponible as e:
+                return self._cerrar(tr, lat, ok=False, error=f"no pude consultar YouTube: {e}"[:500])
+            log.info("trabajo %s: fuente %s «%s» (%s)", tr.id, video.url, video.titulo, video.canal)
+            if not (self.cfg.script.is_file() and Path(self.cfg.python).exists()):
+                return self._cerrar(tr, lat, ok=False, error="la cocina no está donde dice la configuración")
+            self._preparar_carpeta(tr.kid, video.id)
+            salida = self.cfg.estado / f"salida-{tr.kid}-{int(time.time())}.log"
+            proc = lanzar(self.cfg, tr.kid, video.url, salida)
+            self.diario.guardar({"trabajo_id": tr.id, "personaje": tr.personaje, "cancion_ref": tr.cancion_ref,
+                                 "kid": tr.kid, "titulo": tr.titulo, "artista": tr.artista, "fuente": video.url,
+                                 "pid": proc.pid, "inicio": proc.inicio, "salida": str(salida)})
+            self._vigilar(tr, lat, proc, salida)
+        finally:
+            lat.parar()
+
+    def _preparar_carpeta(self, kid: int, video_id: str) -> None:
+        """La cocina reutiliza `cancion-<n>/audio.m4a` y sus pedazos si la carpeta ya existe. Solo vale si es del
+        MISMO video (reintento del mismo trabajo); si es de otro (una base reiniciada o restaurada vuelve a numerar
+        trabajos desde 1), se aparta: cocinar el audio de otra canción es peor que volver a bajarlo."""
+        carpeta = self.cfg.trabajo / f"cancion-{kid}"
+        marca = carpeta / "vtshow-fuente.txt"
+        if carpeta.exists() and not (marca.is_file() and marca.read_text(encoding="utf-8").strip() == video_id):
+            apartada = carpeta.with_name(f"{carpeta.name}.apartada-{int(time.time())}")
+            log.warning("la carpeta %s no es de este video: la aparto en %s", carpeta.name, apartada.name)
+            carpeta.rename(apartada)
+        carpeta.mkdir(parents=True, exist_ok=True)
+        marca.write_text(video_id, encoding="utf-8")
+
+    def _retomar(self, d: dict) -> bool:
+        """El adaptador se reinició con un trabajo en curso: se vuelve a latir y se sigue donde iba."""
+        tr = Trabajo(d["trabajo_id"], d["personaje"], d["cancion_ref"], d["kid"], d.get("titulo") or "",
+                     d.get("artista"), d.get("fuente"))
+        proc = Proceso(d["pid"], d["inicio"])
+        try:
+            sigue = self.cliente.latido(tr.id, self.cfg.dueno).get("continuar")
+        except NoEncontrado:
+            sigue = False
+        if not sigue:
+            log.warning("trabajo %s: el Núcleo ya no lo tiene como mío; %s", tr.id,
+                        "detengo la cocina" if proc.viva() else "la cocina ya había terminado")
+            if proc.viva():
+                proc.matar()
+            self.diario.borrar()
+            return True
+        log.info("trabajo %s: retomado (cocina %s)", tr.id, "viva" if proc.viva() else "ya terminada")
+        lat = self.actual = Latidor(self.cliente, tr.id, self.cfg.dueno, self.cfg.latido_cada_s)
+        lat.start()
+        try:
+            self._vigilar(tr, lat, proc, Path(d["salida"]))
+        finally:
+            lat.parar()
+        return True
+
+    def _vigilar(self, tr: Trabajo, lat: Latidor, proc: Proceso, salida: Path) -> None:
+        pulso = Pulso(proc, salida, [self.cfg.trabajo / f"cancion-{tr.kid}"], self.cfg.sin_progreso_s)
+        lat.progreso = pulso.avanza
+        while proc.viva():
+            if lat.perdido.is_set():
+                log.warning("trabajo %s: ya no es mío; detengo la cocina", tr.id)
+                proc.matar()
+                self.diario.borrar()
+                return
+            time.sleep(self.t.sondeo_s)
+        lat.progreso = lambda: True                         # lo que sigue lo hace el adaptador, que sí está vivo
+        if lat.perdido.is_set():
+            self.diario.borrar()
+            return
+        res = ultimo_json(leer_cola(salida), "ok")
+        if not res:
+            cola = " ".join(leer_cola(salida, 600).split())[-300:]
+            return self._cerrar(tr, lat, ok=False, error=f"la cocina terminó sin resultado: {cola}"[:500])
+        if res.get("ok") is not True:
+            return self._cerrar(tr, lat, ok=False, error=f"la cocina falló: {res.get('error') or 'sin detalle'}"[:500])
+        lat.fase = "verificando"
+        try:
+            datos = self._verificar(tr, res)
+        except entrega.EntregaRota as e:
+            return self._cerrar(tr, lat, ok=False, error=f"entrega no verificada: {e}"[:500])
+        self._cerrar(tr, lat, ok=True, **datos)
+
+    # ── la entrega ─────────────────────────────────────────────────
+
+    def _verificar(self, tr: Trabajo, res: dict) -> dict:
+        """Todo lo que la API necesita, ya verificado en el disco de la PC. Levanta EntregaRota."""
+        kid, avisos = tr.kid, []
+        sistema = self.cfg.canciones / f"cancion-{kid}-completa.mp3"
+        dicho = res.get("mp3")
+        try:
+            if not isinstance(dicho, str) or not sistema.exists() or not Path(dicho).samefile(sistema):
+                raise entrega.EntregaRota(f"la cocina dejó la mezcla en {dicho!r} y la configuración espera {sistema}")
+        except OSError as e:
+            raise entrega.EntregaRota(f"no pude revisar la mezcla: {e}") from e
+        previa = res.get("copia_nombre")
+        mezcla = entrega.entregar_mezcla(
+            sistema, self.cfg.con_nombre, kid, tr.titulo,
+            copia_previa=Path(previa) if isinstance(previa, str) else None,
+            origen=self.cfg.trabajo / f"cancion-{kid}" / f"cancion-{kid}-completa.mp3")
+        dur_s = res.get("duracion_s")
+        if isinstance(dur_s, bool) or not isinstance(dur_s, (int, float)) or not dur_s > 0:
+            dur_s = self.duracion(sistema)
+        if not dur_s or dur_s <= 0:
+            raise entrega.EntregaRota("no sé cuánto dura la mezcla")
+        duracion_ms = round(dur_s * 1000)
+
+        datos: dict = {"archivo_ref": f"canciones/{sistema.name}", "sha256": mezcla.sha256, "duracion_ms": duracion_ms}
+        guia = self.cfg.ruta_guia(kid)
+        if guia.is_file():
+            destino = self.cfg.canciones / f"cancion-{kid}-guia.wav"
+            datos.update(guia_ref=f"canciones/{destino.name}", guia_sha256=entrega.entregar_guia(guia, destino))
+        else:
+            avisos.append("sin voz guía: la boca seguirá la mezcla")
+
+        bpm = res.get("bpm")
+        if isinstance(bpm, (int, float)) and not isinstance(bpm, bool) and BPM_MIN <= bpm <= BPM_MAX:
+            datos["bpm"] = float(bpm)
+        else:
+            avisos.append("sin BPM utilizable" + (f" (la cocina midió {bpm!r})" if bpm is not None else "")
+                          + ": no habrá balanceo")
+        desfase = res.get("desfase_ms")
+        if isinstance(desfase, int) and not isinstance(desfase, bool) and desfase >= 0:
+            datos["desfase_ms"] = desfase
+        if isinstance(res.get("genero"), str) and res["genero"].strip():
+            datos["genero"] = res["genero"].strip()[:40]
+
+        try:
+            crudo = json.loads((self.cfg.canciones / f"cancion-{kid}-letra.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            crudo = None
+            avisos.append("sin letra: la cocina no dejó su transcripción")
+        if crudo is not None:
+            lineas, av = letra.a_milisegundos(crudo, duracion_ms)
+            avisos += av
+            if lineas:
+                datos["letra"] = lineas
+        if isinstance(res.get("copia_nombre_error"), str) and res["copia_nombre_error"]:
+            avisos.append("la cocina no pudo hacer su copia con nombre; la hizo el adaptador")
+        if avisos:
+            datos["avisos"] = [a[:300] for a in avisos[:10]]
+        return datos
+
+    def _cerrar(self, tr: Trabajo, lat: Latidor, *, ok: bool, no_encontrada: bool = False,
+                error: str | None = None, **datos) -> None:
+        """Reporta el resultado, con reintentos mientras el trabajo siga siendo nuestro."""
+        if not ok and not no_encontrada:
+            log.error("trabajo %s falló: %s", tr.id, error)
+        espera = 1.0
+        while True:
+            if lat.perdido.is_set():
+                break
+            try:
+                self.cliente.latido(tr.id, self.cfg.dueno, "verificando" if ok else None)   # sale de «atorada» si lo estaba
+                self.cliente.resultado(tr.id, self.cfg.dueno, ok=ok, no_encontrada=no_encontrada, error=error, **datos)
+                if ok:
+                    log.info("trabajo %s ENTREGADA: canción %s, sha256 %s…, %s ms, guía %s, letra %s líneas, bpm %s",
+                             tr.id, tr.cancion_ref, datos["sha256"][:12], datos["duracion_ms"],
+                             "sí" if datos.get("guia_ref") else "no", len(datos.get("letra") or []), datos.get("bpm"))
+                break
+            except ErrorRed as e:
+                log.warning("trabajo %s: no pude reportar (%s); reintento en %.0f s", tr.id, e, espera)
+                time.sleep(espera)
+                espera = min(espera * 2, self.t.reintento_max_s)
+            except (NoAutenticado, SinPermiso):
+                raise                                       # el diario queda: con otro token se entrega al reiniciar
+            except InvarianteRota as e:
+                if e.codigo == "trabajo_no_en_curso":
+                    log.warning("trabajo %s: el Núcleo ya lo cerró o no es mío (%s)", tr.id, e)
+                    break
+                if not ok:
+                    log.error("trabajo %s: el Núcleo rechazó el reporte de falla (%s)", tr.id, e)
+                    break
+                log.error("trabajo %s: el Núcleo rechazó la entrega (%s); la reporto como falla", tr.id, e)
+                ok, datos, error = False, {}, f"el Núcleo rechazó la entrega: {e.codigo}"
+            except ErrorVtshow as e:
+                log.error("trabajo %s: la API rechazó el reporte (%s)", tr.id, e)
+                break
+        self.diario.borrar()
+
+    # ── utilidades ─────────────────────────────────────────────────
+
+    def _ffprobe(self, ruta: Path) -> float | None:
+        if not self.cfg.ffprobe:
+            return None
+        import subprocess
+        try:
+            r = subprocess.run([self.cfg.ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "json", str(ruta)],
+                               capture_output=True, text=True, timeout=60)
+            return float(json.loads(r.stdout)["format"]["duration"])
+        except Exception:
+            return None

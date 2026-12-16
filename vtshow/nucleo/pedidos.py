@@ -275,9 +275,10 @@ def cancion_lista(p: "NucleoPersonaje", cancion_id: int, *, archivo_ref: str, sh
         if c["estado"] != "lista":
             p.db.ejecutar(
                 "UPDATE canciones SET estado = 'lista', archivo_ref = ?, sha256 = ?, duracion_ms = ?, bpm = ?, "
-                "desfase_ms = ?, guia_ref = ?, guia_sha256 = ?, genero = ?, tramos = ?, lista_en = ? WHERE id = ?",
+                "desfase_ms = ?, guia_ref = ?, guia_sha256 = ?, genero = COALESCE(?, genero), "
+                "tramos = CASE WHEN ? IS NULL THEN tramos ELSE ? END, lista_en = ? WHERE id = ?",
                 (archivo_ref, sha256, duracion_ms, bpm, desfase_ms, guia_ref, guia_sha256, genero,
-                 a_json(tramos) if tramos else None, ahora, cancion_id))
+                 a_json(tramos) if tramos else None, a_json(tramos) if tramos else None, ahora, cancion_id))
             if letra:
                 canto.guardar_letra(p, cancion_id, letra)
             p.db.ejecutar("UPDATE pedidos_cancion SET estado = 'lista', actualizado_en = ? "

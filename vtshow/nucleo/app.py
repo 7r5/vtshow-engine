@@ -73,12 +73,25 @@ class Nucleo:
 
     # ── cocina: cruza las dos bases ───────────────────────────────
 
+    def cocina_tomar(self, dueno: str) -> dict | None:
+        """El siguiente trabajo y lo que la cocina necesita saber de la canción (título, artista y link).
+        La base garantiza una sola cocina viva; si hay una atorada, no sale nada."""
+        t = self.anfitrion.cocina_tomar(dueno)
+        if t is None:
+            return None
+        try:
+            fila = self.personaje(t["personaje_slug"]).db.uno(
+                "SELECT titulo, artista, fuente_url, genero FROM canciones WHERE id = ?", (t["cancion_ref"],))
+        except NoEncontrado:
+            fila = None  # el paquete del personaje no cargó: la cocina lo reporta como falla, no se pierde
+        return {**t, "cancion": dict(fila) if fila else None}
+
     def cocina_resultado(self, trabajo_id: int, dueno: str, *, ok: bool, archivo_ref: str | None = None,
                          sha256: str | None = None, duracion_ms: int | None = None, bpm: float | None = None,
                          desfase_ms: int | None = None, no_encontrada: bool = False,
                          error: str | None = None, guia_ref: str | None = None, guia_sha256: str | None = None,
                          genero: str | None = None, tramos: list[dict] | None = None,
-                         letra: list[dict] | None = None) -> dict:
+                         letra: list[dict] | None = None, avisos: list[str] | None = None) -> dict:
         t = self.anfitrion.trabajo(trabajo_id)
         if t["estado"] not in ("cocinando", "verificando") or t["lease_dueno"] != dueno:
             raise InvarianteRota("trabajo_no_en_curso", f"el trabajo {trabajo_id} no es tuyo o ya cerró")
@@ -93,6 +106,9 @@ class Nucleo:
             pedidos.cancion_lista(p, t["cancion_ref"], archivo_ref=archivo_ref, sha256=sha256,
                                   duracion_ms=duracion_ms, bpm=bpm, desfase_ms=desfase_ms, guia_ref=guia_ref,
                                   guia_sha256=guia_sha256, genero=genero, tramos=tramos, letra=letra)
+            if avisos:
+                p.salud.alarma("cocina", "aviso",
+                               f"la canción {t['cancion_ref']} llegó con avisos: " + "; ".join(avisos)[:450])
         elif no_encontrada:
             pedidos.cancion_no_encontrada(p, t["cancion_ref"])
         else:
@@ -102,4 +118,4 @@ class Nucleo:
             trabajo_id, dueno, ok=ok, archivo_ref=archivo_ref, sha256=sha256,
             error="no_encontrada" if no_encontrada else error,
             resultado={"duracion_ms": duracion_ms, "bpm": bpm, "desfase_ms": desfase_ms, "genero": genero,
-                       "guia": bool(guia_ref), "lineas_de_letra": len(letra or [])})
+                       "guia": bool(guia_ref), "lineas_de_letra": len(letra or []), "avisos": avisos or []})

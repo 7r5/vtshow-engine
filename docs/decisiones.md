@@ -191,6 +191,35 @@ error una canción cuya cocina seguía viva). Migración `anfitrion/0003`.
 | Si vuelve a latir | El mismo trabajador la retoma y entrega; otro no se la puede apropiar | No se pierde una canción por un corte de red |
 | Destrabar | Solo el manager: `destrabar_cocina` con «reintentar» o «descartar» (riesgo medio) | Nunca un timeout silencioso |
 
+## Adaptador de la cocina en la PC (2026-12-16)
+
+`vtshow cocina servir` envuelve a `cocina_completa.py` (decisión N7: la cocina sigue fuera del runtime; este
+paquete la corre como proceso, no la importa). Código: `vtshow/cocina/`; guía de uso: `docs/cocina-pc.md`.
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| Qué se envuelve | `python cocina_completa.py <n> <link>`, con su salida a un archivo; se lee su última línea JSON con `ok` | Es el contrato que ya usa el lanzador viejo; el adaptador no cambia una línea de la cocina |
+| Número de cocina | `base_id (1000) + trabajo`, no el id de la canción | Los ids de v2 empiezan en 1 y la cocina reutiliza `trabajo/cancion-<n>/audio.m4a` si existe: una canción nueva con el número 3 habría cocinado la 3 del sistema anterior |
+| Qué le falta a la API | `cocina/tomar` ahora trae `cancion` (título, artista, link, género) y hay `GET /v1/cocina/{id}` (solo lectura) | Sin título ni link la cocina no sabe qué cocinar; el `GET` deja que una cocina atorada pregunte si el manager ya decidió **sin latir** (latir la «revive») |
+| Latido | Late solo si la cocina **avanza** (CPU de su árbol, salida o archivos nuevos). Sin avance en `sin_progreso_s` deja de latir | Si latiera siempre, una cocina colgada nunca quedaría atorada y bloquearía todo en silencio |
+| Atorada | Ni se mata ni se reintenta sola. Si el manager descarta o regresa el trabajo, el adaptador detiene la cocina; si vuelve a avanzar, vuelve a latir | «Si deja de latir queda atorada y solo el manager destraba. Nunca un timeout silencioso» |
+| Una a la vez | Candado del sistema (en Windows el mismo mutex del lanzador viejo) + ningún proceso de cocina vivo; si no se puede verificar, no se toma | La regla del 2026-12-15: el puente verifica en la PC antes de lanzar cualquier cocina |
+| Carpeta reutilizada | Se deja una marca con el video en `cancion-<n>/`; solo se reutiliza si es el mismo, si no se aparta | Una base reiniciada o restaurada vuelve a numerar trabajos desde 1: sin esto se cocinaría el audio cacheado de otra canción |
+| Prueba sin el NAS | `vtshow cocina probar`: Núcleo efímero + la cocina real de la PC | Probar la cocina, la búsqueda y la guía no debe esperar al despliegue del Núcleo |
+| Reinicios | Diario atómico del trabajo en curso (pid + hora de inicio); al volver se retoma, se entrega lo que dejó o se detiene si ya no es nuestro | La cocina tarda minutos y sobrevive al adaptador; un reinicio no debe perder ni duplicar una canción |
+| Entrega | Dos copias de la mezcla con el mismo SHA-256 leído de nuevo del disco; la voz guía copiada y verificada; si algo no coincide, falla y no hay «lista» | «Sin esto, no está entregada». La copia con nombre la hace el adaptador (la de la cocina depende de la fila local del sistema anterior; si dejó una suelta, se renombra, no se duplica) |
+| Letra | Segundos → milisegundos, ordenada, recortada a la duración, líneas inservibles descartadas con aviso, sin karaoke si pasa de 400 líneas | La base rechaza lo desordenado o más largo que la canción; mejor cantar sin karaoke con aviso que no cantar |
+| Avisos | El resultado puede traer `avisos`; el Núcleo levanta una alarma de aviso por canción | Sin guía, BPM fuera de rango o sin letra se canta igual, pero el manager se entera |
+| Género | La cocina no lo mide: llega vacío y no pisa el que ya puso el manager (`COALESCE`) | El género nunca se inventa; antes una entrega sin género borraba el del manager |
+| Fuente | Con link: solo YouTube, un video suelto, no en vivo, 45 s–12 min, normalizado a `watch?v=<id>`. Sin link: búsqueda y subida claramente oficial; si no, `no_encontrada` | «Un link cualquiera no basta». Sin aprobación del manager, un fan podría mandar cualquier URL |
+| Seguridad | Título, artista y link de un fan van como argumento (nunca por un shell), con `--` antes del link; el título del archivo se limpia (rutas, nombres reservados de Windows, control) | Es texto de un fan que acaba en nombres de archivo y en una línea de comandos |
+| Token | Solo en una variable de entorno; el YAML rechaza un campo `token` | Un secreto no vive en un archivo |
+
+**Supuestos por confirmar con el manager:** (1) la voz guía («stem seco clásico») es la voz convertida y nivelada
+que deja la cocina, no el `vocals.wav` de Demucs; (2) el adelanto de la guía de 630 ms es «la guía va antes que la
+mezcla» (ya así en `canto.yaml`); (3) el género llega del manager, no de la cocina; (4) 15 s entre latidos,
+15 min sin avance, 45 s–12 min de duración.
+
 ## Pendientes de verificar antes del primer stream real
 
 - Los nombres reales de las escenas de OBS en `personajes/pixela/escenas.yaml`.

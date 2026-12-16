@@ -1,0 +1,74 @@
+"""`vtshow cocina revisar`: lo que hay que ver en una PC antes de la primera canción real."""
+from __future__ import annotations
+
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+
+from . import fuente
+from .cliente import ClienteHttp, ErrorRed
+from .pc import Candado, ConfigPC, cocinas_vivas
+
+Linea = tuple[bool, str]
+
+
+def revisar(cfg: ConfigPC, cliente: ClienteHttp | None, metadatos: fuente.Metadatos | None,
+            buscar: tuple[str, str | None] | None = None) -> list[Linea]:
+    r: list[Linea] = []
+
+    def ok(cond: bool, bien: str, mal: str) -> bool:
+        r.append((bool(cond), bien if cond else mal))
+        return bool(cond)
+
+    ok(cfg.script.is_file(), f"la cocina existe: {cfg.script}", f"no existe la cocina: {cfg.script}")
+    ok(Path(cfg.python).exists(), f"python: {cfg.python}", f"no existe el python de la cocina: {cfg.python}")
+    ok(cfg.trabajo.is_dir(), f"carpeta de trabajo: {cfg.trabajo}", f"no existe la carpeta de trabajo: {cfg.trabajo}")
+    for nombre, carpeta in (("canciones", cfg.canciones), ("canciones con nombre", cfg.con_nombre), ("estado", cfg.estado)):
+        try:
+            carpeta.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=carpeta, delete=True):
+                pass
+            ok(True, f"puedo escribir en {nombre}: {carpeta}", "")
+        except OSError as e:
+            ok(False, "", f"no puedo escribir en {nombre} ({carpeta}): {e}")
+    for nombre, exe in (("yt-dlp", cfg.yt_dlp), ("ffprobe", cfg.ffprobe)):
+        if not exe:
+            ok(False, "", f"falta «{nombre}» en la configuración")
+            continue
+        try:
+            sal = subprocess.run([exe, "--version" if nombre == "yt-dlp" else "-version"], capture_output=True, text=True,
+                                 timeout=30)
+            ok(sal.returncode == 0, f"{nombre} responde: {(sal.stdout or '').splitlines()[0][:60]}", f"{nombre} falló")
+        except (OSError, subprocess.SubprocessError, IndexError) as e:
+            ok(False, "", f"no puedo correr {nombre} ({exe}): {e}")
+    c = Candado(cfg.estado / "cocina.lock", cfg.mutex)
+    libre = c.tomar()
+    c.soltar()
+    ok(libre, "el candado de la PC está libre", "otra cocina tiene el candado de la PC (¿otro adaptador, o el lanzador viejo?)")
+    try:
+        vivas = cocinas_vivas(cfg.procesos_de_cocina)
+        ok(not vivas, "no hay ninguna cocina viva", f"hay una cocina viva (pid {vivas[0][0] if vivas else '?'}): no se tomará nada")
+    except Exception as e:
+        ok(False, "", f"no puedo mirar los procesos de la PC: {e}")
+    if not os.environ.get(cfg.token_env):
+        ok(False, "", f"falta el token en la variable {cfg.token_env}")
+    elif cliente is not None:
+        try:
+            yo = cliente.yo()
+            ok("cocina" in yo.get("alcances", []), f"la API me reconoce como «{yo.get('cliente')}» con alcance cocina",
+               f"el token no tiene alcance de cocina (es de «{yo.get('cliente')}»)")
+        except ErrorRed as e:
+            ok(False, "", f"no llego a la API: {e}")
+        except Exception as e:
+            ok(False, "", f"la API no aceptó el token: {e}")
+    if buscar and metadatos is not None:
+        titulo, artista = buscar
+        try:
+            c = fuente.resolver(titulo, artista, None, metadatos)
+            ok(True, f"búsqueda de prueba «{artista} {titulo}» → {c.url} «{c.titulo}» ({c.canal}, {c.duracion_s:.0f} s)", "")
+        except fuente.NoEncontrada as e:
+            ok(False, "", f"búsqueda de prueba «{artista} {titulo}»: no hay versión clara ({e})")
+        except fuente.FuenteNoDisponible as e:
+            ok(False, "", f"búsqueda de prueba: no pude consultar YouTube ({e})")
+    return r
