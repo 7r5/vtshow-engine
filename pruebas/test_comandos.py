@@ -48,12 +48,15 @@ def test_no_digas_eso_con_la_linea_ya_sonando_sugiere_cortar(p, reloj):
 
 def test_lo_de_alto_riesgo_espera_confirmacion(p, reloj):
     en_vivo(p, reloj)
+    for comando, args in (("cortar_stream", {}), ("olvidar_persona", {"persona_id": 1}), ("autorizar_autonomia", {})):
+        assert cmd(p, comando, **args)["estado"] == "esperando_confirmacion", comando
+
+
+def test_vaciar_la_fila_es_de_riesgo_medio_y_se_ejecuta_sin_confirmar(p, reloj):
+    en_vivo(p, reloj)
     p.fila.encolar(tipo="linea", prioridad=5, origen="cerebro", clave="x", texto="pendiente")
     r = cmd(p, "vaciar_fila")
-    assert r["estado"] == "esperando_confirmacion"
-    assert p.db.valor("SELECT estado FROM tareas") == "pendiente"
-    r = p.app.comandos["pixela"].confirmar(r["id"])
-    assert r["estado"] == "hecho"
+    assert r["riesgo"] == "medio" and r["estado"] == "hecho"
     assert p.db.valor("SELECT estado FROM tareas") == "cancelada"
 
 

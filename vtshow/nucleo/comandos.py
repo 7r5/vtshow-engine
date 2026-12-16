@@ -427,7 +427,7 @@ CATALOGO: dict[str, Comando] = {c.nombre: c for c in [
     Comando("autorizar_autonomia", "alto", "autoriza los streams hasta…", autorizar_autonomia),
     Comando("revocar_autonomia", "bajo", "ya no abras sola", revocar_autonomia),
     Comando("cortar_stream", "alto", "corta el stream", cortar_stream),
-    Comando("vaciar_fila", "alto", "borra todo lo pendiente", vaciar_fila),
+    Comando("vaciar_fila", "medio", "borra todo lo pendiente", vaciar_fila),
     Comando("olvidar_persona", "alto", "olvida todo de esta persona", olvidar_persona),
 ]}
 

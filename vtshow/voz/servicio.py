@@ -44,6 +44,13 @@ class Dicho:
         return self.audio.a_wav()
 
 
+def _patron_de(escrito: str) -> re.Pattern:
+    """Palabra (o frase) entera, sin mayúsculas, y sin tocar lo que va pegado a un @, a un / o a un dominio:
+    «stream» cambia, pero «@stream», «twitch.tv/stream» y «stream.com» no."""
+    cuerpo = re.escape(" ".join(escrito.split()))        # el texto ya llega con un solo espacio entre palabras
+    return re.compile(rf"(?<![\w@/]){cuerpo}(?![\w/]|\.\w)", re.IGNORECASE)
+
+
 class ServicioVoz:
     def __init__(self, sintetizador: Sintetizador, carpeta_cache: Path | str, *,
                  pronunciaciones: dict[str, str] | None = None, motivo: str = "", reloj: Reloj | None = None,
@@ -52,8 +59,7 @@ class ServicioVoz:
         self.cache = CacheVoz(carpeta_cache)
         self.motivo = motivo
         self.reloj = reloj or RelojReal()
-        self._pronunciaciones = [(re.compile(rf"(?<!\w){re.escape(a)}(?!\w)", re.IGNORECASE), b)
-                                 for a, b in (pronunciaciones or {}).items()]
+        self._pronunciaciones = [(_patron_de(a), b) for a, b in (pronunciaciones or {}).items()]
         self._candados: dict[str, threading.Lock] = {}
         self._maestro = threading.Lock()
         self.llamadas_al_proveedor = 0
@@ -80,7 +86,7 @@ class ServicioVoz:
         if len(texto) > MAX_TEXTO:
             raise Rechazado("voz_texto_invalido", f"el texto pasa de {MAX_TEXTO} caracteres")
         for patron, como_se_dice in self._pronunciaciones:
-            texto = patron.sub(como_se_dice, texto)
+            texto = patron.sub(lambda _, c=como_se_dice: c, texto)   # tal cual: una «\1» del yaml no es una referencia
         return texto
 
     def audio(self, texto: str, filtro: str | None = None, parametros: dict | None = None) -> Dicho:
@@ -155,7 +161,12 @@ def elegir_sintetizador(config, secretos_personaje: dict, datos: Path, idioma: s
     if faltan:
         return (crear_local(idioma, entorno.get("VTSHOW_VOZ_LOCAL", "auto")),
                 f"voz de pruebas: falta {' y '.join(faltan)} en los secretos")
-    return ElevenLabs(str(api_key), str(voz_id), config.modelo or "flash", idioma), "ElevenLabs"
+    ajustes = None
+    if config.ajustes:
+        a = config.ajustes
+        ajustes = {"stability": a.estabilidad, "similarity_boost": a.similitud, "style": a.estilo,
+                   "use_speaker_boost": a.potenciar_hablante, "speed": a.velocidad}
+    return ElevenLabs(str(api_key), str(voz_id), config.modelo or "flash", idioma, ajustes=ajustes), "ElevenLabs"
 
 
 def crear_servicio(config, secretos_personaje: dict, datos: Path, idioma: str, slug: str,

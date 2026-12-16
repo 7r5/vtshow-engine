@@ -237,6 +237,7 @@ error una canción cuya cocina seguía viva). Migración `anfitrion/0003`.
 - Los nombres reales de las escenas de OBS en `personajes/pixela/escenas.yaml`.
 - El resto de la Biblia de Pixela: personalidad pública, canon de stream, módulos, tarjetas, ejemplos y gustos (ver `personajes/pixela/biblia/LEEME.md`).
 - Los *scopes* exactos de EventSub para canjes de puntos y mensajes retenidos por AutoMod (hito 5).
+- Que OpenAI responda como supone el falso (ver «Cerebro con OpenAI»): `vtshow cerebro probar --completo` con la key real.
 
 ## Servidor MCP para Muse (2026-12-16)
 
@@ -256,6 +257,31 @@ error una canción cuya cocina seguía viva). Migración `anfitrion/0003`.
 **Suposición por confirmar:** que Muse se conecta a servidores MCP remotos por
 URL con un token fijo en la cabecera. Si solo acepta OAuth, hay que agregar un
 servidor de autorización delante (o Cloudflare Access) sin cambiar las herramientas.
+
+## Cerebro con OpenAI (2026-12-16)
+
+El Cerebro es un cliente más de la API: lee el contexto, pide una línea a OpenAI y la propone. El Núcleo sigue
+validando todo (filtro, formato, largo, repetición, frecuencia de tarjetas, emoción); el modelo no tiene más poder
+que antes.
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| Modelo | `gpt-6-luna` por defecto, configurable en `cerebro.yaml` (con su tabla de precios y su fecha) | `gpt-4o-mini` se apaga el 2027-01-14 y `gpt-5-mini` el 2026-12-11 (documentación de OpenAI consultada el 2026-12-16). Cambiar de modelo es editar un YAML |
+| API | Respuestas (`POST /v1/responses`), `store: false`, salida `json_schema` estricta, `max_output_tokens`, `prompt_cache_key` | Lo que dice el personaje no se guarda en OpenAI; la salida estructurada evita parsear texto libre |
+| Prompt | Mensaje `developer` fijo (la Biblia por capas en orden de autoridad) y mensaje `user` variable | La caché de OpenAI exige el mismo prefijo: lo fijo va primero y no cambia con el reloj ni entre turnos y redacciones |
+| Nunca en vacío | Sin mensajes, tema del manager ni línea que seguir no hay llamada; el mismo trabajo (su «firma») no se pide dos veces; un mensaje se intenta a lo más 2 veces y luego se ignora; un tema, a lo más cada 10 min | El 2026-12-14 el Cerebro llamó 8,515 veces sin nada que decir (≈ $8.50 de $50) |
+| Presupuesto | Tope diario ($1) y mensual ($15), 15 llamadas por minuto y 500 por hora. Antes de cada llamada se pregunta al Núcleo con la cota de lo que costaría (sin caché y con toda la salida); llegar al tope ya es no poder gastar. Avisos al 80 % y al tope | El que gasta no es el que decide si puede: el límite vive en el Núcleo, aunque el Cerebro falle o se reinicie |
+| Libro del gasto | `consumo_llm`, solo se agrega; el Núcleo calcula el costo en micro-USD, siempre redondeado hacia arriba. Cada intento HTTP queda anotado, también los que fallan, sin texto de nadie | Un costo subestimado deja pasar de más; un libro editable no sirve para auditar |
+| Un intento por llamada | Sin reintentos dentro de una llamada: el siguiente ciclo es el reintento | Un bucle de reintentos con un error constante es como se gasta de más |
+| Corta-circuito | 4 fallas seguidas abren el circuito con alarma crítica, pausa de 60 s que se duplica hasta 15 min; una key mala o sin saldo (401/403/404/cuota) abre de golpe por 15 min; un éxito lo cierra y resuelve la alarma | Si OpenAI cae no se insiste; las frases de respaldo cubren la voz |
+| Memoria de streams | SQLite FTS5 (`unicode61`, sin acentos), sin vectores, con k = 3 y topes por caracteres. Se importa por bloques: los términos protegidos pasan a «el manager», se quitan URLs y correos, se excluyen DMs y claves, y solo entran las secciones de stream | La Biblia dice que no es un RAG de vectores; sin servicio extra que cuidar. Lo que no se puede decir nunca llega al modelo |
+| La key | `datos/secretos/openai.yaml` (0600) o `OPENAI_API_KEY_FILE`; nunca variable de entorno plana, nunca en el repo, en logs, en alarmas ni en el libro. El objeto `Llave` no se imprime, copia ni serializa; los logs pasan por un filtro que la tacha | Una key filtrada se paga; el chat y los logs son lo primero que se comparte al pedir ayuda |
+| Pruebas | OpenAI falso que exige el contrato de la API (llave, modelo, esquema estricto, `store: false`, tope de salida) e inyecta fallas; mutaciones (`pytest -m mutacion`: se rompe cada regla y su prueba debe fallar) | Una prueba que nunca ha fallado no demuestra nada |
+
+**Sin verificar contra la API real** (el falso solo comprueba que mi código cumple el contrato como lo entendí):
+nombres exactos de campos de salida y de uso (`cached_tokens`), qué parámetros acepta `gpt-6-luna` (`temperature`
+se manda solo si el YAML la pide), el esquema estricto con nulos y los precios. Los confirma
+`vtshow cerebro probar --completo` con la key real, antes del primer stream.
 
 ## Voz (2026-12-16)
 
@@ -279,7 +305,8 @@ Hito 3, la voz: ElevenLabs con caché, y una voz local para probar sin keys. Có
 | Volver a la duración | Se alinea la onda de cada ventana con la anterior (WSOLA). El reproductor de siempre traslapaba ventanas sin alinear | Sin alinear, las ventanas se restan entre sí y el 0.40 se deshace (medido: 66 Hz en vez de 80 Hz) |
 | Cola del eco | El audio dura la frase más el último retardo de eco; no se recorta | Ninguna frase se corta, tampoco su eco |
 | Filtros de la Biblia | `grave_eco`, `aguda` (sorpresa, 1.16) y `robotico` (cibernética); un filtro o parámetro que no existe es un error de `vtshow validar` y de la API (422) | Un «tonos» mal escrito dejaría la voz sin su filtro aprobado y nadie lo notaría |
-| Pronunciaciones | `voz.pronunciaciones` en `personaje.yaml` (palabra entera, sin mayúsculas) se aplica antes de sintetizar y entra en la clave de la caché | El reproductor de siempre tenía su filtro de pronunciación; hoy el paquete no trae ninguna |
+| Pronunciaciones | `voz.pronunciaciones` en `personaje.yaml`: palabra o frase entera, sin mayúsculas, en el orden escrito; no toca `@usuarios`, links ni dominios (`stream` cambia, `@stream` y `twitch.tv/stream` no). Solo cambia lo que va a la voz: el texto que se ve queda igual. Entra en la clave de la caché | Es el filtro R18 del sistema actual, ahora en datos del personaje y no en el motor |
+| Receta de Pixela | `voz.ajustes` (estabilidad 0.50, similitud 0.90, estilo 0, potenciar hablante, velocidad 1.0), `flash`, español forzado, sin pitch ni ecualizador, tal cual la fijó el manager (2026-11-25). Van en la petición como `voice_settings` y entran en la huella de la caché; sin `ajustes` vale lo que la voz trae guardado en ElevenLabs | Cambiar un ajuste es otra voz: no se sirve audio pagado con los de antes |
 | Conductor | Si la voz no puede, una línea simple falla con «la voz no pudo decir la línea: <código>»; un paso de receta se reintenta y, si no, falla con alarma y regresa a EN VIVO | Nunca «sigue como si nada» |
 | Simulación | `vtshow simular --voz local` pasa cada línea por la capa de voz real (con la voz de pruebas) y revisa que nada se cortó, que cada audio sonó lo que dura y que los filtros son los del personaje | Es la prueba de que el conjunto funciona, no solo cada pieza |
 
@@ -294,7 +321,24 @@ Hito 3, la voz: ElevenLabs con caché, y una voz local para probar sin keys. Có
 4. **30 ms por letra** como piso de un audio completo (una voz normal dice unas 60). Si una voz muy rápida lo
    dispara, se baja en `proveedores.MS_MINIMOS_POR_LETRA`.
 5. **Voz local `es-419`** de `espeak-ng` para `es-MX`.
+6. **Formato `pcm_22050`** en vez del `mp3_44100_128` de la receta. La voz y los ajustes son los mismos; cambia el
+   muestreo (22.05 kHz: sin agudos por arriba de 11 kHz). `pcm_44100` pide el plan Pro de ElevenLabs. Se compara a oído
+   con `muestras/flash-stream-natural.mp3` del paquete de voz con la key real, antes del primer stream.
+7. **Pronunciación de «7r5».** La tabla del sistema actual dice «siete erre cinco»; se portó tal cual aunque en el aire
+   se le dice «manager». Solo suena si alguien escribe ese usuario. Quitarla es borrar tres líneas de `personaje.yaml`.
+8. **Espacios dentro del nombre.** La tabla vieja aceptaba «7 r 5» y «nube canal» con cualquier separador; aquí solo
+   cuentan las formas escritas en la tabla.
 
 **Falta (no es de este hito):** que el Cerebro llame a `voz/precalentar` al aceptar una redacción para que el audio
 ya esté cuando la voz llegue a la línea (hoy se sintetiza al reproducir, ~1 s con flash); la bocina del pod
 (PulseAudio) cuando exista el hito 2: `VozReal` ya le pide el audio al Núcleo con `ClienteVoz`; solo falta su `Reproductor`.
+
+## Decisiones del manager del 2026-12-16 (respuestas a las preguntas abiertas)
+
+| Tema | Decisión | Dónde queda |
+|---|---|---|
+| `vaciar_fila` | Baja de riesgo alto a **medio**: se ejecuta y Muse avisa. Siguen en alto `olvidar_persona`, `cortar_stream` y `autorizar_autonomia` | `comandos.CATALOGO`; `test_comandos.py` |
+| Ritmo del chat | Confirmado: tranquilo con 3 mensajes/min o menos, concurrido con 10 o más | `personajes/pixela/biblia/biblia.yaml` (`ritmo`) |
+| Espera a la redacción | Confirmado: 2.5 s antes de usar el respaldo | `gracia_s` en `vtshow/personajes/biblia.py` |
+| Comentario tras la canción | Confirmado: 90 caracteres | `personajes/pixela/recetas/cancion.md` (`[largo: 90]`) |
+| Historial con el nombre real del creador | Se limpia (commits `db5fb7e` y `4212841`); reescribir el historial exige coordinar con las ramas abiertas | pendiente de forzar el push |

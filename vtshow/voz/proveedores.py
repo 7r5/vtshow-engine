@@ -10,6 +10,7 @@ murmullo sintético que no necesita nada. Se nota que es de pruebas (`de_pruebas
 from __future__ import annotations
 
 import hashlib
+import json
 import shutil
 import subprocess
 import tempfile
@@ -64,6 +65,7 @@ class ElevenLabs:
     de_pruebas = False
 
     def __init__(self, api_key: str, voz_id: str, modelo: str = "flash", idioma: str = "es-MX", *,
+                 ajustes: dict | None = None,
                  cliente: httpx.Client | None = None, url_base: str = URL_ELEVENLABS, intentos: int = 3,
                  esperas_ms: tuple[int, ...] = (500, 1500), reloj: Reloj | None = None, tiempo_max_s: float = 30.0):
         if not api_key or not voz_id:
@@ -72,14 +74,17 @@ class ElevenLabs:
         self._voz_id = voz_id
         self.modelo_id = MODELOS_ELEVENLABS.get(modelo, modelo)
         self.idioma = idioma.split("-")[0].lower()
+        # `voice_settings` de la API; sin ellos vale lo que la voz trae guardado en ElevenLabs.
+        self.ajustes = dict(ajustes) if ajustes else None
         self._cliente = cliente or httpx.Client(timeout=tiempo_max_s)
         self._url = url_base.rstrip("/")
         self.intentos = max(1, intentos)
         self.esperas_ms = esperas_ms
         self.reloj = reloj or RelojReal()
-        # La huella cambia con la voz, el modelo o el formato; no deja ver el id de la voz.
+        # La huella cambia con la voz, el modelo, el formato o los ajustes; no deja ver el id de la voz.
+        ajustes_json = json.dumps(self.ajustes, sort_keys=True)
         self.huella = "elevenlabs:" + hashlib.sha256(
-            f"{voz_id}|{self.modelo_id}|{FORMATO_ELEVENLABS}|{self.idioma}".encode()).hexdigest()[:16]
+            f"{voz_id}|{self.modelo_id}|{FORMATO_ELEVENLABS}|{self.idioma}|{ajustes_json}".encode()).hexdigest()[:16]
 
     def __repr__(self) -> str:
         return f"ElevenLabs(modelo={self.modelo_id!r})"
@@ -88,6 +93,8 @@ class ElevenLabs:
         cuerpo = {"text": texto, "model_id": self.modelo_id}
         if self.modelo_id in _CON_IDIOMA:
             cuerpo["language_code"] = self.idioma
+        if self.ajustes:
+            cuerpo["voice_settings"] = dict(self.ajustes)
         ultimo = "sin respuesta"
         for intento in range(1, self.intentos + 1):
             try:
