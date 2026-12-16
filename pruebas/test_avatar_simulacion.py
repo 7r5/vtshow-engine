@@ -110,6 +110,7 @@ MOTOR_ROTO = [
 ]
 
 
+@pytest.mark.mutacion
 @pytest.mark.parametrize("nombre, antes, despues, delata", MOTOR_ROTO, ids=[m[0] for m in MOTOR_ROTO])
 def test_la_simulacion_atrapa_un_motor_roto_a_proposito(p, reloj, arte, tmp_path, nombre, antes, despues, delata):
     import re

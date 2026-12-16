@@ -44,7 +44,7 @@ falsos. No toca el sistema que hoy transmite.
 | La página no repite una canción que ya empezó (ni con reintentos del Conductor, ni tras cerrarla) y cortar o cerrar corta el audio de verdad | `cantadas` + `detener` + `cerrarCanto` | `test_avatar_navegador.py`, `test_avatar_conductor.py` |
 | Si el navegador no deja sonar, el avatar no finge que canta: lo reporta y el paso `cantar` falla | `audioListo()` | `test_avatar_navegador.py`, `test_avatar_conductor.py` |
 | Una canción de 3-4 min, cuadro a cuadro: una cara cada 14 s sin repetirse, letra entera y en orden, vaivenes al BPM de cada tramo sin saltos, nunca fuera del cuadro ni sin imagen, quieto al terminar | `motor.js` | `test_avatar_simulacion.py` (5 géneros) |
-| Cada regla del avatar se rompió a propósito: 107 mutaciones del motor, 16 de la página en Chromium y 10 de la simulación; ninguna sobrevive | — | `test_avatar_mutaciones.py`, `test_avatar_simulacion.py` |
+| Cada regla del avatar se rompió a propósito: 107 mutaciones del motor, 16 de la página en Chromium y 10 de la simulación; ninguna sobrevive | — | `test_avatar_mutaciones.py`, `test_avatar_simulacion.py` (`pytest -m mutacion`) |
 | Una cocina que deja de latir queda atorada: nadie más cocina hasta que el manager decida | índice único + `cocina_recuperar()` | `test_programador_y_cocina.py` |
 | Muse habla con el show por MCP con su mismo token: el MCP no tiene permisos propios, cada herramienta es una ruta de la API y la API decide | `vtshow/mcp/` reenvía el token | `test_mcp.py` (403 de la API por herramienta) |
 | Cada ruta que Muse alcanza en la API tiene su herramienta MCP, y ninguna más | — | `test_mcp.py` |
@@ -248,7 +248,7 @@ Conductor ── EscenaConAvatarWeb ──► AvatarWeb ──POST /v1/ordenes�
   cada 10 ms y se descarta: nunca se conecta a la salida. Chromium tiene que arrancar con `--autoplay-policy=no-user-gesture-required`.
 - **Memoria:** las imágenes se decodifican al tamaño de pantalla y se guardan con un presupuesto (`avatar.yaml` → `memoria.presupuesto_mb`, 256 por defecto);
   la cara que sigue se precarga 4 s antes.
-- **Pruebas:** `node --test pruebas/avatar/*.test.mjs` (motor), `pytest pruebas/test_avatar_*.py` (servidor, Chromium, Núcleo+Conductor, simulación, mutaciones).
+- **Pruebas:** `node --test pruebas/avatar/*.test.mjs` (motor), `pytest pruebas/test_avatar_*.py` (servidor, Chromium, Núcleo+Conductor, simulación) y `pytest -m mutacion` (las roturas a propósito, en su propio trabajo de CI).
   Con Chromium: `pip install playwright && playwright install chromium`; con `VTSHOW_EXIGIR_NAVEGADOR=1` (CI) que falte es un fallo, no un salto.
   `VTSHOW_CHROMIUM=<ruta>` usa otro Chromium.
 

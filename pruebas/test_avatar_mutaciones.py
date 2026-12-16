@@ -1,6 +1,7 @@
 """«Cada regla nueva se rompe a propósito»: se le descompone el código del avatar, una cosa a la vez, y las pruebas
 tienen que darse cuenta. Si una mutación sobrevive, esa regla no estaba probada.
 
+Son lentas (cada mutación corre pruebas de verdad): van aparte, `pytest -m mutacion`, en su trabajo de CI.
 Dos niveles:
   · el motor (motor.js) con sus pruebas de Node: ~70 mutaciones, cada una en una copia y en segundos;
   · la página (avatar.js) en Chromium: cada mutación corre las pruebas del navegador que la tienen que atrapar.
@@ -175,6 +176,7 @@ def _una_vez(texto: str, antes: str, nombre: str) -> None:
     assert veces == 1, f"«{nombre}»: el texto a romper aparece {veces} veces (tiene que ser 1): actualiza la mutación\n  {antes!r}"
 
 
+@pytest.mark.mutacion
 @pytest.mark.parametrize("nombre, antes, despues", MOTOR, ids=[m[0] for m in MOTOR])
 def test_el_motor_roto_a_proposito_lo_atrapan_las_pruebas_de_node(tmp_path, nombre, antes, despues):
     original = (WEB / "motor.js").read_text(encoding="utf-8")
@@ -237,6 +239,7 @@ def _navegador_disponible() -> None:
         pytest.skip("falta playwright")
 
 
+@pytest.mark.mutacion
 @pytest.mark.parametrize("nombre, archivo, antes, despues, prueba", PAGINA, ids=[m[0] for m in PAGINA])
 def test_la_pagina_rota_a_proposito_la_atrapan_las_pruebas_de_chromium(tmp_path, nombre, archivo, antes, despues, prueba):
     _navegador_disponible()

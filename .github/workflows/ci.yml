@@ -50,7 +50,14 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -e ".[dev]"
+      # Las del avatar web rompen el motor y la página y miran que Node y Chromium se enteren.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: playwright install --with-deps chromium
       - run: pytest -m mutacion
+        env:
+          VTSHOW_EXIGIR_NAVEGADOR: "1"
 
   imagen:
     runs-on: ubuntu-latest
