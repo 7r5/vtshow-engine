@@ -31,7 +31,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -f despliegue/Dockerfile -t vtshow-nucleo .
+      # La imagen oficial de Python desde el espejo de Google: el inicio de sesión
+      # anónimo de Docker Hub falla a veces en los runners (401) y no es de vtshow.
+      - run: docker build -f despliegue/Dockerfile --build-arg BASE=mirror.gcr.io/library/python:3.12-slim -t vtshow-nucleo .
       - name: Salud del contenedor
         run: |
           mkdir -p tmp-datos && chmod 777 tmp-datos

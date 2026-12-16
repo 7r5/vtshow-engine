@@ -1,6 +1,8 @@
 # vtshow · Núcleo v2
 # Construir desde la raíz del repo:  docker build -f despliegue/Dockerfile -t vtshow-nucleo .
-FROM python:3.12-slim
+# BASE permite tomar la misma imagen oficial de un espejo si Docker Hub falla.
+ARG BASE=python:3.12-slim
+FROM ${BASE}
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
