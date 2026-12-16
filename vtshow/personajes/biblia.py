@@ -118,6 +118,17 @@ class ImprovisarCfg(BaseModel):
     saludos_en_concurrido: bool = False            # con mucha gente, los saludos van con frase
 
 
+class SaludosCfg(BaseModel):
+    """Volver a saludar (regla del manager, 2026-12-16: el enfoque al público es cercano)."""
+    volver_a_saludar: bool = True
+    ausencia_min: int = Field(20, ge=1)            # quien vuelve a escribir tras este rato sin aparecer
+    entre_saludos_min: int = Field(10, ge=1)       # un «hola» otra vez, si pasó esto desde su último saludo
+    max_por_persona: int = Field(3, ge=1, le=10)   # saludos por stream, contando el primero
+    en_concurrido: bool = False                    # con mucha gente, solo el primer saludo es seguro
+    patron: str = (r"^\W*(hola+s?|holi+s?|holis|buenas|buenos dias|buenas (tardes|noches)|wenas|que onda|"
+                   r"ya (volvi|llegue|regrese|estoy aqui)|volvi|regrese|hey)\b")
+
+
 class BibliaYaml(BaseModel):
     capas_fijas: list[str] = ["personalidad_publica.md", "canon_core.md"]
     modulos: ModulosCfg = ModulosCfg()
@@ -127,6 +138,7 @@ class BibliaYaml(BaseModel):
     ambiente: AmbienteCfg = AmbienteCfg()
     ritmo: RitmoCfg = RitmoCfg()
     improvisar: ImprovisarCfg = ImprovisarCfg()
+    saludos: SaludosCfg = SaludosCfg()
 
 
 class Filtro(BaseModel):
@@ -231,6 +243,15 @@ class Biblia:
                          for _, e in ejemplos[: self.config.ejemplos.max_por_turno]],
         }
 
+    def es_saludo(self, texto: str) -> bool:
+        """Un mensaje que solo saluda («hola», «buenas», «ya volví»): lo responde el saludo, no el chat."""
+        normal = normalizar(texto)
+        m = re.search(self.config.saludos.patron, normal) if normal and "?" not in normal else None
+        if m is None:
+            return False
+        resto = re.sub(r"[^\w\s]", " ", normal[m.end():]).split()
+        return len(resto) <= 2   # «hola a todos», «ya volví», «hola, soy Ana»; «qué onda con el ska» ya es plática
+
     def es_serio(self, texto: str) -> bool:
         patron = self.config.ambiente.serio
         return bool(patron and re.search(patron, normalizar(texto)))
@@ -324,6 +345,10 @@ def validar(ruta: Path, expresiones_avatar: list[str]) -> list[str]:
                     re.compile(valor)
                 except re.error as err:
                     problemas.append(f"biblia.yaml: el patrón «{p.nombre}» no compila: {err}")
+    try:
+        re.compile(b.config.saludos.patron)
+    except re.error as err:
+        problemas.append(f"biblia.yaml: saludos.patron no compila: {err}")
     for campo in ("serio", "chiste_prohibido_en_serio"):
         valor = getattr(b.config.ambiente, campo)
         if valor:

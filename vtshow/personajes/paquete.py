@@ -8,6 +8,7 @@
       manager.yaml      qué puede decir del manager dentro del roleo
       escenas.yaml      nombre lógico → escena real
       avatar.yaml       expresiones y parámetros del avatar
+      chat.yaml         (opcional) lo que escribe en el chat: links de sus redes y candados
       recetas/*.md      secciones del show
 
 Nunca entran al paquete: secretos, datos vivos ni binarios (solo su SHA-256).
@@ -38,6 +39,8 @@ FRASES_REQUERIDAS: dict[str, set[str]] = {
     "saludo_varios": {"nombres"},
     "saludo_generico": set(),
     "saludo_cumpleanos": {"nombre"},
+    "saludo_regreso_uno": {"nombre"},
+    "saludo_regreso_varios": {"nombres"},
     "sub": {"nombre"},
     "donacion": {"nombre"},
     "bits": {"nombre", "cantidad"},
@@ -131,6 +134,51 @@ class ManagerYaml(BaseModel):
     puede_decir: list[str] = []
 
 
+REDES_DE_CHAT = {"twitch", "youtube"}
+LARGO_CHAT = {"twitch": 500, "youtube": 200}
+_CLAVE_ENLACE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+
+
+class Enlace(BaseModel):
+    etiqueta: str = Field(min_length=1, max_length=80)
+    url: str
+    palabras: list[str] = []            # si lo que dice las menciona, el link se pega solo en el chat
+
+    @field_validator("url")
+    @classmethod
+    def _https(cls, v: str) -> str:
+        if not re.fullmatch(r"https://[^\s]+", v):
+            raise ValueError(f"el link «{v}» debe ser https y sin espacios")
+        return v
+
+
+class ChatYaml(BaseModel):
+    """Lo que el personaje escribe en el chat como la cuenta del canal."""
+    redes: list[str] = ["twitch"]
+    formato_enlace: str = "{etiqueta} 💜 {url}"
+    min_entre_enlaces_s: int = Field(180, ge=0)      # candado del Director: un link cada 3 min
+    mismo_enlace_cada_min: int = Field(15, ge=0)
+    min_entre_mensajes_ms: int = Field(1500, ge=0)   # ritmo de envío por red
+    caducidad_s: int = Field(120, ge=10)             # lo que no salió en 2 min ya no se manda
+    enlaces: dict[str, Enlace] = {}
+
+    @field_validator("redes")
+    @classmethod
+    def _redes(cls, v: list[str]) -> list[str]:
+        raras = set(v) - REDES_DE_CHAT
+        if raras:
+            raise ValueError(f"redes de chat desconocidas {sorted(raras)}; usa {sorted(REDES_DE_CHAT)}")
+        return v
+
+    @property
+    def largo_maximo(self) -> int:
+        return min((LARGO_CHAT[r] for r in self.redes), default=500)
+
+    def texto_enlace(self, clave: str) -> str:
+        e = self.enlaces[clave]
+        return self.formato_enlace.format(etiqueta=e.etiqueta, url=e.url)
+
+
 class EscenasYaml(BaseModel):
     escenas: dict[str, str]
 
@@ -153,6 +201,7 @@ class Paquete:
     escenas: dict[str, str]
     avatar: AvatarYaml
     recetas: dict[str, Receta] = field(default_factory=dict)
+    chat: ChatYaml = field(default_factory=ChatYaml)
 
     @property
     def slug(self) -> str:
@@ -218,6 +267,7 @@ def _cargar_sin_validar(ruta: Path) -> Paquete:
         escenas=EscenasYaml(**_yaml(ruta / "escenas.yaml")).escenas,
         avatar=AvatarYaml(**_yaml(ruta / "avatar.yaml")),
         recetas=recetas,
+        chat=ChatYaml(**_yaml(ruta / "chat.yaml")) if (ruta / "chat.yaml").is_file() else ChatYaml(),
     )
 
 
@@ -241,6 +291,8 @@ def validar(ruta: Path) -> list[str]:
         "personaje.yaml": PersonajeYaml, "limites.yaml": LimitesYaml, "manager.yaml": ManagerYaml,
         "escenas.yaml": EscenasYaml, "avatar.yaml": AvatarYaml,
     }
+    if (ruta / "chat.yaml").is_file():
+        modelos["chat.yaml"] = ChatYaml
     for nombre, modelo in modelos.items():
         try:
             modelo(**_yaml(ruta / nombre))
@@ -286,12 +338,24 @@ def validar(ruta: Path) -> list[str]:
             if sobran:
                 problemas.append(f"frases.yaml: «{clave}» usa variables no permitidas {sorted(sobran)}")
 
+    chat = paquete.chat
+    for clave in chat.enlaces:
+        if not _CLAVE_ENLACE.match(clave):
+            problemas.append(f"chat.yaml: la clave «{clave}» va en minúsculas, sin espacios")
+    sobran = variables_de(chat.formato_enlace) - {"etiqueta", "url"}
+    if sobran:
+        problemas.append(f"chat.yaml: formato_enlace usa variables no permitidas {sorted(sobran)}")
+    else:
+        for clave in chat.enlaces:
+            if len(chat.texto_enlace(clave)) > chat.largo_maximo:
+                problemas.append(f"chat.yaml: el link «{clave}» no cabe en el chat ({chat.largo_maximo} caracteres)")
+
     faltan = RECETAS_REQUERIDAS - paquete.recetas.keys()
     if faltan:
         problemas.append(f"recetas/: faltan {sorted(faltan)}")
     for receta in paquete.recetas.values():
         problemas.extend(validar_receta(receta, frases=paquete.frases, escenas=paquete.escenas,
-                                        expresiones=paquete.avatar.expresiones))
+                                        expresiones=paquete.avatar.expresiones, enlaces=set(chat.enlaces)))
 
     manifiesto = ruta / "arte" / "manifiesto.yaml"
     for archivo in ruta.rglob("*"):

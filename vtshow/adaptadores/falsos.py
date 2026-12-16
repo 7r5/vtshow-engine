@@ -179,7 +179,7 @@ class AvatarFalso:
 
 _INICIOS = ["fíjate que", "no manches,", "o sea,", "te digo que", "la neta", "ahí te va:", "mira,"]
 _MEDIOS = ["mi quincena", "el brazo izquierdo", "la renta de este mes", "mi cargador", "la maquila",
-           "el chat de hoy", "mi garantía", "la impresora del jefe", "el wifi del vecino"]
+           "el chat de hoy", "mi garantía", "la impresora del jefe", "el wifi del vecino", "mi Instagram"]
 _FINALES = ["sigue en pruebas", "ya no me alcanza", "se reinició solo", "me cae bien", "anda raro hoy",
             "pidió aumento", "se quedó cargando"]
 

@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Callable
 
 from ..errores import InvarianteRota, Rechazado
 from ..reloj import MINUTO, SEGUNDO
-from . import pedidos, ritmo
+from . import chat, pedidos, ritmo
 
 if TYPE_CHECKING:
     from .app import Nucleo
@@ -177,6 +177,7 @@ class Programador:
         if en_curso:
             p.fila.interrumpir(en_curso["id"], "fin de la sesión")
         p.fila.cancelar_pendientes(sesion_id, "fin de la sesión")
+        chat.cancelar(p, sesion_id)
         p.db.ejecutar("UPDATE pendientes_cierre SET estado = 'no_dicho' WHERE sesion_id = ? "
                       "AND estado IN ('pendiente','incluido')", (sesion_id,))
         self._resumen(p, sesion_id)
@@ -200,6 +201,9 @@ class Programador:
                                              "AND tipo = 'chat' AND estado_atencion = 'ignorado'"),
             "lineas_improvisadas": cuenta("SELECT COUNT(*) FROM redacciones r JOIN tareas t ON t.id = r.tarea_id "
                                           "WHERE t.sesion_id = ? AND r.estado = 'usada'"),
+            "saludos_de_regreso": cuenta("SELECT COUNT(*) FROM regresos WHERE sesion_id = ? "
+                                         "AND saludado_en IS NOT NULL"),
+            "mensajes_al_chat": cuenta("SELECT COUNT(*) FROM mensajes_chat WHERE sesion_id = ? AND estado = 'enviado'"),
             "lineas_con_respaldo": cuenta("SELECT COUNT(*) FROM redacciones r JOIN tareas t ON t.id = r.tarea_id "
                                           "WHERE t.sesion_id = ? AND r.estado = 'tarde'"),
             "subs": cuenta("SELECT COUNT(*) FROM interacciones WHERE sesion_id = ? AND tipo = 'sub'"),

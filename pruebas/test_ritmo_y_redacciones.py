@@ -170,7 +170,7 @@ def test_con_mucha_gente_no_se_desarrolla(p, reloj, mundo):
 def test_con_mucha_gente_lo_que_espera_mas_de_un_minuto_se_deja_ir_menos_lo_serio(p, reloj):
     en_vivo(p, reloj)
     serio = chat(p, "marta", "estoy mal, me siento mal hoy")["interaccion_id"]
-    viejos = mensajes(p, 12, reloj=reloj, cada_ms=4 * SEGUNDO, texto="hola {i}")
+    viejos = mensajes(p, 12, reloj=reloj, cada_ms=4 * SEGUNDO, texto="qué onda con el ska {i}")
     reloj.avanzar(15 * SEGUNDO)
     assert ritmo.medir(p).modo == "concurrido"
     ritmo.depurar(p)

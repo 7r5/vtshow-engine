@@ -18,7 +18,7 @@ from .adaptadores.falsos import AvatarFalso, EscenaFalsa, LLMFalso, VozFalsa
 from .conductor import ClienteLocal, Conductor
 from .db import de_json
 from .errores import Rechazado
-from .nucleo import cerebro, redacciones, ritmo
+from .nucleo import cerebro, chat, redacciones, ritmo
 from .nucleo.app import Nucleo
 from .nucleo.eventos import Evento, procesar
 from .reloj import HORA, MINUTO, SEGUNDO, RelojFalso
@@ -92,6 +92,7 @@ class Simulacion:
         self.reloj.cada(3 * SEGUNDO, self._cerebro)
         self.reloj.cada(1 * SEGUNDO, self._redactor)
         self.reloj.cada(MINUTO, self._audiencia)
+        self.reloj.cada(1 * SEGUNDO, self._chat_saliente)
         self.reloj.cada(2 * SEGUNDO, self._cocina)
         self.reloj.cada(30 * SEGUNDO, self._latido_ingesta)
         if self.e.ingesta_cae_en_ms is not None:
@@ -222,6 +223,15 @@ class Simulacion:
                     if e.codigo != "estilo":
                         break
 
+    def _chat_saliente(self) -> None:
+        """La ingesta, mandando al chat lo que dejó el Núcleo en la bandeja."""
+        if not self._ingesta_viva:
+            return
+        for red in self.p.paquete.chat.redes:
+            m = chat.tomar(self.p, "ingesta-falsa", red)
+            if m:
+                chat.enviado(self.p, m["id"], "ingesta-falsa")
+
     def _audiencia(self) -> None:
         s = self.p.fila.sesion_activa()
         if s and s["estado"] == "en_vivo" and self._ingesta_viva:
@@ -277,14 +287,23 @@ class Simulacion:
         tareas = [dict(t) for t in db.todos("SELECT * FROM tareas WHERE sesion_id = ? ORDER BY id", (sid,))]
         hechas = sorted((t for t in tareas if t["estado"] == "hecha"), key=lambda t: t["tomada_en"])
 
-        # Saludos: nadie sin saludo, nadie dos veces.
+        # Saludos: nadie sin saludo, nadie con dos primeros saludos; los de regreso, con su motivo y su tope.
         llegadas = [dict(l) for l in db.todos("SELECT * FROM llegadas WHERE sesion_id = ?", (sid,))]
         sin_saludo = [l["persona_id"] for l in llegadas if l["saludada_en"] is None]
         veces = Counter()
+        regresos_dichos = Counter()
         for t in hechas:
             if t["tipo"] == "saludo":
-                for pid in de_json(t["payload"], {}).get("personas", []):
-                    veces[pid] += 1
+                payload = de_json(t["payload"], {})
+                for pid in payload.get("personas", []):
+                    (regresos_dichos if payload.get("grupo") == 2 else veces)[pid] += 1
+        cfg_saludos = self.p.paquete.biblia.config.saludos
+        de_mas = [pid for pid, n in regresos_dichos.items() if 1 + n > cfg_saludos.max_por_persona]
+        if de_mas:
+            problemas.append(f"{len(de_mas)} personas saludadas más veces que el tope")
+        for r in db.todos("SELECT * FROM regresos WHERE sesion_id = ?", (sid,)):
+            if r["motivo"] == "volvio" and r["ausente_ms"] < cfg_saludos.ausencia_min * MINUTO:
+                problemas.append(f"el regreso {r['id']} se saludó sin que la persona se hubiera ido")
         for l in llegadas:
             if l["saludada_en"] and l["saludo_tarea_id"] and \
                     db.valor("SELECT tipo FROM tareas WHERE id = ?", (l["saludo_tarea_id"],)) != "saludo":
@@ -344,12 +363,26 @@ class Simulacion:
         if repetidas:
             problemas.append(f"{repetidas} líneas del Cerebro se dijeron dos veces")
 
+        # Chat: nada fuera del show, con pausa entre mensajes y sin links fuera de chat.yaml.
+        enviados = [dict(m) for m in db.todos("SELECT * FROM mensajes_chat WHERE sesion_id = ? AND estado = 'enviado' "
+                                              "ORDER BY enviado_en", (sid,))]
+        pausa = self.p.paquete.chat.min_entre_mensajes_ms
+        for a, b in zip(enviados, enviados[1:]):
+            if a["red"] == b["red"] and b["enviado_en"] - a["enviado_en"] < pausa:
+                problemas.append(f"los mensajes de chat {a['id']} y {b['id']} salieron muy seguidos")
+        permitidos = {e.url for e in self.p.paquete.chat.enlaces.values()}
+        for m in enviados:
+            if any(u not in permitidos for u in chat.URL.findall(m["texto"])) and m["origen"] != "manager":
+                problemas.append(f"el mensaje de chat {m['id']} lleva un link que no es de chat.yaml")
+
         # Privacidad.
         if self.e.canario:
             textos = [t["texto"] or "" for t in tareas] + [x["texto"] or "" for x in db.todos(
                 "SELECT texto FROM pasos WHERE tarea_id IN (SELECT id FROM tareas WHERE sesion_id = ?)", (sid,))]
             if any(self.e.canario in x for x in textos):
                 problemas.append("el canario apareció en una tarea")
+            if any(self.e.canario in (m["texto"] or "") for m in db.todos("SELECT texto FROM mensajes_chat")):
+                problemas.append("el canario apareció en el chat")
             if any(self.e.canario in str(c) for c in self.llm.contextos_vistos):
                 problemas.append("el canario apareció en el contexto del Cerebro")
 
@@ -360,6 +393,8 @@ class Simulacion:
             "por_tipo": Counter(t["tipo"] for t in hechas),
             "llegadas": len(llegadas),
             "saludos_dados": sum(veces.values()),
+            "saludos_de_regreso": sum(regresos_dichos.values()),
+            "mensajes_al_chat": Counter(m["origen"] for m in enviados),
             "espera_max_sub_ms": max(esperas_sub, default=None),
             "canciones_cantadas": len(cantadas),
             "cocina_concurrencia_max": self.cocina_concurrencia_max,

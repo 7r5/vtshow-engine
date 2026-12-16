@@ -29,3 +29,9 @@ improvisar:
   descripciones:
     saludo: "saluda por su nombre a {nombres}, en una frase"
     follow: "agradece a {nombre} el follow, en una frase corta"
+saludos:
+  volver_a_saludar: true
+  ausencia_min: 20
+  entre_saludos_min: 10
+  max_por_persona: 3
+  en_concurrido: false

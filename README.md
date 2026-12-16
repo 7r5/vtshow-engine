@@ -32,6 +32,8 @@ falsos. No toca el sistema que hoy transmite.
 | Con poca gente responde cada mensaje y desarrolla cada cosa; con mucha, elige a quién responder y deja ir lo que esperó demasiado (nunca lo serio ni al manager) | `ritmo.py` + `contexto()` + Programador | `test_ritmo_y_redacciones.py` |
 | Nada de frases exactas: las recetas describen y el Cerebro escribe; si no llega a tiempo suena el respaldo, nunca silencio | `improvisar` + `redacciones.py` + fila | `test_ritmo_y_redacciones.py`, simulación sin Cerebro |
 | «Gracias por la sub, Pedrito»: lo improvisado tiene que decir el nombre | `redacciones.cumplir()` | `test_ritmo_y_redacciones.py` |
+| A quien regresa se le vuelve a saludar, con tope y nunca con mucha gente; un «hola» a secas no se contesta dos veces | `saludos.py` + trigger en `regresos` | `test_regresos_y_chat.py` |
+| Si habla de su Instagram, el link se pega en el chat al terminar la frase; un link cada 3 min; nada de links ajenos ni al aire apagado | `chat.py` + triggers en `mensajes_chat` | `test_regresos_y_chat.py`, simulación |
 | El motor no conoce a ningún personaje | — | `test_el_motor_no_menciona_a_ningun_personaje` |
 
 ## Estructura
@@ -40,8 +42,8 @@ falsos. No toca el sistema que hoy transmite.
 vtshow/            el motor (genérico, sin nombres de personaje)
   db/              conexión, migraciones (SQL versionado con SHA-256)
   nucleo/          fila, comunidad, saludos, pedidos, cerebro, ritmo, redacciones,
-                   filtro, comandos, anfitrión (turnos, autorizaciones, cocina),
-                   Programador, salud
+                   chat, filtro, comandos, anfitrión (turnos, autorizaciones,
+                   cocina), Programador, salud
   recetas/         intérprete de recetas Markdown → pasos (lo improvisado, con su respaldo)
   conductor/       consumidor de referencia + clientes local y HTTP
   adaptadores/     falsos (OBS, voz, avatar, LLM); los reales llegan en hitos 2–5
@@ -49,7 +51,7 @@ vtshow/            el motor (genérico, sin nombres de personaje)
   simulacion.py    shows completos sobre un reloj falso
 personajes/
   _plantilla/      base para una VTuber nueva
-  pixela/            personaje.yaml, biblia/, frases, límites, escenas, avatar, recetas/
+  pixela/            personaje.yaml, biblia/, frases, límites, escenas, avatar, chat, recetas/
 despliegue/        Dockerfile, compose.yaml para el NAS
 pruebas/           invariantes, fila, caos, saludos, privacidad, comandos, API, aceptación
 datos/             (fuera del repo) anfitrion.db, personajes/<slug>/nucleo.db, secretos/
@@ -94,7 +96,7 @@ Prefijo `/v1/personajes/{slug}`. Detalle en `vtshow/api/app.py` y en `/docs`
 | Cliente | Alcance | Rutas |
 |---|---|---|
 | Conductor | `fila` | `fila/tomar` (long-poll ≤ 25 s), `tareas/{id}/latido`, `…/pasos/{n}/empezar\|verificar\|saltar\|fallar`, `…/terminar` |
-| Ingesta | `eventos` | `eventos`, `audiencia` (espectadores por red), `latido` |
+| Ingesta | `eventos`, `chat` | `eventos`, `audiencia` (espectadores por red), `chat/tomar` (long-poll), `chat/{id}/enviado\|fallido`, `latido` |
 | Cerebro | `cerebro` | `contexto`, `propuestas` (con `continua`), `redacciones` (long-poll ≤ 25 s), `redacciones/{id}` |
 | Muse | `comandos`, `comunidad`, `observar` | `comandos`, `comandos/{id}/confirmar`, `interacciones`, `personas`, `vinculos`, `fila`, `alarmas` |
 | Cocina | `cocina` | `/v1/cocina/tomar`, `/v1/cocina/{id}/latido`, `/v1/cocina/{id}/resultado` |

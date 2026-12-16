@@ -322,7 +322,8 @@ def test_una_sub_a_media_cancion_va_justo_despues_del_comentario(p, reloj):
     m.vaciar()
     claves = [a.clave for a in m.voz.registro]
     sub = p.db.valor("SELECT id FROM tareas WHERE tipo = 'alerta'")
-    comentario = claves.index(f"t{tid}p7")
+    ultimo = p.db.valor("SELECT MAX(n) FROM pasos WHERE tarea_id = ?", (tid,))
+    comentario = claves.index(f"t{tid}p{ultimo}")
     gracias = next(i for i, c in enumerate(claves) if c.startswith(f"t{sub}"))
     assert gracias == comentario + 1, "lo siguiente al comentario es el agradecimiento"
     assert "ana" in m.voz.registro[gracias].texto
@@ -352,5 +353,6 @@ def test_si_la_cancion_se_corta_no_hay_comentario(p, reloj):
     tid = cancion_en_fila(p, reloj)
     reloj.en(reloj.ahora() + 40_000, lambda: p.app.comandos["pixela"].recibir(clave="salta", comando="saltar_cancion"))
     m.vaciar()
-    assert f"t{tid}p7" not in [a.clave for a in m.voz.registro]
+    ultimo = p.db.valor("SELECT MAX(n) FROM pasos WHERE tarea_id = ?", (tid,))
+    assert f"t{tid}p{ultimo}" not in [a.clave for a in m.voz.registro]
     assert p.db.valor("SELECT estado FROM redacciones WHERE clave LIKE ?", ("%#2",)) == "obsoleta"

@@ -31,7 +31,7 @@ from ..errores import Rechazado
 from ..personajes.biblia import normalizar
 from ..db import de_json
 from ..reloj import MINUTO, SEGUNDO
-from . import redacciones, ritmo
+from . import chat, redacciones, ritmo
 from .fila import huella
 
 if TYPE_CHECKING:
@@ -155,11 +155,13 @@ def contexto(p: "NucleoPersonaje") -> dict:
         "ritmo": ritmo.resumen(medicion, sin_mostrar=sin_mostrar,
                                continuar=ritmo.puede_continuar(p, medicion, s["id"]) if s else None),
         "redacciones": redacciones.pendientes(p),
+        "chat": chat.resumen_para_cerebro(p, s["id"] if s else None),
         "salida": {"largo_maximo": biblia.config.salida.largo_maximo,
                    "formato": {"texto": "lo que dirás en voz alta", "emocion": "una de «emociones»",
                                "tarjeta": "código de la tarjeta que aplicaste o null",
                                "atiende": "ids de los mensajes que respondes",
-                               "continua": "id de tu línea anterior si desarrollas lo mismo (ritmo.puede_continuar)"},
+                               "continua": "id de tu línea anterior si desarrollas lo mismo (ritmo.puede_continuar)",
+                               "enlace": "clave de chat.enlaces para pegar ese link en el chat al decir la línea, o null"},
                    "redaccion": {"texto": "la línea que pide «descripcion», con tus palabras y sin copiar frases; "
                                           "debe decir cada nombre de «debe_incluir»"}},
         "reglas": ("Primero escribe las «redacciones» (la voz las espera). Luego responde solo a los mensajes "
@@ -217,6 +219,8 @@ def revisar_linea(p: "NucleoPersonaje", texto: str, *, emocion: str | None, sesi
     salida = biblia.config.salida
     if _MARKDOWN.search(texto) or _EMOJI.search(texto):
         raise Rechazado("formato", "lo hablado va sin listas, markdown ni emojis")
+    if chat.URL.search(texto):
+        raise Rechazado("formato", "los links no se dicen en voz: van al chat (menciona la red y se pega solo)")
     if largo_maximo is not None and len(texto) > largo_maximo:
         raise Rechazado("larga", f"{len(texto)} caracteres; aquí se pidió algo corto (máximo {largo_maximo})")
     if len(texto) > salida.largo_maximo and emocion not in salida.largo_libre_con:
@@ -260,7 +264,8 @@ def _continuacion(p: "NucleoPersonaje", sesion_id: int, continua: int) -> dict:
 
 def proponer(p: "NucleoPersonaje", *, texto: str, clave: str, atiende: list[int] | None = None,
              ignora: list[int] | None = None, tema_id: int | None = None, emocion: str | None = None,
-             tarjeta: str | None = None, intento: int = 1, continua: int | None = None) -> int:
+             tarjeta: str | None = None, intento: int = 1, continua: int | None = None,
+             enlace: str | None = None) -> int:
     biblia = p.paquete.biblia
     atiende, ignora = list(atiende or []), list(ignora or [])
     s = p.fila.sesion_activa()
@@ -308,6 +313,13 @@ def proponer(p: "NucleoPersonaje", *, texto: str, clave: str, atiende: list[int]
 
     revisar_linea(p, texto, emocion=emocion, sesion_id=s["id"])
 
+    if enlace is not None:
+        if enlace not in p.paquete.chat.enlaces:
+            raise Rechazado("enlace_desconocido", f"«{enlace}» no está en chat.yaml")
+        libre, motivo = chat.enlace_disponible(p, enlace, s["id"])
+        if not libre:
+            raise Rechazado("enlace_reciente", f"{motivo}; no digas que lo dejas en el chat")
+
     if tarjeta is not None:
         t = biblia.tarjeta(tarjeta)
         if t is None:
@@ -328,6 +340,8 @@ def proponer(p: "NucleoPersonaje", *, texto: str, clave: str, atiende: list[int]
     payload: dict = {"atiende": atiende, "tema_id": tema_id, "emocion": emocion, "filtro": None, "tarjeta": tarjeta}
     if hilo:
         payload["hilo"] = hilo
+    if enlace:
+        payload["enlace"] = enlace
     if fallas:
         payload["fallas_estilo"] = fallas
     filtro = biblia.filtro_de(emocion)

@@ -172,6 +172,9 @@ class Conductor:
         if tipo == "detener_musica":
             self.escena.musica_detener()
             return {"musica": "detenida"} if not self.escena.musica_activa() else None
+        if tipo == "chat":
+            # El Núcleo ya lo dejó en la bandeja del chat al empezar el paso; la voz no espera el envío.
+            return {"chat": "en_bandeja"}
         raise ValueError(f"tipo de paso desconocido: {tipo}")
 
     def _ya_ocurrio(self, tid: int, paso: dict, clave: str) -> dict | None:
@@ -207,6 +210,8 @@ class Conductor:
                 if self._cerca(self.escena.volumen_actual(), float(params["nivel"])) else None
         if tipo == "detener_musica":
             return {"musica": "detenida", "recuperado": True} if not self.escena.musica_activa() else None
+        if tipo == "chat":
+            return {"chat": "en_bandeja", "recuperado": True}  # la bandeja no duplica: misma clave
         return None
 
     @staticmethod

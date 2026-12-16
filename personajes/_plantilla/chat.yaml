@@ -1,0 +1,10 @@
+# Lo que el personaje escribe en el chat del stream (opcional).
+redes: [twitch]
+formato_enlace: "{etiqueta} 💜 {url}"
+min_entre_enlaces_s: 180
+mismo_enlace_cada_min: 15
+enlaces: {}
+#  instagram:
+#    etiqueta: Mi Instagram
+#    url: https://www.instagram.com/__CUENTA__
+#    palabras: [instagram, insta]

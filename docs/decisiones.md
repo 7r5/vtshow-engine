@@ -57,7 +57,7 @@ llama `sonidero-fondo.mp3`; los tramos usan la voz de sonidera.
 ### Contradicciones encontradas
 
 1. **Quién es 7r5 — resuelta (2026-12-16).** 7r5 es el manager; al aire se le dice «manager», como a los managers de las VTubers reales. Se actualizó `canon_core.md` (con fecha) y `manager.yaml`; su cuenta de Twitch se reconoce y se registra con rol `manager`.
-2. **Saludar otra vez — pendiente.** `canon_core.md`: «a quien llega se le saluda cada vez que entra o saluda». vtshow v2 saluda una vez por sesión (los «hola» siguientes los responde el Cerebro como chat normal).
+2. **Saludar otra vez — resuelta (2026-12-16).** «El enfoque al público es cercano, aunque con las limitaciones del chat»: el primer saludo es seguro y a quien regresa se le vuelve a saludar, con tope y nunca con mucha gente (ver «Volver a saludar»).
 3. **Interrumpir — resuelta (2026-12-16).** No se corta ninguna frase ni el canto: se espera a que termine y se dice. Si estaba cantando, al terminar hace un comentario corto de la canción y en seguida dice lo urgente («¡Gracias por la sub, Pedrito!»). Se actualizó la regla en `canon_core.md`. El paso `ceder` sigue disponible para recetas que quieran soltar la voz a media receta.
 
 ## Ritmo del chat (2026-12-16)
@@ -97,6 +97,39 @@ El manager: «no tenemos que tener frases exactas… la receta debe decir
 
 **Supuestos por confirmar:** 2.5 s de espera; «corto» = 90 caracteres; la
 despedida tiene que decir la fecha del próximo stream tal cual.
+
+## Volver a saludar (2026-12-16)
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| Cuándo es un regreso | Escribe tras 20 min sin aparecer, o vuelve a saludar («hola», «ya volví») 10 min después de su último saludo | Twitch no avisa de verdad quién entra y sale; lo que se ve es cuándo escribe |
+| Tope | 3 saludos por persona por stream, contando el primero | Cercano sin ser repetitivo |
+| Con mucha gente | En ritmo concurrido no se saluda el regreso (el primer saludo sigue siendo seguro) | «Con las limitaciones del chat» |
+| Prioridad | Saludo aparte de los de llegada (grupo de regreso), prioridad 1, caduca a los 3 min | Si se le saluda 10 minutos después ya no tiene sentido |
+| Un «hola» a secas | Lo contesta el saludo y no se le pasa al Cerebro | Antes recibía saludo y además respuesta: dos veces lo mismo |
+| Una sub o bits al volver | No llevan saludo extra | El agradecimiento ya va por su nombre |
+| Palabras | El Cerebro las escribe (`saludo_regreso`), con respaldo en `frases.yaml` | Nada de frases exactas |
+
+En la simulación de 2 horas con 40 personas que escriben al azar salen unos 50
+saludos de regreso. Si en un stream real se siente mucho, se sube
+`saludos.ausencia_min` en `biblia.yaml`.
+
+## Mensajes al chat (2026-12-16)
+
+El manager: «deberías poder mandar mensajes al chat, por ejemplo dices algo de
+Instagram y pegas el link en el chat». El Director ya lo hacía (`_chat_send`,
+`LINKS_DEL_PERSONAJE`); ahora vive en `vtshow/nucleo/chat.py` con una bandeja durable.
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| Links | `personajes/pixela/chat.yaml` con los 5 del Director (Instagram, YouTube, Programa de ejemplo, Nube, linktree) y las palabras que los disparan | Son las cuentas públicas del personaje; nunca las del creador |
+| Cuándo se pega | Al terminar la frase que menciona la red; el Cerebro también puede pedirlo con `enlace` | Primero lo dice, luego aparece el link |
+| Candados | Un link cada 3 min y el mismo no antes de 15 (los del Director); el Cerebro ve en su contexto cuáles están libres | Para que no diga «se los dejo en el chat» si no se va a pegar |
+| Recetas | Pasos `chat:` y `enlace:`; la canción avisa «🎵 Sonando…» con cómo pedir una | La voz no espera el envío: queda en la bandeja |
+| Manager | Comando `mandar_al_chat` (texto o link de `chat.yaml`) | «Pon en el chat…» desde Muse |
+| Seguridad | Filtro de salida en todo; solo links de `chat.yaml` (salvo el manager); en voz nunca se dicta un link; solo con el stream al aire (lo cuida la base) | Ni datos personales ni links ajenos |
+| Envío | Lo hace la ingesta (tiene la conexión al chat): toma con lease, uno a la vez por red, 1.5 s entre mensajes, 3 reintentos y alarma; lo que no salió en 2 min caduca | Twitch corta a quien manda muy seguido; un link de hace 5 min ya no sirve |
+| Redes | Solo Twitch por ahora (`redes: [twitch]`) | Cada mensaje en YouTube gasta cuota de su API; se activa con una línea |
 
 ## Pendientes de verificar antes del primer stream real
 

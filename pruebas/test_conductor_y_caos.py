@@ -56,7 +56,11 @@ def test_cortar_a_media_cancion_regresa_a_en_vivo(p, reloj, mundo):
     assert mundo.escena.actual() == "EN VIVO"
 
 
-@pytest.mark.parametrize("n", range(1, 7))
+def numero_del_paso(p, tid, tipo):
+    return p.db.valor("SELECT MIN(n) FROM pasos WHERE tarea_id = ? AND tipo = ?", (tid, tipo))
+
+
+@pytest.mark.parametrize("n", range(1, 8))
 @pytest.mark.parametrize("momento", ["empezado", "hecho"])
 def test_caida_entre_pasos_retoma_sin_repetir(p, reloj, mundo, n, momento):
     """Se mata al Conductor en cada paso de la canción; el siguiente retoma donde quedó."""
@@ -76,9 +80,12 @@ def test_caida_entre_pasos_retoma_sin_repetir(p, reloj, mundo, n, momento):
     assert mundo.escena.actual() == "EN VIVO"
     if n > 1 or momento == "hecho":
         assert mundo.voz.veces_dicho(presentacion) == 1, "la presentación no se repite"
-    medio = f"t{tid}p3"
-    if n > 3 or (n == 3 and momento == "hecho"):
+    k = numero_del_paso(p, tid, "reproducir_medio")
+    medio = f"t{tid}p{k}"
+    if n > k or (n == k and momento == "hecho"):
         assert mundo.escena.veces_reproducido(medio) == 1, "la canción no vuelve a empezar"
+    assert p.db.valor("SELECT COUNT(*) FROM mensajes_chat WHERE tarea_id = ?", (tid,)) == 1, \
+        "el aviso del chat no se duplica"
 
 
 def test_conductor_por_http_contra_la_api(nucleo, p, reloj, mundo):

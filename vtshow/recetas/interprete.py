@@ -25,6 +25,9 @@ Pasos:
   usa el texto literal, siempre igual (para lo que tiene que ser exacto).
   `[voz: sonidera]` al final de `decir` o `improvisar` lo dice con esa
   emoción y su filtro de voz.
+- `chat: "🎵 Sonando {titulo}"` (o `chat: @frase`) escribe eso en el chat del
+  stream al llegar a ese paso; `enlace: instagram` pega un link de chat.yaml.
+  La voz no espera a que salga: el mensaje queda en la bandeja del chat.
 - `musica: pista.mp3` arranca la música de fondo en 0 % (o `al 50%`).
 - `volumen: 70% en 1s` lleva la música a ese nivel en esa duración; el paso
   queda hecho cuando el volumen real leído coincide.
@@ -49,9 +52,10 @@ from pathlib import Path
 TIPOS = {
     "decir", "improvisar", "esperar_fin_audio", "escena", "reproducir_medio", "expresion",
     "celebracion", "saludar_llegados", "pausa", "musica", "volumen", "detener_musica",
+    "chat", "enlace",
 }
 DIRECTIVAS = {"pendientes_cierre", "repetir", "ceder"}
-CON_ARGUMENTO = {"decir", "improvisar", "escena", "reproducir_medio", "expresion", "pausa", "musica", "volumen", "repetir"}
+CON_ARGUMENTO = {"decir", "improvisar", "chat", "enlace", "escena", "reproducir_medio", "expresion", "pausa", "musica", "volumen", "repetir"}
 
 _ITEM = re.compile(r"^\s*(\d+)[.)]\s+(.*?)\s*$")
 _SUBITEM = re.compile(r"^\s{2,}[-*]\s+(.*?)\s*$")
@@ -241,7 +245,15 @@ def texto_de_decir(argumento: str, frases: dict[str, list[str]], variables: dict
     return _rellenar(plantilla, variables, donde)
 
 
-def _un_paso(p: PasoReceta, *, frases, variables, semilla, escenas, donde) -> PasoDef:
+def _un_paso(p: PasoReceta, *, frases, variables, semilla, escenas, donde, enlaces=None) -> PasoDef:
+    if p.tipo == "chat":
+        texto = texto_de_decir(p.argumento or "", frases, variables, f"{semilla}:{p.linea}", donde)
+        return PasoDef("chat", texto=texto, obligatorio=p.obligatorio)
+    if p.tipo == "enlace":
+        clave = (p.argumento or "").strip()
+        if enlaces is None or clave not in enlaces:
+            raise RecetaInvalida(f"{donde}: el enlace «{clave}» no está en chat.yaml")
+        return PasoDef("chat", texto=enlaces[clave], parametros={"enlace": clave}, obligatorio=p.obligatorio)
     if p.tipo == "improvisar":
         # Se guarda como «decir» con el respaldo escrito: la redacción del Cerebro lo reemplaza si llega a tiempo.
         respaldo = texto_de_decir(p.respaldo or "", frases, variables, f"{semilla}:{p.linea}", donde)
@@ -282,7 +294,8 @@ def _un_paso(p: PasoReceta, *, frases, variables, semilla, escenas, donde) -> Pa
 
 
 def materializar(receta: Receta, *, frases: dict[str, list[str]], variables: dict, semilla: str,
-                 escenas: dict[str, str], pendientes_cierre: list[str] | None = None) -> list[PasoDef]:
+                 escenas: dict[str, str], pendientes_cierre: list[str] | None = None,
+                 enlaces: dict[str, str] | None = None) -> list[PasoDef]:
     """Resuelve la receta a pasos con texto ya escrito. Falla al encolar, nunca al aire."""
     salida: list[PasoDef] = []
     for p in receta.pasos:
@@ -303,14 +316,15 @@ def materializar(receta: Receta, *, frases: dict[str, list[str]], variables: dic
                 por_vuelta = {**variables, variable: elemento}
                 for sp in p.subpasos:
                     salida.append(_un_paso(sp, frases=frases, variables=por_vuelta, semilla=f"{semilla}:{i}",
-                                           escenas=escenas, donde=f"{receta.nombre}:{sp.linea}"))
+                                           escenas=escenas, donde=f"{receta.nombre}:{sp.linea}", enlaces=enlaces))
             continue
-        salida.append(_un_paso(p, frases=frases, variables=variables, semilla=semilla, escenas=escenas, donde=donde))
+        salida.append(_un_paso(p, frases=frases, variables=variables, semilla=semilla, escenas=escenas, donde=donde,
+                               enlaces=enlaces))
     return salida
 
 
 def validar(receta: Receta, *, frases: dict[str, list[str]], escenas: dict[str, str],
-            expresiones: list[str]) -> list[str]:
+            expresiones: list[str], enlaces: set[str] | None = None) -> list[str]:
     """Problemas que se pueden detectar sin encolar (para `vtshow validar`)."""
     problemas = []
     for p in receta.todos_los_pasos():
@@ -321,7 +335,9 @@ def validar(receta: Receta, *, frases: dict[str, list[str]], escenas: dict[str, 
             problemas.append(f"{donde}: la expresión «{p.argumento}» no está en avatar.yaml")
         if p.voz and p.voz not in expresiones:
             problemas.append(f"{donde}: la voz «{p.voz}» no es una emoción del personaje")
-        if p.tipo == "decir" and p.argumento and p.argumento.startswith("@"):
+        if p.tipo == "enlace" and p.argumento not in (enlaces or set()):
+            problemas.append(f"{donde}: el enlace «{p.argumento}» no está en chat.yaml")
+        if p.tipo in ("decir", "chat") and p.argumento and p.argumento.startswith("@"):
             if not frases.get(p.argumento[1:]):
                 problemas.append(f"{donde}: no hay frases para «{p.argumento[1:]}»")
         if p.tipo == "improvisar" and p.respaldo and p.respaldo.startswith("@"):

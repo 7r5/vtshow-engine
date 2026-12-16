@@ -247,6 +247,22 @@ def saludo_sonidero(p, args, cid):
     return {"tarea_id": tid, "tramos": len(tramos)}
 
 
+def mandar_al_chat(p, args, cid):
+    """Escribe en el chat del stream: un texto del manager, o un link de chat.yaml («enlace»)."""
+    from . import chat
+    s = _sesion(p)
+    if args.get("enlace"):
+        clave = str(args["enlace"])
+        if clave not in p.paquete.chat.enlaces:
+            raise Rechazado("enlace_desconocido", f"«{clave}» no está en chat.yaml; hay: "
+                                                  f"{', '.join(sorted(p.paquete.chat.enlaces)) or 'ninguno'}")
+        ids = chat.encolar(p, texto=p.paquete.chat.texto_enlace(clave), origen="enlace", enlace=clave,
+                           clave=f"cmd-{cid}", sesion_id=s["id"])
+    else:
+        ids = chat.encolar(p, texto=_texto(args), origen="manager", clave=f"cmd-{cid}", sesion_id=s["id"])
+    return {"mensajes": ids, "redes": p.paquete.chat.redes}
+
+
 def agregar_a_cierre(p, args, cid):
     texto = _texto(args)
     _filtrar(p, texto)
@@ -362,6 +378,7 @@ CATALOGO: dict[str, Comando] = {c.nombre: c for c in [
     Comando("saltar_cancion", "medio", "brinca esa canción", saltar_cancion),
     Comando("agregar_a_cierre", "bajo", "al despedirte di…", agregar_a_cierre),
     Comando("saludo_sonidero", "bajo", "manda un saludo sonidero para…", saludo_sonidero),
+    Comando("mandar_al_chat", "bajo", "pon en el chat…", mandar_al_chat),
     Comando("reprogramar_inicio", "medio", "retrasa el stream hasta…", reprogramar_inicio),
     Comando("poner_tema", "bajo", "hoy habla de…", poner_tema),
     Comando("quitar_tema", "bajo", "quita el tema", quitar_tema),

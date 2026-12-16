@@ -16,7 +16,7 @@ import yaml
 
 ALCANCES_POR_CLIENTE: dict[str, set[str]] = {
     "conductor": {"fila"},
-    "ingesta": {"eventos"},
+    "ingesta": {"eventos", "chat"},
     "cerebro": {"cerebro"},
     "cocina": {"cocina"},
     "muse": {"comandos", "comunidad", "observar"},

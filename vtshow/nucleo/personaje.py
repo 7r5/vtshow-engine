@@ -5,13 +5,13 @@ from pathlib import Path
 from typing import Callable
 
 from ..db import Base, migrar
-from ..errores import InvarianteRota, NoEncontrado
+from ..errores import InvarianteRota, NoEncontrado, Rechazado
 from ..personajes import Paquete
 from dataclasses import asdict
 
 from ..recetas import materializar
 from ..reloj import Reloj
-from . import redacciones, saludos
+from . import chat, redacciones, saludos
 from .comunidad import Comunidad
 from .fila import Fila
 from .filtro import FiltroSalida
@@ -34,7 +34,9 @@ class NucleoPersonaje:
             terminos_internos=[*paquete.limites.terminos_internos, *paquete.limites.afirmaciones_prohibidas],
             restricciones=self._restricciones)
         self.fila = Fila(db, reloj, self.salud,
-                         componer_saludo=lambda nombres, semilla: saludos.componer(self, nombres, semilla))
+                         componer_saludo=lambda nombres, semilla: saludos.componer(self, nombres, semilla),
+                         al_paso_chat=lambda tarea, paso: chat.paso_de_receta(self, tarea, paso),
+                         tras_decir=lambda tarea, textos, payload: chat.tras_decir(self, tarea, textos, payload))
         self._cocina_encolar = cocina_encolar
         self.app = None  # lo pone vtshow.nucleo.app.Nucleo
 
@@ -79,8 +81,9 @@ class NucleoPersonaje:
         receta = self.paquete.recetas.get(nombre)
         if receta is None:
             raise NoEncontrado("receta", f"el personaje no tiene la receta «{nombre}»")
+        enlaces = {k: self.paquete.chat.texto_enlace(k) for k in self.paquete.chat.enlaces}
         pasos = materializar(receta, frases=self.paquete.frases, variables=variables, semilla=clave,
-                             escenas=self.paquete.escenas, pendientes_cierre=pendientes)
+                             escenas=self.paquete.escenas, pendientes_cierre=pendientes, enlaces=enlaces)
         biblia = self.paquete.biblia
         filtro_de_la_tarea = None
         seguimiento = None
@@ -92,6 +95,11 @@ class NucleoPersonaje:
         for p in [*pasos, *(seguimiento or [])]:
             if p.texto and not self.filtro.permite(p.texto):
                 raise InvarianteRota("filtro_salida", f"un paso de «{nombre}» no pasa el filtro de salida")
+            if p.tipo == "chat":
+                try:
+                    chat.revisar(self, p.texto or "", origen="enlace" if p.parametros.get("enlace") else "receta")
+                except Rechazado as e:
+                    raise InvarianteRota(e.codigo, f"el paso de chat de «{nombre}»: {e.detalle}") from e
             emocion = p.parametros.get("emocion")
             if emocion:
                 if emocion not in biblia.emociones.validas:
@@ -151,6 +159,7 @@ class NucleoPersonaje:
 
     def recuperar(self) -> None:
         self.fila.recuperar()
+        chat.recuperar(self)
         self.comunidad.purgar_textos_vencidos()
 
     # ── observabilidad ────────────────────────────────────────────

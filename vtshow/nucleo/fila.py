@@ -70,12 +70,16 @@ class Avisador:
 
 class Fila:
     def __init__(self, db: Base, reloj: Reloj, salud: Salud, avisador: Avisador | None = None,
-                 componer_saludo: Callable[[list[str], int], str] | None = None):
+                 componer_saludo: Callable[[list[str], int], str] | None = None,
+                 al_paso_chat: Callable[[dict, dict], None] | None = None,
+                 tras_decir: Callable[[dict, list[str], dict], None] | None = None):
         self.db = db
         self.reloj = reloj
         self.salud = salud
         self.avisador = avisador or Avisador()
         self.componer_saludo = componer_saludo
+        self.al_paso_chat = al_paso_chat      # deja el mensaje del paso `chat` en la bandeja del chat
+        self.tras_decir = tras_decir          # links que se pegan cuando una línea ya se dijo
 
     # ── sesión e interruptores ────────────────────────────────────
 
@@ -281,6 +285,8 @@ class Fila:
                     "WHERE tarea_id = ? AND n = ?", (ahora, tarea_id, n))
                 if p["tipo"] == "saludar_llegados":
                     self._preparar_saludo_de_llegados(tarea, n)
+                if p["tipo"] == "chat" and self.al_paso_chat is not None:
+                    self.al_paso_chat(tarea, p)
                 if p["tipo"] == "decir" and p["parametros"].get("redaccion"):
                     texto = self._usar_redaccion(p["parametros"]["redaccion"], ahora)
                     if texto:
@@ -372,12 +378,17 @@ class Fila:
             self.db.ejecutar(
                 "UPDATE llegadas SET saludada_en = ? WHERE saludo_tarea_id = ? AND saludada_en IS NULL",
                 (ahora, tarea_id))
+            self.db.ejecutar(
+                "UPDATE regresos SET saludado_en = ? WHERE saludo_tarea_id = ? AND saludado_en IS NULL",
+                (ahora, tarea_id))
             if tarea["cancion_id"]:
                 self.db.ejecutar(
                     "UPDATE pedidos_cancion SET estado = 'cantada', actualizado_en = ? "
                     "WHERE cancion_id = ? AND estado = 'lista'", (ahora, tarea["cancion_id"]))
                 self.db.ejecutar("UPDATE canciones SET es_nueva = 0 WHERE id = ?", (tarea["cancion_id"],))
             payload = de_json(tarea["payload"], {})
+            if self.tras_decir is not None and dichas:
+                self.tras_decir(tarea, dichas, payload)
             for pid in payload.get("pendientes_cierre", []):
                 self.db.ejecutar("UPDATE pendientes_cierre SET estado = 'dicho' WHERE id = ?", (pid,))
             seguimiento = payload.get("seguimiento")

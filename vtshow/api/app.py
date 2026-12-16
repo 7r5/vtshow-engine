@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..errores import ErrorVtshow, NoAutenticado, SinPermiso
-from ..nucleo import cerebro, redacciones, ritmo
+from ..nucleo import cerebro, chat, redacciones, ritmo
 from ..nucleo.app import Nucleo
 from ..nucleo.eventos import Evento, procesar
 from ..nucleo.personaje import NucleoPersonaje
@@ -74,6 +74,12 @@ class PropuestaIn(BaseModel):
     tarjeta: str | None = None
     intento: int = Field(1, ge=1, le=2)
     continua: int | None = None
+    enlace: str | None = None
+
+
+class ChatTomar(Dueno):
+    red: Literal["twitch", "youtube"]
+    espera_ms: int = Field(0, ge=0, le=MAX_ESPERA_MS)
 
 
 class RedaccionIn(BaseModel):
@@ -210,6 +216,7 @@ def crear_app(nucleo: Nucleo, tokens: Tokens, *, programar_cada_s: float | None 
     fila_ = personaje_con("fila")
     eventos_ = personaje_con("eventos")
     cerebro_ = personaje_con("cerebro")
+    chat_ = personaje_con("chat")
     comandos_ = personaje_con("comandos")
     comunidad_ = personaje_con("comunidad")
     observar_ = personaje_con("observar")
@@ -271,6 +278,20 @@ def crear_app(nucleo: Nucleo, tokens: Tokens, *, programar_cada_s: float | None 
         ritmo.registrar_audiencia(p, cuerpo.red, cuerpo.espectadores, cuerpo.medido_en)
         return {"ritmo": ritmo.medir(p).modo}
 
+    @app.post(P + "/chat/tomar")
+    def chat_tomar(cuerpo: ChatTomar, p: NucleoPersonaje = Depends(chat_)):
+        if cuerpo.espera_ms:
+            return chat.tomar_esperando(p, cuerpo.dueno, cuerpo.red, cuerpo.espera_ms)
+        return chat.tomar(p, cuerpo.dueno, cuerpo.red)
+
+    @app.post(P + "/chat/{mensaje_id}/enviado")
+    def chat_enviado(mensaje_id: int, cuerpo: Dueno, p: NucleoPersonaje = Depends(chat_)):
+        return chat.enviado(p, mensaje_id, cuerpo.dueno)
+
+    @app.post(P + "/chat/{mensaje_id}/fallido")
+    def chat_fallido(mensaje_id: int, cuerpo: ConError, p: NucleoPersonaje = Depends(chat_)):
+        return chat.fallido(p, mensaje_id, cuerpo.dueno, cuerpo.error)
+
     @app.post(P + "/latido")
     def latido_componente(cuerpo: LatidoIn, slug: str, cred: Credencial = Depends(credencial)):
         if cred.cliente != cuerpo.componente or not ("*" in cred.personajes or slug in cred.personajes):
@@ -287,7 +308,8 @@ def crear_app(nucleo: Nucleo, tokens: Tokens, *, programar_cada_s: float | None 
     def propuesta(cuerpo: PropuestaIn, p: NucleoPersonaje = Depends(cerebro_)):
         tid = cerebro.proponer(p, texto=cuerpo.texto, clave=cuerpo.clave, atiende=cuerpo.atiende,
                                ignora=cuerpo.ignora, tema_id=cuerpo.tema_id, emocion=cuerpo.emocion,
-                               tarjeta=cuerpo.tarjeta, intento=cuerpo.intento, continua=cuerpo.continua)
+                               tarjeta=cuerpo.tarjeta, intento=cuerpo.intento, continua=cuerpo.continua,
+                               enlace=cuerpo.enlace)
         return {"tarea_id": tid or None}
 
     @app.get(P + "/redacciones")
