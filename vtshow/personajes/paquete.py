@@ -125,8 +125,9 @@ class LimitesYaml(BaseModel):
 
 
 class ManagerYaml(BaseModel):
-    alias_publico: str
+    alias_publico: str                  # cómo se le dice al aire
     papel: str = "manager"
+    usuarios: dict[str, str] = {}       # red → usuario, para reconocerlo en el chat
     puede_decir: list[str] = []
 
 

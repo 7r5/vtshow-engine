@@ -56,7 +56,7 @@ def test_cortar_a_media_cancion_regresa_a_en_vivo(p, reloj, mundo):
     assert mundo.escena.actual() == "EN VIVO"
 
 
-@pytest.mark.parametrize("n", range(1, 8))
+@pytest.mark.parametrize("n", range(1, 7))
 @pytest.mark.parametrize("momento", ["empezado", "hecho"])
 def test_caida_entre_pasos_retoma_sin_repetir(p, reloj, mundo, n, momento):
     """Se mata al Conductor en cada paso de la canción; el siguiente retoma donde quedó."""

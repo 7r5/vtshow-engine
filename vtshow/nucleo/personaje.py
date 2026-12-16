@@ -7,7 +7,9 @@ from typing import Callable
 from ..db import Base, migrar
 from ..errores import InvarianteRota, NoEncontrado
 from ..personajes import Paquete
-from ..recetas import materializar
+from dataclasses import asdict
+
+from ..recetas import PasoDef, materializar
 from ..reloj import Reloj
 from . import saludos
 from .comunidad import Comunidad
@@ -81,7 +83,13 @@ class NucleoPersonaje:
                              escenas=self.paquete.escenas, pendientes_cierre=pendientes)
         biblia = self.paquete.biblia
         filtro_de_la_tarea = None
-        for p in pasos:
+        seguimiento = None
+        corte = next((i for i, p in enumerate(pasos) if p.tipo == "ceder"), None)
+        if corte is not None:
+            pasos, despues = pasos[:corte], pasos[corte + 1:]
+            if despues:
+                seguimiento = despues
+        for p in [*pasos, *(seguimiento or [])]:
             if p.texto and not self.filtro.permite(p.texto):
                 raise InvarianteRota("filtro_salida", f"un paso de «{nombre}» no pasa el filtro de salida")
             emocion = p.parametros.get("emocion")
@@ -94,6 +102,9 @@ class NucleoPersonaje:
         if filtro_de_la_tarea:
             # Una receta con voz de filtro cuenta para el candado de filtros de voz.
             payload = {**(payload or {}), "filtro": filtro_de_la_tarea}
+        if seguimiento:
+            payload = {**(payload or {}), "seguimiento": {"receta": nombre,
+                                                         "pasos": [asdict(p) for p in seguimiento]}}
         return self.fila.encolar(tipo=tipo, prioridad=prioridad, origen=origen, clave=clave, receta=nombre,
                                  pasos=pasos, cancion_id=cancion_id, payload=payload, caduca_en=caduca_en,
                                  sesion_id=sesion_id)

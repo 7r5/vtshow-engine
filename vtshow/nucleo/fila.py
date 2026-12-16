@@ -23,6 +23,10 @@ from ..reloj import Reloj, SEGUNDO
 from .salud import Salud
 
 LEASE_MS = 15 * SEGUNDO
+# Lo que sigue de una receta que cedió la voz (p. ej. el comentario tras la canción):
+# va después de lo urgente que esperaba (subs, bits, donaciones), antes de saludos y canciones.
+PRIORIDAD_SEGUIMIENTO = 0
+CADUCIDAD_SEGUIMIENTO_MS = 5 * 60 * SEGUNDO
 ESTADOS_SESION_CON_VOZ = ("en_vivo", "cierre")
 ORIGENES_ORDENES = ("manager", "sistema", "alerta", "receta")
 
@@ -324,6 +328,13 @@ class Fila:
             payload = de_json(tarea["payload"], {})
             for pid in payload.get("pendientes_cierre", []):
                 self.db.ejecutar("UPDATE pendientes_cierre SET estado = 'dicho' WHERE id = ?", (pid,))
+            seguimiento = payload.get("seguimiento")
+            if seguimiento:
+                # Se encola al terminar, así lo urgente que llegó durante la tarea va primero.
+                self.encolar(tipo="seccion", prioridad=PRIORIDAD_SEGUIMIENTO, origen="receta",
+                             clave=f"{tarea['clave_idempotencia']}-sigue", receta=seguimiento["receta"],
+                             pasos=[PasoDef(**d) for d in seguimiento["pasos"]], sesion_id=tarea["sesion_id"],
+                             payload={"sigue_de": tarea_id}, caduca_en=ahora + CADUCIDAD_SEGUIMIENTO_MS)
         self.salud.latido("conductor", f"terminó {tarea_id}")
         self.avisador.notificar()
         return self.detalle(tarea_id)

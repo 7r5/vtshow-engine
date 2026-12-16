@@ -54,11 +54,11 @@ la música entra, sube al máximo en 3 s y se queda un rato; en cada tramo baja 
 y la subida tardan 1 s cada una; al final la música baja a 0 en 3 s; la pista se
 llama `sonidero-fondo.mp3`; los tramos usan la voz de sonidera.
 
-### Contradicciones encontradas (pendientes de decisión del manager)
+### Contradicciones encontradas
 
-1. **Quién es 7r5.** `canon_core.md` dice que 7r5 es su *moderador*, anónimo, y que si preguntan quién la creó desvíe; el documento de la Biblia (§3.1) dice que si preguntan por su creador o manager dice «7r5» abiertamente. La personalidad pública manda, pero no está en el repo.
-2. **Saludar otra vez.** `canon_core.md`: «a quien llega se le saluda cada vez que entra o saluda». vtshow v2 saluda una vez por sesión (los «hola» siguientes los responde el Cerebro como chat normal).
-3. **Interrumpir.** `canon_core.md`: un follow, sub o donación «detiene la frase en curso». vtshow v2 no corta a media frase: la alerta salta la fila y sale al terminar la línea en curso (unos segundos).
+1. **Quién es 7r5 — resuelta (2026-12-16).** 7r5 es el manager; al aire se le dice «manager», como a los managers de las VTubers reales. Se actualizó `canon_core.md` (con fecha) y `manager.yaml`; su cuenta de Twitch se reconoce y se registra con rol `manager`.
+2. **Saludar otra vez — pendiente.** `canon_core.md`: «a quien llega se le saluda cada vez que entra o saluda». vtshow v2 saluda una vez por sesión (los «hola» siguientes los responde el Cerebro como chat normal).
+3. **Interrumpir — resuelta (2026-12-16).** No se corta ninguna frase ni el canto: se espera a que termine y se dice. Si estaba cantando, es lo primero que dice al terminar la canción: la receta `cancion.md` cede la voz (`ceder`) antes del comentario, que va como tarea aparte. Se actualizó la regla en `canon_core.md`.
 
 ## Pendientes de verificar antes del primer stream real
 

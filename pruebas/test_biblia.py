@@ -298,3 +298,55 @@ def test_validar_detecta_modulo_sin_etiquetas(personajes_dir):
 def test_validar_exige_el_nucleo(personajes_dir):
     (personajes_dir / "pixela" / "biblia" / "canon_core.md").unlink()
     assert any("canon_core.md" in x for x in validar(personajes_dir / "pixela"))
+
+
+# ── reglas del manager (2026-12-16) ───────────────────────────────
+
+def test_al_manager_se_le_dice_manager(p, reloj):
+    en_vivo(p, reloj)
+    r = procesar(p, Evento("twitch", "chat", "m1", "tw-123", "7r5gg", texto="¿cómo vamos?"))
+    persona = p.comunidad.persona(r["persona_id"])
+    assert persona["rol"] == "manager" and persona["nombre_publico"] == "manager"
+    saludo = p.db.valor("SELECT texto FROM tareas WHERE tipo = 'saludo'")
+    assert "manager" in saludo and "7r5gg" not in saludo
+    assert cerebro.contexto(p)["mensajes"][0]["nombre"] == "manager"
+
+
+def test_una_sub_a_media_cancion_es_lo_primero_que_dice_al_terminar(p, reloj):
+    """Nada corta el canto; al terminar, lo primero es el agradecimiento, luego el comentario."""
+    from conftest import cancion_en_fila
+    m = Mundo(p, reloj)
+    en_vivo(p, reloj)
+    tid = cancion_en_fila(p, reloj, "Amor eterno")
+    reloj.en(reloj.ahora() + 60_000, lambda: procesar(p, Evento("twitch", "sub", "s9", "tw-ana", "ana")))
+    m.vaciar()
+    dichos = [a.texto for a in m.voz.registro]
+    sub = next(i for i, d in enumerate(dichos) if "gracias por la sub" in d)
+    comentario = next(i for i, d in enumerate(dichos) if "Amor eterno" in d and "quedó" in d)
+    assert sub < comentario
+    fin_del_canto = max(t for t, n in m.escena.historial if n == "EN VIVO")
+    assert m.voz.registro[sub].inicio >= fin_del_canto, "no se cortó el canto"
+    assert not any(a.cortado for a in m.voz.registro)
+    assert p.fila.detalle(tid)["estado"] == "hecha"
+
+
+def test_una_sub_no_corta_la_frase_en_curso(p, reloj):
+    m = Mundo(p, reloj)
+    en_vivo(p, reloj)
+    p.fila.encolar(tipo="linea", prioridad=5, origen="cerebro", clave="larga",
+                   texto="Esta es una frase bastante larga que Pixela está diciendo con toda calma al chat.")
+    reloj.en(reloj.ahora() + 1_500, lambda: procesar(p, Evento("twitch", "sub", "s8", "tw-ana", "ana")))
+    m.vaciar()
+    frase, *_ = m.voz.registro
+    gracias = next(a for a in m.voz.registro if "gracias por la sub" in a.texto)
+    assert not frase.cortado and gracias.inicio >= frase.fin and gracias.inicio - frase.fin < 2_000
+
+
+def test_si_la_cancion_se_corta_no_hay_comentario(p, reloj):
+    from conftest import cancion_en_fila
+    m = Mundo(p, reloj)
+    en_vivo(p, reloj)
+    cancion_en_fila(p, reloj)
+    reloj.en(reloj.ahora() + 40_000, lambda: p.app.comandos["pixela"].recibir(clave="salta", comando="saltar_cancion"))
+    m.vaciar()
+    assert p.db.valor("SELECT COUNT(*) FROM tareas WHERE json_extract(payload, '$.sigue_de') IS NOT NULL") == 0

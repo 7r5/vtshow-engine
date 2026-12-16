@@ -25,6 +25,9 @@ Pasos:
 - `repetir: tramo en tramos` repite los pasos de la lista con guiones que va
   debajo (con sangría), una vez por cada elemento de `tramos`.
 - `(opcional)` al final permite saltar el paso si no se logra.
+- `ceder` marca hasta dónde la receta retiene la voz: al llegar ahí se dice
+  primero lo urgente que esperaba (subs, bits, donaciones) y los pasos de
+  después siguen como tarea aparte. En la canción va al terminar el canto.
 - `pendientes_cierre` se expande en un `decir` por cada encargo de la despedida.
 - `saludar_llegados` dice los nombres de quienes llegaron y no tienen saludo.
 """
@@ -40,7 +43,7 @@ TIPOS = {
     "decir", "esperar_fin_audio", "escena", "reproducir_medio", "expresion",
     "celebracion", "saludar_llegados", "pausa", "musica", "volumen", "detener_musica",
 }
-DIRECTIVAS = {"pendientes_cierre", "repetir"}
+DIRECTIVAS = {"pendientes_cierre", "repetir", "ceder"}
 CON_ARGUMENTO = {"decir", "escena", "reproducir_medio", "expresion", "pausa", "musica", "volumen", "repetir"}
 
 _ITEM = re.compile(r"^\s*(\d+)[.)]\s+(.*?)\s*$")
@@ -159,6 +162,8 @@ def parsear(texto: str, nombre: str) -> Receta:
         pasos.append(paso)
         if paso.tipo == "repetir":
             subpasos[len(pasos) - 1] = []
+    if sum(1 for p in pasos if p.tipo == "ceder") > 1:
+        raise RecetaInvalida(f"{nombre}: una receta cede la voz una sola vez")
     for indice, lista in subpasos.items():
         if not lista:
             raise RecetaInvalida(f"{nombre}:{pasos[indice].linea}: «repetir» necesita pasos con guion debajo")
@@ -240,6 +245,9 @@ def materializar(receta: Receta, *, frases: dict[str, list[str]], variables: dic
         if p.tipo == "pendientes_cierre":
             for texto in pendientes_cierre or []:
                 salida.append(PasoDef("decir", texto=texto, obligatorio=False))
+            continue
+        if p.tipo == "ceder":
+            salida.append(PasoDef("ceder"))  # marcador: encolar_receta parte la receta aquí
             continue
         if p.tipo == "repetir":
             variable, lista = _REPETIR.match(p.argumento or "").groups()

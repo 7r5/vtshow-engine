@@ -44,6 +44,9 @@ def procesar(p: "NucleoPersonaje", ev: Evento) -> dict:
         return {"resultado": "ignorado"}
 
     identidad_id, persona_id = p.comunidad.identidad(ev.red, ev.usuario_id, ev.usuario, ev.nombre)
+    manager = p.paquete.manager
+    if manager.usuarios.get(ev.red, "").casefold() == ev.usuario.casefold():
+        p.comunidad.marcar_manager(persona_id, manager.alias_publico)
     sesion = p.fila.sesion_activa()
     sesion_en_vivo = sesion if sesion and sesion["estado"] in ("en_vivo", "cierre") else None
     resultado: dict = {"persona_id": persona_id}

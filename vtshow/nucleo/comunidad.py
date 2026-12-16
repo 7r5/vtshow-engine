@@ -121,6 +121,12 @@ class Comunidad:
         self.db.ejecutar("UPDATE personas SET nombre_publico = ? WHERE id = ?",
                          (nombre_publico.strip(), self.canonica(persona_id)))
 
+    def marcar_manager(self, persona_id: int, alias_publico: str) -> None:
+        """El manager se registra como tal y al aire se le dice por su alias, nunca por su usuario."""
+        self.db.ejecutar("UPDATE personas SET rol = 'manager', nombre_publico = ? WHERE id = ? "
+                         "AND (rol <> 'manager' OR nombre_publico <> ?)",
+                         (alias_publico, self.canonica(persona_id), alias_publico))
+
     def poner_rol(self, persona_id: int, rol: str) -> None:
         self.db.ejecutar("UPDATE personas SET rol = ? WHERE id = ?", (rol, self.canonica(persona_id)))
 
