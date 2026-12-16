@@ -35,6 +35,6 @@ jobs:
       - name: Salud del contenedor
         run: |
           mkdir -p tmp-datos && chmod 777 tmp-datos
-          docker run -d --name n -p 8770:8770 -v "$PWD/tmp-datos:/datos" vtshow-nucleo
+          docker run -d --name vtshow-ci -p 8770:8770 -v "$PWD/tmp-datos:/datos" vtshow-nucleo
           for i in $(seq 1 20); do curl -fs http://127.0.0.1:8770/v1/salud && exit 0; sleep 1; done
-          docker logs n; exit 1
+          docker logs vtshow-ci; exit 1
