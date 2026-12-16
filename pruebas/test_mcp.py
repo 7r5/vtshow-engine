@@ -25,6 +25,7 @@ from vtshow.mcp.servidor import HERRAMIENTAS, RUTA_MCP, crear_app_mcp
 from vtshow.nucleo import comandos
 
 from conftest import en_vivo
+from vtshow.reloj import HORA
 
 ACEPTA = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
 VERSION_ANTERIOR = "2025-06-18"
@@ -214,16 +215,16 @@ def test_el_alcance_declarado_de_cada_herramienta_es_el_de_la_api(api_app, token
 def test_riesgo_alto_espera_confirmacion_y_solo_confirmar_lo_ejecuta(mcp, p, reloj):
     cliente, t = mcp
     en_vivo(p, reloj)
-    tarea = p.fila.encolar(tipo="linea", prioridad=5, origen="cerebro", clave="a", texto="hola")
     s = Sesion(cliente, t["muse"])
-    error, cmd = s.llamar("comando", comando="vaciar_fila", texto_original="borra todo lo pendiente")
+    error, cmd = s.llamar("comando", comando="autorizar_autonomia", texto_original="autoriza 7 días")
     assert not error and cmd["estado"] == "esperando_confirmacion" and cmd["riesgo"] == "alto"
-    assert p.fila.detalle(tarea)["estado"] == "pendiente"           # nada se borró todavía
+    hasta = reloj.ahora() + HORA
+    assert not p.app.anfitrion.autorizacion_vigente("pixela", reloj.ahora(), hasta)   # nada se autorizó todavía
     error, visto = s.llamar("ver_comando", comando_id=cmd["id"])
     assert visto["estado"] == "esperando_confirmacion"
     error, hecho = s.llamar("confirmar_comando", comando_id=cmd["id"])
     assert not error and hecho["estado"] == "hecho"
-    assert p.fila.detalle(tarea)["estado"] == "cancelada"
+    assert p.app.anfitrion.autorizacion_vigente("pixela", reloj.ahora(), hasta)
 
 
 def test_confirmar_es_herramienta_destructiva_y_ver_es_de_solo_lectura(mcp):
@@ -233,7 +234,7 @@ def test_confirmar_es_herramienta_destructiva_y_ver_es_de_solo_lectura(mcp):
     assert hs["ver_fila"]["annotations"]["readOnlyHint"] is True
     assert hs["comando"]["inputSchema"]["properties"]["comando"]["enum"] == list(comandos.CATALOGO)
     assert "clave" not in hs["comando"]["inputSchema"]["required"]
-    assert "vaciar_fila (alto)" in hs["comando"]["description"]
+    assert "cortar_stream (alto)" in hs["comando"]["description"]
 
 
 def test_la_misma_clave_no_ejecuta_dos_veces(mcp, p, reloj):

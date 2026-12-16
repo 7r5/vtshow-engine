@@ -257,3 +257,13 @@ Hito 3, la voz: ElevenLabs con caché, y una voz local para probar sin keys. Có
 **Falta (no es de este hito):** que el Cerebro llame a `voz/precalentar` al aceptar una redacción para que el audio
 ya esté cuando la voz llegue a la línea (hoy se sintetiza al reproducir, ~1 s con flash); la bocina del pod
 (PulseAudio) cuando exista el hito 2: `VozReal` ya le pide el audio al Núcleo con `ClienteVoz`; solo falta su `Reproductor`.
+
+## Decisiones del manager del 2026-12-16 (respuestas a las preguntas abiertas)
+
+| Tema | Decisión | Dónde queda |
+|---|---|---|
+| `vaciar_fila` | Baja de riesgo alto a **medio**: se ejecuta y Muse avisa. Siguen en alto `olvidar_persona`, `cortar_stream` y `autorizar_autonomia` | `comandos.CATALOGO`; `test_comandos.py` |
+| Ritmo del chat | Confirmado: tranquilo con 3 mensajes/min o menos, concurrido con 10 o más | `personajes/pixela/biblia/biblia.yaml` (`ritmo`) |
+| Espera a la redacción | Confirmado: 2.5 s antes de usar el respaldo | `gracia_s` en `vtshow/personajes/biblia.py` |
+| Comentario tras la canción | Confirmado: 90 caracteres | `personajes/pixela/recetas/cancion.md` (`[largo: 90]`) |
+| Historial con el nombre real del creador | Se limpia (commits `db5fb7e` y `4212841`); reescribir el historial exige coordinar con las ramas abiertas | pendiente de forzar el push |
