@@ -21,6 +21,7 @@ from ..nucleo.eventos import Evento, procesar
 from ..nucleo.personaje import NucleoPersonaje
 from ..recetas import RecetaInvalida
 from .auth import Credencial, Tokens
+from .voz import registrar_voz
 
 MAX_ESPERA_MS = 25_000
 
@@ -504,4 +505,5 @@ def crear_app(nucleo: Nucleo, tokens: Tokens, *, programar_cada_s: float | None 
     def alarmas_anfitrion(cred: Credencial = Depends(anfitrion_con("anfitrion"))):
         return nucleo.anfitrion.salud.alarmas_abiertas()
 
+    registrar_voz(app, nucleo, personaje_con("voz"))
     return app

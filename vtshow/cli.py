@@ -9,13 +9,14 @@
     vtshow mcp --api http://127.0.0.1:8770 --puerto 8771
     vtshow respaldar --destino /mnt/respaldos/vtshow --cada-min 60
     vtshow restaurar <respaldo.db> <destino.db>
-    vtshow simular --horas 2
+    vtshow simular --horas 2 [--voz local]
     vtshow arte extraer <modelo.pngRemix> --personaje <slug>
     vtshow arte verificar --personaje <slug>
     vtshow memoria importar <MEMORIA-STREAMS.md> --personaje <slug> [--revisar]
     vtshow cerebro --api http://nucleo:8770 --personaje <slug>
     vtshow cerebro llave
     vtshow cerebro probar --personaje <slug> [--completo]
+    vtshow voz estado | decir "<texto>" | probar
 
 Las rutas por defecto salen de VTSHOW_DATOS (./datos) y VTSHOW_PERSONAJES (./personajes).
 """
@@ -153,11 +154,20 @@ def cmd_simular(args) -> int:
     from .reloj import HORA, RelojFalso
     from .simulacion import Escenario, Simulacion
     with tempfile.TemporaryDirectory() as tmp:
-        n = Nucleo(datos=Path(tmp), personajes_dir=_personajes(args), reloj=RelojFalso())
+        reloj = RelojFalso()
+        n = Nucleo(datos=Path(tmp), personajes_dir=_personajes(args), reloj=reloj)
         n.alta_personaje(args.slug)
+        voz = None
+        if args.voz == "local":     # cada línea pasa por la capa de voz (voz de pruebas, filtros y caché), sin bocina
+            from .adaptadores.voz import ReproductorFalso, VozReal
+            from .voz.proveedores import Murmullo
+            from .voz.servicio import ServicioVoz
+            voz = VozReal(ServicioVoz(Murmullo(), Path(tmp) / "voz", reloj=reloj, motivo="simulación"),
+                          ReproductorFalso(reloj), reloj)
         inicio = time.time()
         reporte = Simulacion(n, args.slug, Escenario(semilla=args.semilla, duracion_ms=int(args.horas * HORA),
-                                                     cerebro=args.cerebro)).correr()
+                                                     cerebro=args.cerebro,
+                                                     saludos_sonidero=2 if voz else 0), voz=voz).correr()
         print(json.dumps(reporte.metricas, indent=2, ensure_ascii=False, default=str))
         print(f"\n{args.horas} h simuladas en {time.time() - inicio:.1f} s")
         if reporte.problemas:
@@ -325,6 +335,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--semilla", type=int, default=7)
     s.add_argument("--cerebro", choices=["falso", "openai-falso"], default="falso",
                    help="«openai-falso» corre el Cerebro real (prompt, presupuesto, guardias) contra un OpenAI de mentiras")
+    s.add_argument("--voz", choices=["falsa", "local"], default="falsa",
+                   help="«local»: cada línea pasa por la capa de voz real (voz de pruebas, filtros y caché)")
     s.set_defaults(f=cmd_simular)
 
     arte = sub.add_parser("arte", help="arte del personaje (modelos de PNGTuber Remix)").add_subparsers(
@@ -352,6 +364,9 @@ def main(argv: list[str] | None = None) -> int:
     cer.add_argument("--token-archivo", help="archivo con el token del cliente «cerebro» (si no, VTSHOW_TOKEN_CEREBRO)")
     cer.add_argument("--completo", action="store_true", help="con `probar`: dos llamadas con la Biblia, para ver la caché")
     cer.set_defaults(f=cmd_cerebro)
+
+    from .voz.cli import registrar as registrar_voz
+    registrar_voz(sub, _datos, _personajes)
 
     args = ap.parse_args(argv)
     if args.cmd == "cerebro" and args.sub != "llave" and not args.personaje:

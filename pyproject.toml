@@ -15,6 +15,7 @@ dependencies = [
   "pyyaml>=6.0",
   "tzdata>=2024.1",
   "mcp>=2.3,<3",
+  "numpy>=1.26",
 ]
 
 [project.optional-dependencies]

@@ -241,3 +241,45 @@ que antes.
 nombres exactos de campos de salida y de uso (`cached_tokens`), qué parámetros acepta `gpt-6-luna` (`temperature`
 se manda solo si el YAML la pide), el esquema estricto con nulos y los precios. Los confirma
 `vtshow cerebro probar --completo` con la key real, antes del primer stream.
+
+## Voz (2026-12-16)
+
+Hito 3, la voz: ElevenLabs con caché, y una voz local para probar sin keys. Código en `vtshow/voz/`,
+`vtshow/adaptadores/voz.py` y `vtshow/api/voz.py`.
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| Dónde se sintetiza | En el Núcleo (rutas `voz/*`, alcance `voz` del Conductor); quien reproduce recibe el WAV ya hecho | Lo decidido en el hito 1: la caché vive en un solo lugar y el pod queda tonto |
+| Formato | ElevenLabs `pcm_22050` (mono, 16 bits, 22.05 kHz), sin decodificadores | Es lo que usa el sistema actual y no necesita ffmpeg ni pagar más |
+| Modelo | `flash` es `eleven_flash_v2_5`, con `language_code` = `es` (multilingual_v2 no lo acepta y no se manda) | Es el modelo que hoy transmite |
+| Voz por defecto | Sin key de ElevenLabs, sin el id de la voz o con `VTSHOW_VOZ=local`: voz local de pruebas (`espeak-ng` si está, si no un murmullo). Nunca sale a la red | Lo pidió el manager para probar en local sin keys |
+| Que se note | La voz de pruebas viaja marcada (`de_pruebas`): cabecera, `voz estado`, y una alarma `aviso` `voz_de_pruebas` la primera vez que suena en el Núcleo | Que no se transmita con la voz chafa sin saberlo |
+| Dónde viven los secretos | `datos/secretos/elevenlabs.yaml` (`api_key`) o `ELEVENLABS_API_KEY`; el id de la voz en `datos/secretos/<slug>.yaml` (`voz.secreto_voz_id`) | La key es de la cuenta y la voz es del personaje; ninguna entra al repo y `validar` lo revisa |
+| Caché | Dos niveles: «limpio» (lo que entrega el proveedor, lo único que cuesta) y «fx» (esa voz con su filtro). Clave = SHA-256 de proveedor+voz+modelo+texto (y filtro, parámetros y `FX_VERSION`) | Lo ya dicho no se paga dos veces y reajustar un filtro cuesta cero, como en el reproductor de siempre |
+| Caché sin sorpresas | `.wav` + `.json` con SHA-256 y largo; se escribe en archivo temporal y se renombra, el `.json` va al final; lo que no coincide se borra y se pide de nuevo; no guarda el texto; `podar()` borra primero lo que se rehace gratis | Un audio cortado en disco sonaría cortado al aire; en la caché hay nombres de fans |
+| Nada se corta | El proveedor se acepta solo si el audio dura al menos 30 ms por letra y no es silencio (si no, se reintenta); `ClienteVoz` exige que el SHA-256 y la duración que manda el servidor coincidan; `estado()` dice «terminado» hasta el último milisegundo; solo `detener()` interrumpe, y solo lo llama el Conductor al interrumpir una tarea | Regla del manager: ninguna frase ni canto se corta |
+| Una vez por clave | `VozReal.reproducir` no vuelve a empezar una clave que ya suena o ya sonó | Un Conductor que se reinicia pregunta primero (`estado`) y nunca repite una frase |
+| Si ElevenLabs falla | 3 intentos (0.5 s y 1.5 s de espera) para 429, 5xx y red caída; sin reintento para key rechazada o petición inválida. Si no se logra, la línea falla con su código (`voz_proveedor_caido`…) y el Conductor la reintenta o la falla con alarma. **No** se rellena con la voz local | Una voz robótica entre frases de Pixela es peor que reportar el fallo |
+| Voz sonidera | `grave_eco` con los parámetros de `emociones.yaml` tal cual: remuestreo a 0.40 y vuelta a la duración original (tono grave a velocidad normal), eco de 0.08 y 0.03, ganancia 1.9 recortada a ±31000. Orden: tono, eco, ganancia | Es la voz aprobada el 2026-12-12; el orden y el recorte son los del reproductor de siempre |
+| Volver a la duración | Se alinea la onda de cada ventana con la anterior (WSOLA). El reproductor de siempre traslapaba ventanas sin alinear | Sin alinear, las ventanas se restan entre sí y el 0.40 se deshace (medido: 66 Hz en vez de 80 Hz) |
+| Cola del eco | El audio dura la frase más el último retardo de eco; no se recorta | Ninguna frase se corta, tampoco su eco |
+| Filtros de la Biblia | `grave_eco`, `aguda` (sorpresa, 1.16) y `robotico` (cibernética); un filtro o parámetro que no existe es un error de `vtshow validar` y de la API (422) | Un «tonos» mal escrito dejaría la voz sin su filtro aprobado y nadie lo notaría |
+| Pronunciaciones | `voz.pronunciaciones` en `personaje.yaml` (palabra entera, sin mayúsculas) se aplica antes de sintetizar y entra en la clave de la caché | El reproductor de siempre tenía su filtro de pronunciación; hoy el paquete no trae ninguna |
+| Conductor | Si la voz no puede, una línea simple falla con «la voz no pudo decir la línea: <código>»; un paso de receta se reintenta y, si no, falla con alarma y regresa a EN VIVO | Nunca «sigue como si nada» |
+| Simulación | `vtshow simular --voz local` pasa cada línea por la capa de voz real (con la voz de pruebas) y revisa que nada se cortó, que cada audio sonó lo que dura y que los filtros son los del personaje | Es la prueba de que el conjunto funciona, no solo cada pieza |
+
+**Supuestos por confirmar:**
+
+1. **Retardos del eco.** El manager aprobó las ganancias 0.08/0.03; los retardos no estaban escritos. Se usan
+   250 y 500 ms (la cola de 0.5 s que midió el reproductor de siempre). Se cambian en `emociones.yaml` con
+   `eco_retardos_ms` sin tocar código.
+2. **El filtro `robotico`** no tenía definición: es una modulación de 50 Hz mezclada al 60 %, inventada. Afinarla a oído.
+3. **Fallar antes que degradar.** Si ElevenLabs cae, la línea falla y no suena la voz local. Si el manager prefiere
+   que suene la local (mejor algo que nada), es un cambio de una línea en `api/voz.py`.
+4. **30 ms por letra** como piso de un audio completo (una voz normal dice unas 60). Si una voz muy rápida lo
+   dispara, se baja en `proveedores.MS_MINIMOS_POR_LETRA`.
+5. **Voz local `es-419`** de `espeak-ng` para `es-MX`.
+
+**Falta (no es de este hito):** que el Cerebro llame a `voz/precalentar` al aceptar una redacción para que el audio
+ya esté cuando la voz llegue a la línea (hoy se sintetiza al reproducir, ~1 s con flash); la bocina del pod
+(PulseAudio) cuando exista el hito 2: `VozReal` ya le pide el audio al Núcleo con `ClienteVoz`; solo falta su `Reproductor`.
