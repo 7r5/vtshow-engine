@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from avatar_mundo import escribir_wav, lanzar, playwright_iniciado, preparar_arte, servidor_vivo
+from avatar_mundo import envolvente_de, escribir_wav, lanzar, playwright_iniciado, preparar_arte, servidor_vivo
 from test_avatar_navegador import esperar
 from vtshow.adaptadores.falsos import EscenaFalsa, VozFalsa
 from vtshow.avatar.cliente import AvatarWeb
@@ -94,7 +94,7 @@ def pagina_limpia(mundo):
     esperar(lambda: (mundo["web"].estado_completo() or {}).get("t_ms", 0) >= desde and mundo["web"].estado_completo()["listo"], 15)
 
 
-def cantar_con_conductor(mundo, *, espera_escena_ms=5000):
+def cantar_con_conductor(mundo, *, espera_escena_ms=5000, con_envolvente=False):
     pagina_limpia(mundo)
     p = nucleo_real(mundo["base"], mundo)
     p.paquete.recetas["cancion"] = parsear("# Canción\n\n1. escena: CANTO\n2. cantar\n3. escena: EN_VIVO\n", "cancion")
@@ -106,7 +106,9 @@ def cantar_con_conductor(mundo, *, espera_escena_ms=5000):
              {"inicio_ms": 7000, "fin_ms": 8800, "texto": "tercera línea"}]
     pedidos.cancion_lista(p, cid, archivo_ref="canciones/mezcla.wav", sha256=mundo["hashes"]["mezcla"], duracion_ms=DURACION_MS,
                           bpm=120.0, desfase_ms=100, guia_ref="canciones/guia.wav", guia_sha256=mundo["hashes"]["guia"],
-                          genero="ranchera", letra=letra)
+                          genero="ranchera", letra=letra,
+                          # la cocina entrega la envolvente de la boca (y la guía, que solo es de respaldo)
+                          boca=envolvente_de([(1.0, 2.0, 200), (3.0, 4.5, 200), (6.0, 7.0, 200)], DURACION_MS / 1000) if con_envolvente else None)
     tid = p.db.valor("SELECT id FROM tareas WHERE cancion_id = ?", (cid,))
     reloj = p.reloj
     escena = EscenaConAvatarWeb(mundo["web"], reloj, inicial=p.paquete.escenas["EN_VIVO"], avatar=mundo["web"])
@@ -118,14 +120,16 @@ def cantar_con_conductor(mundo, *, espera_escena_ms=5000):
     return p, tid, escena
 
 
-def test_el_conductor_canta_una_cancion_entera_en_el_avatar_web_y_la_verifica(mundo):
-    p, tid, escena = cantar_con_conductor(mundo)
+@pytest.mark.parametrize("con_envolvente", [True, False], ids=["boca por la envolvente de la cocina", "boca por la guía de respaldo"])
+def test_el_conductor_canta_una_cancion_entera_en_el_avatar_web_y_la_verifica(mundo, con_envolvente):
+    p, tid, escena = cantar_con_conductor(mundo, con_envolvente=con_envolvente)
     assert p.fila.detalle(tid)["estado"] == "hecha"
     paso = p.db.uno("SELECT * FROM pasos WHERE tarea_id = ? AND tipo = 'cantar'", (tid,))
     ev = json.loads(paso["verificacion"])
     plan = json.loads(paso["parametros"])["plan"]
     assert ev["canto"] == "terminado" and ev["guia_al_aire"] is False and ev["expresion_final"] == "feliz"
     assert ev["lineas_mostradas"] == ev["lineas_de_letra"] == 3, "cada línea de la letra salió en pantalla (leído de la página)"
+    assert plan["boca_por"] == ("envolvente" if con_envolvente else "guia") and bool(plan["boca"]) is con_envolvente
     assert len(plan["expresiones"]) == 3 and [e["desde_ms"] for e in plan["expresiones"]] == [0, 3000, 6000], "caras cada 3 s (el 14 s del show, acortado)"
     assert all(e["expresion"] in {"charro sentida", "charro alegre", "texana ranchera", "charro grito"} for e in plan["expresiones"])
 
@@ -136,7 +140,7 @@ def test_el_conductor_canta_una_cancion_entera_en_el_avatar_web_y_la_verifica(mu
     assert [x["cara"] for x in visto["caras"]] == [e["expresion"] for e in plan["expresiones"]]
     assert visto["retraso_cara_max_ms"] < 150
     assert visto["lineas"] == [1, 2, 3]
-    assert [x["abierta"] for x in visto["boca"]] == [True, False] * 3, "la boca siguió a la voz guía"
+    assert [x["abierta"] for x in visto["boca"]] == [True, False] * 3, "la boca siguió a la voz"
     assert web.actual() == "feliz" and web.canto_limpio() and escena.actual() == "EN VIVO"
     assert f["pagina"]["errores"] == []
     avisos = [a["mensaje"] for a in map(dict, p.db.todos("SELECT mensaje FROM alarmas"))]

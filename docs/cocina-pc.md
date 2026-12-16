@@ -1,0 +1,136 @@
+# La cocina en la PC
+
+El adaptador (`vtshow cocina servir`) es el lado de la PC de la cocina de canciones. **Envuelve** a
+`cocina_completa.py` (no la reemplaza ni la importa): le toma trabajos a la API, la corre una a la vez,
+la vigila y, antes de reportar «lista», verifica lo que entregó.
+
+```text
+API (NAS)  ──tomar──▶  adaptador  ──▶  cocina_completa.py  (yt-dlp → Demucs → RVC → mezcla → BPM → letra)
+   ▲                      │ latidos (mientras la cocina avanza)
+   └──── resultado ◀──────┘ solo con la entrega verificada
+```
+
+## Qué hace, en orden
+
+1. **Una a la vez, en la PC.** Antes de tomar nada: candado del sistema (en Windows, el mismo mutex del lanzador
+   viejo `cocina_job.ps1`, para cuidarse entre sí) y nadie más cocinando (busca `cocina_completa.py`,
+   `producir_pc.py`, `producir_cancion.py` vivos). Si no puede verificarlo, no toma nada.
+2. **Toma el trabajo** (`POST /v1/cocina/tomar`: trae título, artista y link).
+3. **La fuente verificada.** Con link: solo YouTube, un video suelto, que no sea en vivo y que dure entre 45 s y
+   12 min; se normaliza a `watch?v=<id>`. Sin link: busca y elige solo una subida claramente oficial (todo el
+   título, canal del artista / «- Topic» / VEVO / «oficial», sin cover, karaoke, remix, en vivo…). Si no hay una,
+   reporta `no_encontrada` y Pixela le pide el link a esa persona. Si YouTube no responde es una **falla**, no
+   «no encontrada».
+4. **Cocina** con `cocina_completa.py <n> <link>`, con su salida a un archivo. El número de cocina es
+   `base_id + trabajo` (1000+): no pisa las carpetas `cancion-1…99` del sistema anterior. La cocina reutiliza lo
+   que ya haya en `trabajo\cancion-<n>\` (audio, pedazos): el adaptador deja ahí una marca con el video y solo lo
+   reutiliza si es el mismo (un reintento); si es de otro, aparta la carpeta (`cancion-<n>.apartada-<hora>`) en
+   lugar de cocinar el audio de otra canción.
+5. **Late solo mientras la cocina avanza** (CPU de todo su árbol, salida nueva o archivos nuevos). Si no avanza
+   `sin_progreso_s`, **deja de latir**: el Núcleo la marca «atorada» con alarma crítica y nadie más cocina. No la
+   mata ni la reintenta: decide el manager (`destrabar_cocina`). Mientras está atorada pregunta (sin latir) si el
+   manager ya decidió: si descartó o regresó el trabajo, detiene la cocina; si la cocina vuelve a avanzar, vuelve
+   a latir y sigue.
+6. **Entrega verificada** (si algo falla, no hay «lista»):
+   - mezcla: `canciones\cancion-<n>-completa.mp3` y `canciones-con-nombre\<n> - <Título> (completa).mp3`, el
+     **mismo SHA-256** leído de nuevo del disco (y el de la mezcla original, si existe);
+   - voz guía: copiada a `canciones\cancion-<n>-guia.wav`, con su SHA-256 verificado;
+   - **boca**: la voz guía se mide **una vez** (nivel cada 20 ms, 0–255) y esa envolvente viaja con la canción
+     (ver «La boca y el reloj» abajo);
+   - letra: de **segundos a milisegundos**, ordenada y recortada a la duración de la canción (máx. 400 líneas de
+     200 caracteres);
+   - BPM (40–250), duración, y el **género** (ver «El género» abajo).
+   Lo que falte se entrega con **avisos** (sin guía, sin BPM, sin letra, sin envolvente…) que llegan al manager
+   como alarma.
+7. **Si el adaptador se reinicia** con una cocina viva, la retoma (diario + pid y hora de inicio); si ya
+   terminó, entrega lo que dejó; si el Núcleo ya no la tiene como suya, la detiene.
+
+## Instalar y probar (la primera vez)
+
+En el NAS: `vtshow token nuevo --cliente cocina --nota "PC de la cocina"` (se muestra una sola vez).
+
+En la PC:
+
+```powershell
+git clone https://github.com/7r5/vtshow-v2 ; cd vtshow-v2
+pip install -e ".[pc]"
+setx VTSHOW_TOKEN_COCINA "vts_…"            # una vez; abre una terminal nueva
+copy despliegue\cocina-pc.ejemplo.yaml C:\LunikaTV\vtshow\cocina-pc.yaml     # y ajusta lo que cambie
+vtshow cocina revisar --config C:\LunikaTV\vtshow\cocina-pc.yaml --buscar "Amor eterno" --artista "Rocío Dúrcal"
+```
+
+`revisar` comprueba rutas y permisos, `yt-dlp` y `ffprobe`, el candado, que no haya cocinas vivas, que la API
+reconozca el token con alcance de cocina y, con `--buscar`, qué versión elegiría (la ves tú antes de cocinar).
+
+**Prueba completa sin el NAS** (la primera, y la que sirve para afinar la búsqueda y la guía): cocina UNA canción
+de verdad —la cocina real de tu PC, ~15–20 min— con un Núcleo efímero en una carpeta temporal:
+
+```powershell
+vtshow cocina probar --config C:\LunikaTV\vtshow\cocina-pc.yaml --titulo "Amor eterno" --artista "Rocío Dúrcal"
+# o con un link:  --link https://www.youtube.com/watch?v=…
+```
+
+Al final imprime lo que quedó: estado, número de cocina, SHA-256 de la mezcla, duración, BPM, guía, las primeras
+líneas de la letra **ya en milisegundos**, los avisos del plan de canto y los nombres de las dos copias. Las copias
+(`canciones\` y `canciones-con-nombre\`), la guía y la letra se quedan en la PC; la base de la prueba se tira.
+
+**Con el Núcleo de verdad** (cuando el NAS ya tenga el token): pide la canción como manager (`comando` por Muse) y
+en la PC
+
+```powershell
+vtshow cocina servir --config C:\LunikaTV\vtshow\cocina-pc.yaml --una-vez     # espera un trabajo, lo cocina y sale
+```
+
+Sin `--una-vez` se queda sirviendo (ponlo como tarea programada al iniciar sesión, en la misma sesión donde
+corre OBS, para compartir el mutex). Si lo detienes (Ctrl+C) con una cocina en marcha, esa cocina sigue viva y la
+retoma al volver a arrancar.
+
+## La boca y el reloj
+
+Antes la boca seguía la voz guía **tocada aparte** de la mezcla. Dos reproducciones que arrancan con latencias
+distintas se desfasan, y eso se tapaba a oído con un adelanto fijo (`guia_adelanto_ms: 630`, el «−0.63 s»).
+
+Ahora el adaptador mide la guía una sola vez, al cocinar, y la entrega como `boca` (`paso_ms` 20 + un byte de nivel
+por paso, en base64; 3 minutos son 9 000 bytes). La mezcla se arma poniendo instrumental y voz a partir del
+segundo 0, así que la línea de tiempo de la guía **es** la de la mezcla: la escena lee el nivel con el cursor de
+la mezcla (`plan.boca`, `plan.boca_adelanto_ms`) y no hay segunda reproducción que se desfase. La guía se queda
+como respaldo y para las canciones viejas que no traen envolvente (esas siguen con `guia_adelanto_ms`).
+
+- Solo WAV de 16 bits (lo que escribe la cocina). Si la guía es ilegible, está en silencio o no dura lo mismo
+  que la mezcla (±2 s), la canción se entrega igual **sin** envolvente y con un aviso.
+- El Núcleo vuelve a comprobar que la envolvente dure lo que la canción; si no cuadra la descarta y avisa.
+- `boca_adelanto_ms` (en `canto.yaml`, 0 por defecto) es el único ajuste fino que queda: por ejemplo el retardo
+  del códec MP3 (~25 ms). Se calibra escuchando, no por decreto.
+- Lo que el «−0.63 s» compensaba además de la latencia (la boca abre por umbral y los ataques cruzan tarde) ahora
+  es cosa de la escena: cuánto abre la boca para cada nivel.
+
+## El género
+
+La cocina no lo mide: lo **busca** (`genero_por_internet: true`). Con título **y artista**, pregunta a MusicBrainz
+(`musicbrainz.org/ws/2`, sin llave): busca la grabación, y solo si **coincide** (puntaje ≥ 90, todas las palabras
+del título, mismo artista) pide sus géneros y etiquetas, y los del artista. Una petición por segundo, con un
+`User-Agent` propio (`contacto` en la configuración es opcional y es lo único que se agrega ahí).
+
+- La PC solo **reporta etiquetas con sus votos**; el Núcleo elige la primera que tiene rotación propia en el
+  personaje (`canto.yaml`: `rotacion` y `alias_genero`): las de la canción antes que las del artista, y dentro de
+  eso las de más votos. Si ninguna sirve no se inventa: queda «pendiente de género» y el aviso dice qué etiquetas
+  vio, para que el manager decida con `genero_cancion`.
+- **El género del manager siempre gana**: si lo puso antes de cocinar ni se busca; si lo pone mientras se cocina o
+  después, lo de internet no lo pisa (`genero_fuente`: `manager` / `internet` / `cocina`).
+- Sin artista, o si MusicBrainz no responde o no encuentra la canción con certeza, no se estorba la entrega: la
+  canción llega con un aviso de «género sin averiguar».
+- `vtshow cocina revisar --buscar … --artista …` también prueba esta consulta; `vtshow cocina probar` imprime el
+  género y su fuente.
+
+## Supuestos
+
+Confirmados por el manager (2026-12-16): la voz guía es la voz **convertida y nivelada** de la cocina (`guia` en
+la configuración), no el `vocals.wav` de Demucs; el género se averigua por una API/internet; el desfase de la boca
+se arregla de raíz (arriba), no con un número fijo.
+
+Por confirmar:
+
+- **Búsqueda sin link.** Heurística conservadora (ver arriba); se afina con los primeros pedidos reales.
+- **MusicBrainz.** Las respuestas están probadas con la forma documentada de la API; contra el servicio real se
+  verifica en la primera `revisar --buscar`.
+- **Números:** 15 s entre latidos (el Núcleo da 60), 15 min sin avance para dejar de latir, 45 s–12 min de duración.

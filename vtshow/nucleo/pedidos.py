@@ -264,8 +264,10 @@ def desde_manager(p: "NucleoPersonaje", *, titulo: str, artista: str | None, url
 def cancion_lista(p: "NucleoPersonaje", cancion_id: int, *, archivo_ref: str, sha256: str, duracion_ms: int,
                   bpm: float | None = None, desfase_ms: int | None = None, guia_ref: str | None = None,
                   guia_sha256: str | None = None, genero: str | None = None, tramos: list[dict] | None = None,
-                  letra: list[dict] | None = None) -> int | None:
-    """La cocina entregó: mezcla (al aire), voz guía (solo para la boca), género, tramos y letra con tiempos."""
+                  letra: list[dict] | None = None, boca: dict | None = None,
+                  genero_fuente: str = "cocina") -> int | None:
+    """La cocina entregó: mezcla (al aire), voz guía y envolvente de la boca (solo mueven la boca), género,
+    tramos y letra con tiempos. El género que puso el manager no se pisa nunca."""
     from . import canto
     ahora = p.reloj.ahora()
     with p.db.tx():
@@ -275,9 +277,15 @@ def cancion_lista(p: "NucleoPersonaje", cancion_id: int, *, archivo_ref: str, sh
         if c["estado"] != "lista":
             p.db.ejecutar(
                 "UPDATE canciones SET estado = 'lista', archivo_ref = ?, sha256 = ?, duracion_ms = ?, bpm = ?, "
-                "desfase_ms = ?, guia_ref = ?, guia_sha256 = ?, genero = ?, tramos = ?, lista_en = ? WHERE id = ?",
-                (archivo_ref, sha256, duracion_ms, bpm, desfase_ms, guia_ref, guia_sha256, genero,
-                 a_json(tramos) if tramos else None, ahora, cancion_id))
+                "desfase_ms = ?, guia_ref = ?, guia_sha256 = ?, boca = ?, "
+                "genero = CASE WHEN genero_fuente = 'manager' THEN genero ELSE COALESCE(?, genero) END, "
+                "genero_fuente = CASE WHEN genero_fuente = 'manager' THEN genero_fuente "
+                "WHEN ? IS NOT NULL THEN ? ELSE genero_fuente END, "
+                "tramos = CASE WHEN genero_fuente = 'manager' OR ? IS NULL THEN tramos ELSE ? END, "
+                "lista_en = ? WHERE id = ?",
+                (archivo_ref, sha256, duracion_ms, bpm, desfase_ms, guia_ref, guia_sha256,
+                 a_json(boca) if boca else None, genero, genero, genero_fuente,
+                 a_json(tramos) if tramos else None, a_json(tramos) if tramos else None, ahora, cancion_id))
             if letra:
                 canto.guardar_letra(p, cancion_id, letra)
             p.db.ejecutar("UPDATE pedidos_cancion SET estado = 'lista', actualizado_en = ? "

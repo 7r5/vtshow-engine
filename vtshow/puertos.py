@@ -73,11 +73,14 @@ class Escena(Protocol):
     # Canto: la canción como interpretación (ver vtshow/nucleo/canto.py). La escena ejecuta el
     # plan contra el reloj del audio; el Conductor lo vigila con lo que la escena reporta.
     def cantar(self, clave: str, plan: dict) -> None:
-        """Empieza la canción del plan: mezcla al aire, voz guía SOLO para la boca, letra, expresiones y balanceo."""
+        """Empieza la canción del plan: mezcla al aire, boca, letra, expresiones y balanceo. La boca sigue la
+        envolvente del plan (`boca`) con el cursor de la MISMA mezcla: no hay segunda reproducción que se desfase.
+        Solo si el plan no la trae (`boca_por` «guia») se toca la voz guía aparte, que nunca sale al aire."""
 
     def canto_estado(self, clave: str) -> dict:
         """Leído del estado real: {estado: reproduciendo|terminado|desconocido, cursor_ms, linea (n en pantalla
-        o None), expresion, guia_al_aire (bool), deriva_ms (desfase del balanceo contra el ritmo)}."""
+        o None), expresion, boca (nivel 0–255 de la envolvente, o None), guia_al_aire (bool), deriva_ms (desfase del
+        balanceo contra el ritmo)}."""
 
     def canto_cerrar(self, expresion_final: str | None) -> None:
         """Quita la letra, apaga la voz guía y regresa el avatar a su lugar (con `expresion_final` si viene)."""
