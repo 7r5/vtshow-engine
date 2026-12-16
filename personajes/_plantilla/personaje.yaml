@@ -9,4 +9,6 @@ horarios: []
 voz:
   proveedor: elevenlabs
   modelo: flash
-  secreto_voz_id: elevenlabs_voz_id
+  secreto_voz_id: elevenlabs_voz_id      # el id de la voz va en datos/secretos/<slug>.yaml; sin él suena la voz de pruebas
+  # pronunciaciones:                     # como está escrito → como se dice (palabra entera)
+  #   "VTuber": "ví tiúber"

@@ -20,12 +20,15 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
 from pathlib import Path
+from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from ..errores import Rechazado
 from ..recetas import Receta, RecetaInvalida, cargar as cargar_receta, validar as validar_receta, variables_de
+from ..voz import filtros as _filtros_de_voz
 from . import biblia as _biblia
 from .biblia import Biblia
 
@@ -89,9 +92,10 @@ class Horario(BaseModel):
 
 
 class Voz(BaseModel):
-    proveedor: str = "elevenlabs"
+    proveedor: Literal["elevenlabs", "local"] = "elevenlabs"   # sin key de ElevenLabs suena la local de pruebas
     modelo: str | None = None
     secreto_voz_id: str = Field(description="Nombre de la clave en el archivo de secretos")
+    pronunciaciones: dict[str, str] = {}      # «como está escrito» → «como se dice»; se aplica antes de sintetizar
 
 
 class PersonajeYaml(BaseModel):
@@ -435,6 +439,12 @@ def validar(ruta: Path) -> list[str]:
 
     if paquete.slug != ruta.name:
         problemas.append(f"el slug «{paquete.slug}» no coincide con la carpeta «{ruta.name}»")
+
+    for emocion, f in paquete.biblia.emociones.filtros_de_voz.items():
+        try:
+            _filtros_de_voz.revisar(f.filtro, f.parametros)
+        except Rechazado as e:
+            problemas.append(f"biblia/emociones.yaml: el filtro de voz de «{emocion}»: {e.detalle}")
 
     faltan = ESCENAS_REQUERIDAS - paquete.escenas.keys()
     if faltan:

@@ -15,6 +15,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from .adaptadores.falsos import AvatarFalso, EscenaFalsa, LLMFalso, VozFalsa
+from .adaptadores.voz import VozReal
 from .conductor import ClienteLocal, Conductor
 from .db import de_json
 from .errores import Rechazado
@@ -37,6 +38,7 @@ class Escenario:
     cocina_ms: int = 4 * MINUTO
     duracion_cancion_ms: int = 3 * MINUTO
     canario: str | None = None
+    saludos_sonidero: int = 0            # cada uno: anuncio con su voz y dos tramos con la voz de sonidera
     ingesta_cae_en_ms: int | None = None
     encargos_cierre: list[str] = field(default_factory=list)
     cerebro_caido: bool = False          # sin Cerebro, todo sale con frases de respaldo
@@ -54,7 +56,8 @@ class Reporte:
 
 
 class Simulacion:
-    def __init__(self, nucleo: Nucleo, slug: str, escenario: Escenario | None = None, llm: LLMFalso | None = None):
+    def __init__(self, nucleo: Nucleo, slug: str, escenario: Escenario | None = None, llm: LLMFalso | None = None,
+                 voz=None):
         if not isinstance(nucleo.reloj, RelojFalso):
             raise TypeError("la simulación necesita un RelojFalso")
         self.n = nucleo
@@ -64,7 +67,7 @@ class Simulacion:
         self.llm = llm or LLMFalso()
         self.azar = random.Random(self.e.semilla)
         escenas = self.p.paquete.escenas
-        self.voz = VozFalsa(self.reloj)
+        self.voz = voz or VozFalsa(self.reloj)     # con `VozReal`, cada línea pasa por la capa de voz de verdad
         self.avatar = AvatarFalso()
         self.escena = EscenaFalsa(self.reloj, inicial=escenas["ESPERA"],
                                   duracion_por_defecto_ms=self.e.duracion_cancion_ms, avatar=self.avatar)
@@ -98,6 +101,8 @@ class Simulacion:
         if self.e.ingesta_cae_en_ms is not None:
             self.reloj.en(self.inicio + self.e.ingesta_cae_en_ms, self._tumbar_ingesta)
         self._programar_chat()
+        for i in range(self.e.saludos_sonidero):
+            self.reloj.en(self.inicio + (20 + 25 * i) * MINUTO, lambda i=i: self._sonidero(i))
         for i, texto in enumerate(self.e.encargos_cierre):
             self.reloj.en(self.inicio + 5 * MINUTO + i, lambda t=texto, i=i: self._encargo(t, i))
 
@@ -169,6 +174,12 @@ class Simulacion:
     def _encargo(self, texto: str, i: int) -> None:
         self.n.comandos[self.p.slug].recibir(clave=f"encargo-{i}", comando="agregar_a_cierre",
                                             args={"texto": texto, "tipo": "felicitar"})
+
+    TRAMOS_SONIDERO = ["Saludos para toda la familia de la colonia.", "Y un abrazo para el que nos escucha."]
+
+    def _sonidero(self, i: int) -> None:
+        self.n.comandos[self.p.slug].recibir(clave=f"sonidero-{i}", comando="saludo_sonidero",
+                                            args={"para": "toda la banda", "texto": "\n\n".join(self.TRAMOS_SONIDERO)})
 
     def _latido_ingesta(self):
         if not self._ingesta_viva:
@@ -274,6 +285,40 @@ class Simulacion:
 
     # ── correr y medir ────────────────────────────────────────────
 
+    def _revisar_voz(self, problemas: list[str], hechas: list[dict]) -> dict | None:
+        """Con la voz de verdad: cada línea con su audio, entero, y los filtros con los parámetros del personaje."""
+        if not isinstance(self.voz, VozReal):
+            return None
+        dichas = self.voz.registro
+        cortadas = [d for d in dichas if d.cortado]
+        if cortadas:
+            problemas.append(f"se cortaron {len(cortadas)} frases a media voz: {cortadas[0].texto[:40]!r}")
+        sonadas = self.voz.reproductor.sonadas() if hasattr(self.voz.reproductor, "sonadas") else []
+        incompletas = [s for s in sonadas if not s[3] and s[2] - s[1] != s[4].duracion_ms]
+        if incompletas:
+            problemas.append(f"{len(incompletas)} frases no sonaron lo que dura su audio")
+        if any(s[3] for s in sonadas) and not cortadas:
+            problemas.append("la bocina cortó una frase que la voz no dio por cortada")
+        biblia = self.p.paquete.biblia
+        permitidos = {(f.filtro, str(sorted(f.parametros.items()))) for f in biblia.emociones.filtros_de_voz.values()}
+        ajenos = [d for d in dichas if d.filtro and (d.filtro, str(sorted((d.filtro_parametros or {}).items()))) not in permitidos]
+        if ajenos:
+            problemas.append(f"{len(ajenos)} frases sonaron con un filtro que no es el del personaje")
+        sin_audio = [d for d in dichas if d.dicho is None or d.dicho.duracion_ms <= 0]
+        if sin_audio:
+            problemas.append(f"{len(sin_audio)} frases sin audio")
+        sonideros = [d for d in dichas if d.filtro == "grave_eco"]
+        if len(sonideros) != len(self.TRAMOS_SONIDERO) * self.e.saludos_sonidero:
+            problemas.append(f"hubo {len(sonideros)} tramos de sonidero con su voz; se esperaban "
+                             f"{len(self.TRAMOS_SONIDERO) * self.e.saludos_sonidero}")
+        dichos_en_pasos = sum(1 for t in hechas if t["tipo"] != "cancion")
+        if dichos_en_pasos and not dichas:
+            problemas.append("se hicieron tareas habladas y la voz no dijo nada")
+        estado = self.voz.fuente.estado()
+        return {"proveedor": estado["proveedor"], "de_pruebas": estado["de_pruebas"], "lineas": len(dichas),
+                "con_filtro": sum(1 for d in dichas if d.filtro), "tramos_de_sonidero": len(sonideros), "sintetizadas": estado["llamadas_al_proveedor"],
+                "aciertos_de_cache": estado["aciertos_de_cache"], "cortadas": len(cortadas)}
+
     def correr(self) -> Reporte:
         self.correr_hasta(None)
         return self.reporte()
@@ -339,6 +384,8 @@ class Simulacion:
         for a, b in zip(hechas, hechas[1:]):
             if b["tomada_en"] < a["terminada_en"]:
                 problemas.append(f"las tareas {a['id']} y {b['id']} se enciman")
+
+        voz = self._revisar_voz(problemas, hechas)
 
         # Canciones completas, con regreso verificado a EN VIVO.
         en_vivo = self.p.paquete.escenas["EN_VIVO"]
@@ -418,6 +465,7 @@ class Simulacion:
                                             "AND estado_atencion = 'ignorado'", (sid,)),
             "mensajes_atendidos": db.valor("SELECT COUNT(*) FROM interacciones WHERE sesion_id = ? "
                                            "AND estado_atencion = 'atendido'", (sid,)),
+            "voz": voz,
             "resumen": de_json(db.valor("SELECT contenido FROM resumenes_sesion WHERE sesion_id = ?", (sid,))),
         }
         if sesion["estado"] != "terminada":
