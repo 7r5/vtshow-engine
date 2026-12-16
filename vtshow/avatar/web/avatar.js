@@ -479,7 +479,7 @@ class Pagina {
       const tope = c.plan.duracion_ms;
       canto = {
         clave: c.clave, estado, error: c.error,
-        cursor_ms: dibujando ? Math.round(Math.min(Math.max(cursor, 0), tope)) : 0,
+        cursor_ms: c.fase === "terminado" ? tope : dibujando ? Math.round(Math.min(Math.max(cursor, 0), tope)) : 0, // «terminado» por el audio puede llegar unos ms antes que el reloj
         linea: c.fase === "reproduciendo" ? c.lineaMostrada : null,
         expresion: this.estado?.nombre ?? null,
         guia_al_aire: this.audioRoles.has("guia"),
