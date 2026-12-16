@@ -1,0 +1,101 @@
+"""Ingesta: lo que pasa en el chat se registra, y de ahí nacen saludos, pedidos y alertas.
+
+Todo evento es idempotente por (red, mensaje_id): reenviar el mismo evento
+no duplica nada. Un mensaje retenido por AutoMod se registra como
+restringido (nunca sale al aire) y avisa al manager para que lo revise.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+from ..errores import Rechazado
+from ..recetas import elegir_frase
+from . import pedidos, saludos
+
+if TYPE_CHECKING:
+    from .personaje import NucleoPersonaje
+
+TIPOS = {"chat", "llegada", "sub", "donacion", "bits", "canje", "automod_retenido", "follow", "raid"}
+TIPO_INTERACCION = {"chat": "chat", "sub": "sub", "donacion": "donacion", "bits": "bits", "canje": "canje",
+                    "automod_retenido": "chat"}
+
+
+@dataclass
+class Evento:
+    red: str
+    tipo: str
+    mensaje_id: str
+    usuario_id: str
+    usuario: str
+    nombre: str | None = None
+    texto: str | None = None
+    ocurrio_en: int | None = None
+    datos: dict = field(default_factory=dict)
+
+
+def procesar(p: "NucleoPersonaje", ev: Evento) -> dict:
+    if ev.tipo not in TIPOS:
+        raise Rechazado("tipo_desconocido", f"tipo de evento desconocido: {ev.tipo}")
+    p.salud.latido("ingesta", f"{ev.red}:{ev.tipo}")
+    if ev.usuario.lower() in {u.lower() for u in p.paquete.limites.ignorar_usuarios}:
+        return {"resultado": "ignorado"}
+
+    identidad_id, persona_id = p.comunidad.identidad(ev.red, ev.usuario_id, ev.usuario, ev.nombre)
+    sesion = p.fila.sesion_activa()
+    sesion_en_vivo = sesion if sesion and sesion["estado"] in ("en_vivo", "cierre") else None
+    resultado: dict = {"persona_id": persona_id}
+
+    interaccion_id, nueva = None, True
+    if ev.tipo in TIPO_INTERACCION:
+        interaccion_id, nueva = p.comunidad.registrar_interaccion(
+            identidad_id=identidad_id, red=ev.red, mensaje_id=ev.mensaje_id, tipo=TIPO_INTERACCION[ev.tipo],
+            texto=ev.texto, registrada_por="ingesta", ocurrio_en=ev.ocurrio_en,
+            sesion_id=sesion["id"] if sesion else None, restringida=ev.tipo == "automod_retenido")
+        resultado["interaccion_id"] = interaccion_id
+        if not nueva:
+            resultado["resultado"] = "duplicado"
+            return resultado
+
+    if ev.tipo == "automod_retenido":
+        p.salud.alarma("ingesta", "aviso", f"AutoMod retuvo un mensaje de {ev.usuario}; revísalo en Twitch")
+        resultado["resultado"] = "retenido"
+        return resultado
+
+    if sesion_en_vivo and ev.tipo in ("chat", "llegada", "sub", "donacion", "bits", "canje", "raid"):
+        llegada = saludos.registrar_llegada(p, sesion_en_vivo["id"], persona_id, identidad_id)
+        resultado["llegada_id"] = llegada
+
+    if p.comunidad.tiene_regla(persona_id, "tono_serio_y_escalar") and ev.tipo == "chat":
+        p.salud.alarma("comunidad", "aviso", f"mensaje nuevo de una persona con escalamiento (persona {persona_id})")
+
+    if ev.tipo == "chat" and interaccion_id:
+        pedido = pedidos.desde_chat(p, persona_id=persona_id, interaccion_id=interaccion_id, texto=ev.texto or "")
+        if pedido:
+            resultado["pedido_id"] = pedido
+
+    if sesion_en_vivo and ev.tipo in ("sub", "donacion"):
+        resultado["tarea_id"] = _alerta(p, ev, persona_id, interaccion_id)
+        if ev.tipo == "donacion":
+            p.comunidad.agregar_pendiente(persona_id, "reconocimiento_siguiente_stream",
+                                          "reconocer por nombre en el siguiente stream")
+    resultado.setdefault("resultado", "registrado")
+    return resultado
+
+
+def _alerta(p: "NucleoPersonaje", ev: Evento, persona_id: int, interaccion_id: int | None) -> int:
+    nombre = p.db.valor("SELECT nombre_publico FROM personas WHERE id = ?", (persona_id,)) or ev.usuario
+    if not p.filtro.permite(nombre):
+        nombre = "alguien muy especial"
+    clave_frase = "sub" if ev.tipo == "sub" else "donacion"
+    if ev.tipo == "sub" and "sub" in p.paquete.recetas:
+        tarea_id = p.encolar_receta("sub", tipo="alerta", prioridad=0, clave=f"alerta-{ev.red}-{ev.mensaje_id}",
+                                    variables={"nombre": nombre}, origen="alerta")
+    else:
+        texto = elegir_frase(p.paquete.frases, clave_frase, ev.mensaje_id).format(nombre=nombre)
+        tarea_id = p.fila.encolar(tipo="alerta", prioridad=0, origen="alerta",
+                                  clave=f"alerta-{ev.red}-{ev.mensaje_id}", texto=texto)
+    if interaccion_id:
+        p.db.ejecutar("UPDATE interacciones SET estado_atencion = 'leido', atendida_por_tarea = ? WHERE id = ?",
+                      (tarea_id, interaccion_id))
+    return tarea_id

@@ -1,0 +1,79 @@
+"""Tokens con alcance por cliente y por personaje.
+
+El archivo datos/secretos/tokens.yaml guarda solo el SHA-256 de cada token:
+si alguien lee el archivo, no obtiene tokens usables. El token en claro se
+muestra una sola vez, al crearlo con `vtshow token nuevo`.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import secrets
+from dataclasses import dataclass
+from pathlib import Path
+
+import yaml
+
+ALCANCES_POR_CLIENTE: dict[str, set[str]] = {
+    "conductor": {"fila"},
+    "ingesta": {"eventos"},
+    "cerebro": {"cerebro"},
+    "cocina": {"cocina"},
+    "muse": {"comandos", "comunidad", "observar"},
+    "panel": {"comandos", "comunidad", "observar", "anfitrion"},
+}
+
+
+@dataclass(frozen=True)
+class Credencial:
+    cliente: str
+    personajes: frozenset[str]
+    alcances: frozenset[str]
+
+    def puede(self, alcance: str, slug: str | None = None) -> bool:
+        if alcance not in self.alcances:
+            return False
+        return slug is None or "*" in self.personajes or slug in self.personajes
+
+
+def _huella(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+class Tokens:
+    def __init__(self, entradas: list[dict] | None = None):
+        self.entradas = list(entradas or [])
+
+    @classmethod
+    def desde_archivo(cls, ruta: Path) -> "Tokens":
+        if not ruta.is_file():
+            return cls()
+        with ruta.open(encoding="utf-8") as f:
+            return cls((yaml.safe_load(f) or {}).get("tokens", []))
+
+    def guardar(self, ruta: Path) -> None:
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        with ruta.open("w", encoding="utf-8") as f:
+            yaml.safe_dump({"tokens": self.entradas}, f, allow_unicode=True, sort_keys=False)
+        try:
+            ruta.chmod(0o600)
+        except OSError:
+            pass
+
+    def nuevo(self, cliente: str, personajes: list[str], nota: str | None = None) -> str:
+        if cliente not in ALCANCES_POR_CLIENTE:
+            raise ValueError(f"cliente desconocido: {cliente}; usa uno de {sorted(ALCANCES_POR_CLIENTE)}")
+        token = f"vts_{secrets.token_urlsafe(32)}"
+        self.entradas.append({"sha256": _huella(token), "cliente": cliente, "personajes": list(personajes),
+                              "alcances": sorted(ALCANCES_POR_CLIENTE[cliente]), "nota": nota})
+        return token
+
+    def verificar(self, token: str | None) -> Credencial | None:
+        if not token:
+            return None
+        huella = _huella(token)
+        for e in self.entradas:
+            if hmac.compare_digest(e["sha256"], huella):
+                alcances = e.get("alcances") or sorted(ALCANCES_POR_CLIENTE.get(e["cliente"], set()))
+                return Credencial(e["cliente"], frozenset(e.get("personajes", [])), frozenset(alcances))
+        return None

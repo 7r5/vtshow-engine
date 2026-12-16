@@ -1,0 +1,40 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  pruebas:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e ".[dev]"
+      - run: python -c "import sqlite3; print('SQLite', sqlite3.sqlite_version)"
+      - name: Paquetes de personaje válidos
+        run: |
+          for p in personajes/*/; do
+            case "$(basename "$p")" in _*) continue;; esac
+            vtshow validar "$p"
+          done
+      - run: pytest
+      - name: Show simulado de 2 horas
+        run: vtshow simular --horas 2
+
+  imagen:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f despliegue/Dockerfile -t vtshow-nucleo .
+      - name: Salud del contenedor
+        run: |
+          mkdir -p tmp-datos && chmod 777 tmp-datos
+          docker run -d --name n -p 8770:8770 -v "$PWD/tmp-datos:/datos" vtshow-nucleo
+          for i in $(seq 1 20); do curl -fs http://127.0.0.1:8770/v1/salud && exit 0; sleep 1; done
+          docker logs n; exit 1

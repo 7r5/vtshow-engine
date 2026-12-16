@@ -1,0 +1,224 @@
+"""Anfitrión: lo que es de la máquina y no de un personaje.
+
+Personajes registrados, turnos (un stream a la vez), autorizaciones de
+autonomía del manager y la cocina de canciones, que compite por la misma CPU
+y por eso es una sola para todos.
+"""
+from __future__ import annotations
+
+from datetime import datetime, time, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from ..db import Base, a_json, migrar
+from ..errores import InvarianteRota, NoEncontrado
+from ..personajes.paquete import DIAS
+from ..reloj import Reloj, MINUTO, SEGUNDO
+from .salud import Notificador, Salud
+
+COCINA_LEASE_MS = 60 * SEGUNDO
+MARGEN_TURNO_MS = 15 * MINUTO
+
+
+class Anfitrion:
+    def __init__(self, db: Base, reloj: Reloj, notificador: Notificador | None = None):
+        self.db = db
+        self.reloj = reloj
+        self.salud = Salud(db, reloj, notificador, prefijo="anfitrion")
+
+    @classmethod
+    def abrir(cls, ruta: Path | str, reloj: Reloj, notificador: Notificador | None = None) -> "Anfitrion":
+        db = Base(ruta)
+        migrar(db, "anfitrion", reloj.ahora())
+        return cls(db, reloj, notificador)
+
+    # ── personajes ────────────────────────────────────────────────
+
+    def registrar_personaje(self, slug: str, ruta_datos: str, zona_horaria: str) -> None:
+        self.db.ejecutar(
+            "INSERT INTO personajes (slug, ruta_datos, zona_horaria, creado_en) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT (slug) DO UPDATE SET ruta_datos = excluded.ruta_datos, zona_horaria = excluded.zona_horaria, "
+            "activo = 1", (slug, ruta_datos, zona_horaria, self.reloj.ahora()))
+
+    def personajes_activos(self) -> list[dict]:
+        return [dict(f) for f in self.db.todos("SELECT * FROM personajes WHERE activo = 1 ORDER BY slug")]
+
+    # ── turnos ────────────────────────────────────────────────────
+
+    def programar_turno(self, slug: str, inicio: int, fin: int, margen_ms: int = MARGEN_TURNO_MS) -> int:
+        return self.db.ejecutar(
+            "INSERT INTO turnos (personaje_slug, inicio, fin, margen_ms, creado_en) VALUES (?, ?, ?, ?, ?)",
+            (slug, inicio, fin, margen_ms, self.reloj.ahora())).lastrowid
+
+    def turno(self, turno_id: int) -> dict:
+        fila = self.db.uno("SELECT * FROM turnos WHERE id = ?", (turno_id,))
+        if fila is None:
+            raise NoEncontrado("turno", f"no existe el turno {turno_id}")
+        return dict(fila)
+
+    def turnos(self, slug: str | None = None, desde: int | None = None) -> list[dict]:
+        condiciones, params = [], []
+        if slug:
+            condiciones.append("personaje_slug = ?")
+            params.append(slug)
+        if desde is not None:
+            condiciones.append("fin >= ?")
+            params.append(desde)
+        where = ("WHERE " + " AND ".join(condiciones)) if condiciones else ""
+        return [dict(f) for f in self.db.todos(f"SELECT * FROM turnos {where} ORDER BY inicio", tuple(params))]
+
+    def poner_estado_turno(self, turno_id: int, estado: str, motivo: str | None = None) -> None:
+        self.db.ejecutar("UPDATE turnos SET estado = ?, motivo = COALESCE(?, motivo) WHERE id = ?",
+                         (estado, motivo, turno_id))
+
+    def mover_turno(self, turno_id: int, inicio: int, fin: int) -> None:
+        self.db.ejecutar("UPDATE turnos SET inicio = ?, fin = ? WHERE id = ?", (inicio, fin, turno_id))
+
+    def generar_turnos(self, slug: str, horarios: list, zona_horaria: str, dias: int = 7) -> list[int]:
+        """Crea los turnos de los próximos `dias` días según el horario del personaje (idempotente)."""
+        tz = ZoneInfo(zona_horaria)
+        ahora = self.reloj.ahora()
+        hoy = datetime.fromtimestamp(ahora / 1000, tz).date()
+        creados = []
+        for extra in range(dias + 1):
+            dia = hoy + timedelta(days=extra)
+            for h in horarios:
+                if DIAS[dia.weekday()] != h.dia:
+                    continue
+                hi, mi = (int(x) for x in h.inicio.split(":"))
+                hf, mf = (int(x) for x in h.fin.split(":"))
+                inicio = int(datetime.combine(dia, time(hi, mi), tz).timestamp() * 1000)
+                fin_dt = datetime.combine(dia, time(hf, mf), tz)
+                if fin_dt.timestamp() * 1000 <= inicio:
+                    fin_dt += timedelta(days=1)
+                fin = int(fin_dt.timestamp() * 1000)
+                if fin <= ahora:
+                    continue
+                if self.db.uno("SELECT 1 FROM turnos WHERE personaje_slug = ? AND inicio = ?", (slug, inicio)):
+                    continue
+                try:
+                    creados.append(self.programar_turno(slug, inicio, fin))
+                except InvarianteRota as e:
+                    if e.codigo != "turno_traslapado":
+                        raise
+                    self.salud.alarma("programador", "aviso",
+                                      f"el horario de {slug} del {dia.isoformat()} {h.inicio} choca con otro turno",
+                                      clave=f"traslape-{slug}-{inicio}")
+        return creados
+
+    # ── autorizaciones ────────────────────────────────────────────
+
+    def autorizar(self, slug: str, *, desde: int, hasta: int, via: str = "muse", comando_ref: str | None = None) -> int:
+        return self.db.ejecutar(
+            "INSERT INTO autorizaciones (personaje_slug, tipo, desde, hasta, otorgada_por, via, comando_ref, "
+            " otorgada_en) VALUES (?, 'autonomia', ?, ?, 'manager', ?, ?, ?)",
+            (slug, desde, hasta, via, comando_ref, self.reloj.ahora())).lastrowid
+
+    def revocar(self, slug: str) -> int:
+        return self.db.ejecutar("UPDATE autorizaciones SET revocada_en = ? WHERE personaje_slug = ? "
+                                "AND revocada_en IS NULL AND hasta > ?",
+                                (self.reloj.ahora(), slug, self.reloj.ahora())).rowcount
+
+    def autorizacion_vigente(self, slug: str, inicio: int, fin: int) -> bool:
+        return bool(self.db.uno(
+            "SELECT 1 FROM autorizaciones WHERE personaje_slug = ? AND tipo = 'autonomia' AND revocada_en IS NULL "
+            "AND desde <= ? AND hasta >= ?", (slug, inicio, fin)))
+
+    # ── cocina ────────────────────────────────────────────────────
+
+    def cocina_encolar(self, slug: str, cancion_ref: int, prioridad: int = 5) -> int:
+        self.db.ejecutar(
+            "INSERT INTO trabajos_cocina (personaje_slug, cancion_ref, prioridad, creado_en) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT (personaje_slug, cancion_ref) WHERE estado IN ('pendiente','cocinando','verificando','lista') "
+            "DO NOTHING", (slug, cancion_ref, prioridad, self.reloj.ahora()))
+        return self.db.valor(
+            "SELECT id FROM trabajos_cocina WHERE personaje_slug = ? AND cancion_ref = ? "
+            "AND estado IN ('pendiente','cocinando','verificando','lista')", (slug, cancion_ref))
+
+    def trabajo(self, trabajo_id: int) -> dict:
+        fila = self.db.uno("SELECT * FROM trabajos_cocina WHERE id = ?", (trabajo_id,))
+        if fila is None:
+            raise NoEncontrado("trabajo", f"no existe el trabajo de cocina {trabajo_id}")
+        return dict(fila)
+
+    def cocina_tomar(self, dueno: str) -> dict | None:
+        """El siguiente trabajo, si no hay otra cocina viva. La base garantiza una a la vez."""
+        ahora = self.reloj.ahora()
+        with self.db.tx():
+            if self.db.uno("SELECT 1 FROM trabajos_cocina WHERE estado IN ('cocinando','verificando')"):
+                return None
+            fila = self.db.uno("SELECT id FROM trabajos_cocina WHERE estado = 'pendiente' "
+                               "ORDER BY prioridad, creado_en, id LIMIT 1")
+            if fila is None:
+                return None
+            try:
+                self.db.ejecutar(
+                    "UPDATE trabajos_cocina SET estado = 'cocinando', lease_dueno = ?, lease_hasta = ?, "
+                    "empezado_en = COALESCE(empezado_en, ?), intentos = intentos + 1 WHERE id = ?",
+                    (dueno, ahora + COCINA_LEASE_MS, ahora, fila["id"]))
+            except InvarianteRota as e:
+                if e.codigo == "una_cocina_viva":
+                    return None
+                raise
+        self.salud.latido("cocina", f"tomó {fila['id']}")
+        return self.trabajo(fila["id"])
+
+    def _trabajo_propio(self, trabajo_id: int, dueno: str) -> dict:
+        t = self.trabajo(trabajo_id)
+        if t["estado"] not in ("cocinando", "verificando"):
+            raise InvarianteRota("trabajo_no_en_curso", f"el trabajo {trabajo_id} está {t['estado']}")
+        if t["lease_dueno"] != dueno:
+            raise InvarianteRota("trabajo_ajeno", f"el trabajo {trabajo_id} lo tiene {t['lease_dueno']}")
+        return t
+
+    def cocina_latido(self, trabajo_id: int, dueno: str, fase: str | None = None) -> dict:
+        with self.db.tx():
+            try:
+                self._trabajo_propio(trabajo_id, dueno)
+            except InvarianteRota:
+                return {"continuar": False}
+            estado = "verificando" if fase == "verificando" else None
+            self.db.ejecutar("UPDATE trabajos_cocina SET lease_hasta = ?, estado = COALESCE(?, estado) WHERE id = ?",
+                             (self.reloj.ahora() + COCINA_LEASE_MS, estado, trabajo_id))
+        self.salud.latido("cocina", f"cocinando {trabajo_id}")
+        return {"continuar": True}
+
+    def cocina_cerrar(self, trabajo_id: int, dueno: str, *, ok: bool, archivo_ref: str | None = None,
+                      sha256: str | None = None, error: str | None = None, resultado: dict | None = None) -> dict:
+        ahora = self.reloj.ahora()
+        with self.db.tx():
+            self._trabajo_propio(trabajo_id, dueno)
+            if ok:
+                self.db.ejecutar(
+                    "UPDATE trabajos_cocina SET estado = 'lista', archivo_ref = ?, sha256 = ?, resultado = ?, "
+                    "terminado_en = ? WHERE id = ?", (archivo_ref, sha256, a_json(resultado or {}), ahora, trabajo_id))
+            else:
+                self.db.ejecutar(
+                    "UPDATE trabajos_cocina SET estado = 'fallida', error = ?, resultado = ?, terminado_en = ? "
+                    "WHERE id = ?", (error or "sin detalle", a_json(resultado or {}), ahora, trabajo_id))
+        self.salud.latido("cocina", f"cerró {trabajo_id}")
+        return self.trabajo(trabajo_id)
+
+    def cocina_recuperar(self) -> int:
+        ahora = self.reloj.ahora()
+        n = 0
+        with self.db.tx():
+            for t in self.db.todos("SELECT id, intentos, max_intentos FROM trabajos_cocina "
+                                   "WHERE estado IN ('cocinando','verificando') AND lease_hasta < ?", (ahora,)):
+                if t["intentos"] < t["max_intentos"]:
+                    self.db.ejecutar("UPDATE trabajos_cocina SET estado = 'pendiente', lease_dueno = NULL, "
+                                     "lease_hasta = NULL WHERE id = ?", (t["id"],))
+                else:
+                    self.db.ejecutar("UPDATE trabajos_cocina SET estado = 'fallida', error = 'la cocina dejó de latir', "
+                                     "terminado_en = ? WHERE id = ?", (ahora, t["id"]))
+                self.salud.alarma("cocina", "aviso", f"la cocina dejó de latir con el trabajo {t['id']}")
+                n += 1
+        return n
+
+    def cocina_resumen(self, slug: str | None = None) -> dict:
+        condicion, params = ("WHERE personaje_slug = ?", (slug,)) if slug else ("", ())
+        conteo = {f["estado"]: f["n"] for f in self.db.todos(
+            f"SELECT estado, COUNT(*) n FROM trabajos_cocina {condicion} GROUP BY estado", params)}
+        viva = self.db.uno("SELECT id, personaje_slug, cancion_ref, empezado_en FROM trabajos_cocina "
+                           "WHERE estado IN ('cocinando','verificando')")
+        return {"por_estado": conteo, "cocinando": dict(viva) if viva else None}

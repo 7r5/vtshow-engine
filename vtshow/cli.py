@@ -1,0 +1,213 @@
+"""Línea de comandos de vtshow.
+
+    vtshow validar personajes/<slug>
+    vtshow personaje nuevo <slug> --nombre "<Nombre>"
+    vtshow personaje alta <slug>
+    vtshow token nuevo --cliente muse --personaje <slug>
+    vtshow migrar
+    vtshow servir --puerto 8770
+    vtshow respaldar --destino /mnt/respaldos/vtshow --cada-min 60
+    vtshow restaurar <respaldo.db> <destino.db>
+    vtshow simular --horas 2
+
+Las rutas por defecto salen de VTSHOW_DATOS (./datos) y VTSHOW_PERSONAJES (./personajes).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+
+def _datos(args) -> Path:
+    return Path(args.datos or os.environ.get("VTSHOW_DATOS", "datos"))
+
+
+def _personajes(args) -> Path:
+    return Path(args.personajes or os.environ.get("VTSHOW_PERSONAJES", "personajes"))
+
+
+def cmd_validar(args) -> int:
+    from .personajes import validar
+    problemas = validar(Path(args.ruta))
+    if problemas:
+        print(f"✗ {args.ruta}: {len(problemas)} problema(s)")
+        for p in problemas:
+            print(f"  - {p}")
+        return 1
+    print(f"✓ {args.ruta} es un paquete válido")
+    return 0
+
+
+def cmd_personaje_nuevo(args) -> int:
+    from .personajes import validar
+    if not re.fullmatch(r"[a-z][a-z0-9-]{1,31}", args.slug):
+        print("el slug va en minúsculas, sin espacios: a-z, 0-9 y guion")
+        return 2
+    base = _personajes(args)
+    destino = base / args.slug
+    if destino.exists():
+        print(f"{destino} ya existe")
+        return 1
+    shutil.copytree(base / "_plantilla", destino)
+    for archivo in destino.rglob("*"):
+        if archivo.is_file() and archivo.suffix in {".yaml", ".md"}:
+            texto = archivo.read_text(encoding="utf-8")
+            archivo.write_text(texto.replace("__SLUG__", args.slug).replace("__NOMBRE__", args.nombre),
+                               encoding="utf-8")
+    problemas = validar(destino)
+    print(f"creado {destino}" + ("" if not problemas else f" con {len(problemas)} problema(s): {problemas}"))
+    return 1 if problemas else 0
+
+
+def _nucleo(args, reloj=None):
+    from .nucleo.app import Nucleo
+    from .reloj import RelojReal
+    return Nucleo(datos=_datos(args), personajes_dir=_personajes(args), reloj=reloj or RelojReal())
+
+
+def cmd_personaje_alta(args) -> int:
+    n = _nucleo(args)
+    p = n.alta_personaje(args.slug)
+    print(f"✓ {p.slug} registrado; base en {p.db.ruta}")
+    return 0
+
+
+def cmd_migrar(args) -> int:
+    n = _nucleo(args)
+    print(f"✓ anfitrión y {len(n.personajes)} personaje(s) al día: {sorted(n.personajes)}")
+    return 0
+
+
+def cmd_token_nuevo(args) -> int:
+    from .api.auth import Tokens
+    ruta = _datos(args) / "secretos" / "tokens.yaml"
+    tokens = Tokens.desde_archivo(ruta)
+    token = tokens.nuevo(args.cliente, args.personaje or ["*"], args.nota)
+    tokens.guardar(ruta)
+    print("Token (se muestra una sola vez; guárdalo en el gestor de secretos del cliente):")
+    print(token)
+    return 0
+
+
+def cmd_servir(args) -> int:
+    import uvicorn
+    from .api.app import crear_app
+    from .api.auth import Tokens
+    n = _nucleo(args)
+    tokens = Tokens.desde_archivo(_datos(args) / "secretos" / "tokens.yaml")
+    if not tokens.entradas:
+        print("aviso: no hay tokens; crea uno con `vtshow token nuevo`", file=sys.stderr)
+    app = crear_app(n, tokens, programar_cada_s=None if args.sin_programador else 2.0)
+    uvicorn.run(app, host=args.host, port=args.puerto, log_level="info")
+    return 0
+
+
+def cmd_respaldar(args) -> int:
+    from .reloj import RelojReal
+    from .respaldo import respaldar_todo
+    reloj = RelojReal()
+    while True:
+        hechos = respaldar_todo(_datos(args), Path(args.destino), reloj, conservar=args.conservar)
+        print(f"✓ {len(hechos)} respaldo(s): " + ", ".join(h.name for h in hechos), flush=True)
+        if not args.cada_min:
+            return 0
+        time.sleep(args.cada_min * 60)
+
+
+def cmd_restaurar(args) -> int:
+    from .respaldo import restaurar
+    destino = restaurar(Path(args.respaldo), Path(args.destino), forzar=args.forzar)
+    print(f"✓ restaurado en {destino}")
+    return 0
+
+
+def cmd_simular(args) -> int:
+    from .nucleo.app import Nucleo
+    from .reloj import HORA, RelojFalso
+    from .simulacion import Escenario, Simulacion
+    with tempfile.TemporaryDirectory() as tmp:
+        n = Nucleo(datos=Path(tmp), personajes_dir=_personajes(args), reloj=RelojFalso())
+        n.alta_personaje(args.slug)
+        inicio = time.time()
+        reporte = Simulacion(n, args.slug, Escenario(semilla=args.semilla, duracion_ms=int(args.horas * HORA))).correr()
+        print(json.dumps(reporte.metricas, indent=2, ensure_ascii=False, default=str))
+        print(f"\n{args.horas} h simuladas en {time.time() - inicio:.1f} s")
+        if reporte.problemas:
+            print("✗ problemas:\n  - " + "\n  - ".join(reporte.problemas))
+            return 1
+        print("✓ sin problemas")
+        return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="vtshow", description="Motor de shows en vivo para VTubers de IA")
+    ap.add_argument("--datos", help="carpeta de datos (por defecto $VTSHOW_DATOS o ./datos)")
+    ap.add_argument("--personajes", help="carpeta de paquetes (por defecto $VTSHOW_PERSONAJES o ./personajes)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("validar", help="revisa un paquete de personaje")
+    s.add_argument("ruta")
+    s.set_defaults(f=cmd_validar)
+
+    per = sub.add_parser("personaje", help="crear o registrar personajes").add_subparsers(dest="sub", required=True)
+    s = per.add_parser("nuevo", help="crea un paquete desde la plantilla")
+    s.add_argument("slug")
+    s.add_argument("--nombre", required=True)
+    s.set_defaults(f=cmd_personaje_nuevo)
+    s = per.add_parser("alta", help="crea su base y lo registra en el anfitrión")
+    s.add_argument("slug")
+    s.set_defaults(f=cmd_personaje_alta)
+
+    s = sub.add_parser("migrar", help="aplica migraciones pendientes")
+    s.set_defaults(f=cmd_migrar)
+
+    tok = sub.add_parser("token", help="tokens de la API").add_subparsers(dest="sub", required=True)
+    s = tok.add_parser("nuevo")
+    s.add_argument("--cliente", required=True, choices=["conductor", "ingesta", "cerebro", "cocina", "muse", "panel"])
+    s.add_argument("--personaje", action="append", help="repetible; sin él, todos")
+    s.add_argument("--nota")
+    s.set_defaults(f=cmd_token_nuevo)
+
+    s = sub.add_parser("servir", help="levanta la API y el Programador")
+    s.add_argument("--host", default="0.0.0.0")
+    s.add_argument("--puerto", type=int, default=8770)
+    s.add_argument("--sin-programador", action="store_true")
+    s.set_defaults(f=cmd_servir)
+
+    s = sub.add_parser("respaldar", help="respalda todas las bases")
+    s.add_argument("--destino", required=True)
+    s.add_argument("--conservar", type=int, default=72)
+    s.add_argument("--cada-min", type=int, default=0, help="repetir cada N minutos (0 = una vez)")
+    s.set_defaults(f=cmd_respaldar)
+
+    s = sub.add_parser("restaurar", help="restaura una base desde un respaldo")
+    s.add_argument("respaldo")
+    s.add_argument("destino")
+    s.add_argument("--forzar", action="store_true")
+    s.set_defaults(f=cmd_restaurar)
+
+    s = sub.add_parser("simular", help="simula un show completo con adaptadores falsos")
+    s.add_argument("--slug", default=None)
+    s.add_argument("--horas", type=float, default=2.0)
+    s.add_argument("--semilla", type=int, default=7)
+    s.set_defaults(f=cmd_simular)
+
+    args = ap.parse_args(argv)
+    if args.cmd == "simular" and args.slug is None:
+        candidatos = sorted(d.name for d in _personajes(args).iterdir() if d.is_dir() and not d.name.startswith("_"))
+        if not candidatos:
+            print("no hay paquetes de personaje")
+            return 2
+        args.slug = candidatos[0]
+    return args.f(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

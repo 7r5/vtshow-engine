@@ -1,0 +1,98 @@
+"""El Conductor: pasos verificados, recuperación de escena y caídas a media canción."""
+import pytest
+
+from vtshow.conductor import ConductorCaido
+from vtshow.nucleo.fila import LEASE_MS
+from vtshow.reloj import MINUTO, SEGUNDO
+
+from conftest import Mundo, cancion_en_fila, en_vivo
+
+
+def pasos(p, tid):
+    return [dict(x) for x in p.db.todos("SELECT n, tipo, estado, verificacion FROM pasos WHERE tarea_id = ? "
+                                        "ORDER BY n", (tid,))]
+
+
+def test_la_cancion_cumple_su_receta_completa(p, reloj, mundo):
+    en_vivo(p, reloj)
+    tid = cancion_en_fila(p, reloj)
+    mundo.vaciar()
+    assert p.fila.detalle(tid)["estado"] == "hecha"
+    assert all(x["estado"] == "hecho" for x in pasos(p, tid))
+    escenas = [nombre for _, nombre in mundo.escena.historial]
+    assert escenas[-2:] == ["CANTO", "EN VIVO"]
+    presentacion = mundo.voz.registro[0]
+    canto = next(t for t, n in mundo.escena.historial if n == "CANTO")
+    assert presentacion.fin <= canto, "la presentación debe sonar completa antes de cambiar a CANTO"
+
+
+def test_obs_que_ignora_el_primer_cambio_se_reintenta(p, reloj):
+    m = Mundo(p, reloj, rebeldes={"CANTO": 1})
+    en_vivo(p, reloj)
+    tid = cancion_en_fila(p, reloj)
+    m.vaciar()
+    assert p.fila.detalle(tid)["estado"] == "hecha"
+
+
+def test_si_el_regreso_a_en_vivo_no_se_logra_falla_con_alarma(p, reloj):
+    m = Mundo(p, reloj, rebeldes={"EN VIVO": 99})
+    en_vivo(p, reloj)
+    tid = cancion_en_fila(p, reloj)
+    m.vaciar()
+    t = p.fila.detalle(tid)
+    assert t["estado"] == "fallida" and "escena" in t["error"]
+    mensajes = [a["mensaje"] for a in p.salud.alarmas_abiertas()]
+    assert any("falló en el paso" in x for x in mensajes)
+    assert any("no se pudo regresar" in x for x in mensajes)
+
+
+def test_cortar_a_media_cancion_regresa_a_en_vivo(p, reloj, mundo):
+    en_vivo(p, reloj)
+    tid = cancion_en_fila(p, reloj)
+    reloj.en(reloj.ahora() + 40 * SEGUNDO,
+             lambda: p.app.comandos["pixela"].recibir(clave="corte", comando="saltar_cancion"))
+    mundo.vaciar()
+    assert p.fila.detalle(tid)["estado"] == "interrumpida"
+    assert mundo.escena.actual() == "EN VIVO"
+
+
+@pytest.mark.parametrize("n", range(1, 8))
+@pytest.mark.parametrize("momento", ["empezado", "hecho"])
+def test_caida_entre_pasos_retoma_sin_repetir(p, reloj, mundo, n, momento):
+    """Se mata al Conductor en cada paso de la canción; el siguiente retoma donde quedó."""
+    en_vivo(p, reloj)
+    tid = cancion_en_fila(p, reloj)
+    presentacion = p.db.valor("SELECT texto FROM pasos WHERE tarea_id = ? AND n = 1", (tid,))
+    with pytest.raises(ConductorCaido):
+        mundo.conductor(dueno="c1", falla=(n, momento)).ejecutar_una()
+    reloj.avanzar(LEASE_MS + SEGUNDO)
+    p.fila.recuperar()
+    assert p.fila.detalle(tid)["estado"] == "pendiente"
+    mundo.conductor(dueno="c2").ejecutar_una()
+
+    assert p.fila.detalle(tid)["estado"] == "hecha"
+    assert all(x["estado"] in ("hecho", "saltado") for x in pasos(p, tid))
+    assert mundo.escena.actual() == "EN VIVO"
+    if n > 1 or momento == "hecho":
+        assert mundo.voz.veces_dicho(presentacion) == 1, "la presentación no se repite"
+    medio = f"t{tid}p3"
+    if n > 3 or (n == 3 and momento == "hecho"):
+        assert mundo.escena.veces_reproducido(medio) == 1, "la canción no vuelve a empezar"
+
+
+def test_conductor_por_http_contra_la_api(nucleo, p, reloj, mundo):
+    """El mismo Conductor, hablando por HTTP con tokens reales."""
+    from fastapi.testclient import TestClient
+    from vtshow.api.app import crear_app
+    from vtshow.api.auth import Tokens
+    from vtshow.conductor import ClienteHttp, Conductor
+
+    tokens = Tokens()
+    token = tokens.nuevo("conductor", ["pixela"])
+    cliente = TestClient(crear_app(nucleo, tokens, programar_cada_s=None))
+    en_vivo(p, reloj)
+    tid = cancion_en_fila(p, reloj)
+    c = Conductor(ClienteHttp("http://testserver", "pixela", token, cliente=cliente), mundo.voz, mundo.escena,
+                  mundo.avatar, reloj, escena_en_vivo="EN VIVO")
+    assert c.ejecutar_una()["id"] == tid
+    assert p.fila.detalle(tid)["estado"] == "hecha"

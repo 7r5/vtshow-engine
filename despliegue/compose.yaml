@@ -1,0 +1,40 @@
+# vtshow · Núcleo v2 en el NAS (TrueNAS, app personalizada con Compose).
+#
+#   cp despliegue/.env.ejemplo despliegue/.env   # y ajusta las rutas
+#   docker compose -f despliegue/compose.yaml --env-file despliegue/.env up -d --build
+#
+# Los datos viven en un dataset propio del pool, nunca en el SSD de arranque.
+# Solo el Núcleo escribe las bases; el servicio de respaldo solo las lee con
+# la API de respaldo de SQLite (segura con WAL).
+name: vtshow
+
+services:
+  nucleo:
+    build:
+      context: ..
+      dockerfile: despliegue/Dockerfile
+    image: vtshow-nucleo:2.0.0a1
+    restart: unless-stopped
+    ports:
+      - "${VTSHOW_PUERTO:-8770}:8770"   # solo alcanzable por la tailnet: el NAS no reenvía puertos
+    volumes:
+      - ${VTSHOW_DATOS_HOST:?define VTSHOW_DATOS_HOST en .env}:/datos
+    environment:
+      TZ: America/Mexico_City
+    mem_limit: 512m
+    cpus: 1.0
+
+  respaldo:
+    image: vtshow-nucleo:2.0.0a1
+    restart: unless-stopped
+    depends_on: [nucleo]
+    command: ["vtshow", "respaldar", "--destino", "/respaldos", "--cada-min", "60", "--conservar", "72"]
+    volumes:
+      - ${VTSHOW_DATOS_HOST}:/datos
+      - ${VTSHOW_RESPALDOS_HOST:?define VTSHOW_RESPALDOS_HOST en .env}:/respaldos
+    mem_limit: 128m
+    cpus: 0.25
+
+  # Hito 5: ingesta (Twitch/YouTube) y cerebro (LLM) como servicios propios,
+  # cada uno con su token y su límite de memoria. Hito 2: el pod de stream va
+  # en la PC, no aquí.

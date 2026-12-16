@@ -1,0 +1,12 @@
+# Creado con: vtshow personaje nuevo <slug> --nombre "<Nombre>"
+slug: __SLUG__
+nombre_publico: "__NOMBRE__"
+zona_horaria: America/Mexico_City
+idioma: es-MX
+firma: null
+canales: {}
+horarios: []
+voz:
+  proveedor: elevenlabs
+  modelo: flash
+  secreto_voz_id: elevenlabs_voz_id

@@ -1,0 +1,126 @@
+"""NucleoPersonaje: la base de un personaje y todo lo que opera sobre ella."""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Callable
+
+from ..db import Base, migrar
+from ..errores import InvarianteRota, NoEncontrado
+from ..personajes import Paquete
+from ..recetas import materializar
+from ..reloj import Reloj
+from . import saludos
+from .comunidad import Comunidad
+from .fila import Fila
+from .filtro import FiltroSalida
+from .salud import Notificador, Salud
+
+
+class NucleoPersonaje:
+    def __init__(self, *, paquete: Paquete, db: Base, reloj: Reloj, secretos: dict | None = None,
+                 notificador: Notificador | None = None,
+                 cocina_encolar: Callable[[str, int, int], int] | None = None):
+        secretos = secretos or {}
+        self.paquete = paquete
+        self.slug = paquete.slug
+        self.db = db
+        self.reloj = reloj
+        self.salud = Salud(db, reloj, notificador, prefijo=self.slug)
+        self.comunidad = Comunidad(db, reloj, paquete.tz)
+        self.filtro = FiltroSalida(
+            terminos_protegidos=secretos.get("terminos_protegidos", []),
+            terminos_internos=[*paquete.limites.terminos_internos, *paquete.limites.afirmaciones_prohibidas],
+            restricciones=self._restricciones)
+        self.fila = Fila(db, reloj, self.salud,
+                         componer_saludo=lambda nombres, semilla: saludos.componer(self, nombres, semilla))
+        self._cocina_encolar = cocina_encolar
+        self.app = None  # lo pone vtshow.nucleo.app.Nucleo
+
+    @classmethod
+    def abrir(cls, ruta_db: Path | str, paquete: Paquete, reloj: Reloj, **kwargs) -> "NucleoPersonaje":
+        db = Base(ruta_db)
+        migrar(db, "personaje", reloj.ahora())
+        actual = db.valor("SELECT valor FROM meta WHERE clave = 'personaje_slug'")
+        if actual is None:
+            db.ejecutar("INSERT INTO meta (clave, valor) VALUES ('personaje_slug', ?)", (paquete.slug,))
+        elif actual != paquete.slug:
+            raise InvarianteRota("base_de_otro_personaje",
+                                 f"{ruta_db} pertenece a «{actual}», no a «{paquete.slug}»")
+        return cls(paquete=paquete, db=db, reloj=reloj, **kwargs)
+
+    # ── piezas compartidas ────────────────────────────────────────
+
+    def _restricciones(self) -> list[dict]:
+        ahora = self.reloj.ahora()
+        return [dict(f) for f in self.db.todos(
+            "SELECT id, tipo, valor, patron FROM restricciones_salida WHERE vigente_desde <= ? "
+            "AND (vigente_hasta IS NULL OR vigente_hasta > ?)", (ahora, ahora))]
+
+    def cocina_encolar(self, cancion_id: int, prioridad: int) -> int:
+        if self._cocina_encolar is None:
+            raise InvarianteRota("sin_cocina", "este Núcleo no tiene cocina configurada")
+        return self._cocina_encolar(self.slug, cancion_id, prioridad)
+
+    def encolar_receta(self, nombre: str, *, tipo: str, prioridad: int, clave: str, variables: dict,
+                       cancion_id: int | None = None, payload: dict | None = None,
+                       pendientes: list[str] | None = None, origen: str = "receta",
+                       caduca_en: int | None = None, sesion_id: int | None = None) -> int:
+        receta = self.paquete.recetas.get(nombre)
+        if receta is None:
+            raise NoEncontrado("receta", f"el personaje no tiene la receta «{nombre}»")
+        pasos = materializar(receta, frases=self.paquete.frases, variables=variables, semilla=clave,
+                             escenas=self.paquete.escenas, pendientes_cierre=pendientes)
+        for p in pasos:
+            if p.texto and not self.filtro.permite(p.texto):
+                raise InvarianteRota("filtro_salida", f"un paso de «{nombre}» no pasa el filtro de salida")
+        return self.fila.encolar(tipo=tipo, prioridad=prioridad, origen=origen, clave=clave, receta=nombre,
+                                 pasos=pasos, cancion_id=cancion_id, payload=payload, caduca_en=caduca_en,
+                                 sesion_id=sesion_id)
+
+    # ── sesiones ──────────────────────────────────────────────────
+
+    def abrir_sesion(self, *, turno_ref: int | None, inicio: int, fin: int) -> int:
+        cur = self.db.ejecutar(
+            "INSERT INTO sesiones (turno_ref, estado, inicio_programado, fin_programado, creada_en) "
+            "VALUES (?, 'preflight', ?, ?, ?)", (turno_ref, inicio, fin, self.reloj.ahora()))
+        return cur.lastrowid
+
+    def sesion(self, sesion_id: int) -> dict:
+        fila = self.db.uno("SELECT * FROM sesiones WHERE id = ?", (sesion_id,))
+        if fila is None:
+            raise NoEncontrado("sesion", f"no existe la sesión {sesion_id}")
+        return dict(fila)
+
+    def poner_estado_sesion(self, sesion_id: int, estado: str, motivo: str | None = None) -> None:
+        ahora = self.reloj.ahora()
+        campos = ["estado = ?"]
+        params: list = [estado]
+        if estado == "en_vivo":
+            campos.append("inicio_real = COALESCE(inicio_real, ?)")
+            params.append(ahora)
+        if estado in ("terminada", "abortada"):
+            campos += ["fin_real = ?", "motivo_fin = ?"]
+            params += [ahora, motivo]
+        self.db.ejecutar(f"UPDATE sesiones SET {', '.join(campos)} WHERE id = ?", (*params, sesion_id))
+        self.fila.avisador.notificar()
+
+    def recuperar(self) -> None:
+        self.fila.recuperar()
+        self.comunidad.purgar_textos_vencidos()
+
+    # ── observabilidad ────────────────────────────────────────────
+
+    def fila_visible(self, ultimas: int = 15) -> dict:
+        s = self.fila.sesion_activa()
+        if s is None:
+            return {"sesion": None, "en_curso": None, "pendientes": [], "recientes": []}
+        columnas = ("id, tipo, prioridad, origen, estado, texto, receta, encolada_en, tomada_en, sonando_en, "
+                    "terminada_en, caduca_en, error")
+        pendientes = [dict(f) for f in self.db.todos(
+            f"SELECT {columnas} FROM tareas WHERE sesion_id = ? AND estado = 'pendiente' "
+            "ORDER BY prioridad, encolada_en, id", (s["id"],))]
+        recientes = [dict(f) for f in self.db.todos(
+            f"SELECT {columnas} FROM tareas WHERE sesion_id = ? AND estado NOT IN ('pendiente','tomada','sonando') "
+            "ORDER BY terminada_en DESC LIMIT ?", (s["id"], ultimas))]
+        return {"sesion": s, "en_curso": self.fila.en_curso(), "pendientes": pendientes, "recientes": recientes,
+                "frenos": sorted(self.fila.interruptores_vigentes())}

@@ -1,0 +1,5 @@
+temas_vetados: []
+terminos_internos: [prompt, vtshow]
+afirmaciones_prohibidas: []
+ignorar_usuarios: [nightbot, streamelements, streamlabs, moobot]
+no_negar_que_es_ia: true

@@ -1,0 +1,151 @@
+"""Adaptadores falsos: el mundo exterior simulado sobre un reloj.
+
+Modelan lo que importa para probar la fila: que el audio tarda, que OBS a
+veces no cambia de escena a la primera, que un medio termina solo, y que el
+mundo real sigue existiendo aunque el Conductor muera.
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+
+from ..reloj import Reloj
+
+
+@dataclass
+class _Audio:
+    clave: str
+    texto: str
+    inicio: int
+    fin: int
+    cortado: bool = False
+
+
+class VozFalsa:
+    def __init__(self, reloj: Reloj, ms_por_caracter: int = 55, minimo_ms: int = 900):
+        self.reloj = reloj
+        self.ms_por_caracter = ms_por_caracter
+        self.minimo_ms = minimo_ms
+        self.registro: list[_Audio] = []
+        self._por_clave: dict[str, _Audio] = {}
+
+    def duracion(self, texto: str) -> int:
+        return max(self.minimo_ms, len(texto) * self.ms_por_caracter)
+
+    def reproducir(self, clave: str, texto: str) -> None:
+        ahora = self.reloj.ahora()
+        audio = _Audio(clave, texto, ahora, ahora + self.duracion(texto))
+        self.registro.append(audio)
+        self._por_clave[clave] = audio
+
+    def estado(self, clave: str) -> str:
+        audio = self._por_clave.get(clave)
+        if audio is None:
+            return "desconocido"
+        if audio.cortado:
+            return "desconocido"
+        return "terminado" if self.reloj.ahora() >= audio.fin else "sonando"
+
+    def detener(self) -> None:
+        ahora = self.reloj.ahora()
+        for audio in self.registro:
+            if audio.inicio <= ahora < audio.fin and not audio.cortado:
+                audio.cortado = True
+                audio.fin = ahora
+
+    def veces_dicho(self, texto: str) -> int:
+        return sum(1 for a in self.registro if a.texto == texto and not a.cortado)
+
+    def intervalos(self) -> list[tuple[int, int]]:
+        return [(a.inicio, a.fin) for a in self.registro]
+
+
+class EscenaFalsa:
+    """OBS simulado. `rebeldes` = cuántas veces ignora el cambio a cada escena."""
+
+    def __init__(self, reloj: Reloj, inicial: str = "ESPERA", duraciones_ms: dict[str, int] | None = None,
+                 rebeldes: dict[str, int] | None = None, duracion_por_defecto_ms: int = 180_000):
+        self.reloj = reloj
+        self._actual = inicial
+        self.duraciones = duraciones_ms or {}
+        self.rebeldes = dict(rebeldes or {})
+        self.duracion_por_defecto = duracion_por_defecto_ms
+        self.historial: list[tuple[int, str]] = [(reloj.ahora(), inicial)]
+        self._medios: dict[str, tuple[int, int, bool]] = {}
+        self._reproducciones: dict[str, int] = {}
+        self._efectos: dict[str, str] = {}
+
+    def cambiar(self, nombre: str) -> None:
+        if self.rebeldes.get(nombre, 0) > 0:
+            self.rebeldes[nombre] -= 1
+            return
+        self._actual = nombre
+        self.historial.append((self.reloj.ahora(), nombre))
+
+    def actual(self) -> str | None:
+        return self._actual
+
+    def reproducir_medio(self, clave: str, archivo: str) -> None:
+        ahora = self.reloj.ahora()
+        self._medios[clave] = (ahora, ahora + self.duraciones.get(archivo, self.duracion_por_defecto), False)
+        self._reproducciones[clave] = self._reproducciones.get(clave, 0) + 1
+
+    def estado_medio(self, clave: str) -> str:
+        medio = self._medios.get(clave)
+        if medio is None:
+            return "desconocido"
+        inicio, fin, cortado = medio
+        if cortado:
+            return "desconocido"
+        return "terminado" if self.reloj.ahora() >= fin else "reproduciendo"
+
+    def detener_medio(self) -> None:
+        ahora = self.reloj.ahora()
+        for clave, (inicio, fin, cortado) in list(self._medios.items()):
+            if inicio <= ahora < fin and not cortado:
+                self._medios[clave] = (inicio, ahora, True)
+
+    def efecto(self, clave: str, nombre: str) -> None:
+        self._efectos[clave] = nombre
+
+    def efecto_lanzado(self, clave: str) -> bool:
+        return clave in self._efectos
+
+    def veces_reproducido(self, clave: str) -> int:
+        return self._reproducciones.get(clave, 0)
+
+
+class AvatarFalso:
+    def __init__(self, inicial: str = "neutral"):
+        self._actual = inicial
+        self.historial = [inicial]
+
+    def expresion(self, nombre: str) -> None:
+        self._actual = nombre
+        self.historial.append(nombre)
+
+    def actual(self) -> str | None:
+        return self._actual
+
+
+@dataclass
+class LLMFalso:
+    """LLM determinista. Modos: 'responder' al mensaje más antiguo, 'fijo' (siempre `texto_fijo`)."""
+    modo: str = "responder"
+    texto_fijo: str = ""
+    contextos_vistos: list[dict] = field(default_factory=list)
+
+    def generar(self, contexto: dict) -> dict | None:
+        self.contextos_vistos.append(json.loads(json.dumps(contexto)))
+        mensajes = contexto.get("mensajes", [])
+        if self.modo == "fijo":
+            atiende = [mensajes[0]["id"]] if mensajes else []
+            tema = contexto.get("tema_manager")
+            if not atiende and not tema:
+                return None
+            return {"texto": self.texto_fijo, "atiende": atiende, "tema_id": tema["id"] if tema else None}
+        if not mensajes:
+            return None
+        m = mensajes[0]
+        return {"texto": f"{m['nombre']}, qué bueno que lo dices: «{m['texto'][:60]}» (#{m['id']})",
+                "atiende": [m["id"]]}

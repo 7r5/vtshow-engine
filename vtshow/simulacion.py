@@ -1,0 +1,338 @@
+"""Simulación de un show completo sobre un reloj falso.
+
+Corre el Núcleo real (bases, fila, Programador, comandos) con adaptadores
+falsos para OBS, voz, avatar, LLM, chat y cocina. Dos horas de show se
+simulan en segundos, y los eventos llegan a su hora exacta: un mensaje puede
+caer a media canción igual que en vivo.
+
+    vtshow simular --horas 2
+"""
+from __future__ import annotations
+
+import hashlib
+import random
+from collections import Counter
+from dataclasses import dataclass, field
+
+from .adaptadores.falsos import AvatarFalso, EscenaFalsa, LLMFalso, VozFalsa
+from .conductor import ClienteLocal, Conductor
+from .db import de_json
+from .errores import Rechazado
+from .nucleo import cerebro
+from .nucleo.app import Nucleo
+from .nucleo.eventos import Evento, procesar
+from .reloj import HORA, MINUTO, SEGUNDO, RelojFalso
+
+
+@dataclass
+class Escenario:
+    semilla: int = 7
+    duracion_ms: int = 2 * HORA
+    personas: int = 40
+    mensajes: int = 300
+    vinculadas: int = 3
+    subs: int = 2
+    canciones: int = 3
+    pedido_sin_encontrar: bool = True
+    cocina_ms: int = 4 * MINUTO
+    duracion_cancion_ms: int = 3 * MINUTO
+    canario: str | None = None
+    ingesta_cae_en_ms: int | None = None
+    encargos_cierre: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Reporte:
+    sesion_id: int
+    metricas: dict
+    problemas: list[str]
+
+    @property
+    def ok(self) -> bool:
+        return not self.problemas
+
+
+class Simulacion:
+    def __init__(self, nucleo: Nucleo, slug: str, escenario: Escenario | None = None, llm: LLMFalso | None = None):
+        if not isinstance(nucleo.reloj, RelojFalso):
+            raise TypeError("la simulación necesita un RelojFalso")
+        self.n = nucleo
+        self.reloj: RelojFalso = nucleo.reloj
+        self.p = nucleo.personaje(slug)
+        self.e = escenario or Escenario()
+        self.llm = llm or LLMFalso()
+        self.azar = random.Random(self.e.semilla)
+        escenas = self.p.paquete.escenas
+        self.voz = VozFalsa(self.reloj)
+        self.escena = EscenaFalsa(self.reloj, inicial=escenas["ESPERA"],
+                                  duracion_por_defecto_ms=self.e.duracion_cancion_ms)
+        self.avatar = AvatarFalso()
+        self.conductor = Conductor(ClienteLocal(self.p), self.voz, self.escena, self.avatar, self.reloj,
+                                   escena_en_vivo=escenas["EN_VIVO"])
+        self.rechazos: Counter = Counter()
+        self.cocina_concurrencia_max = 0
+        self._trabajo: dict | None = None
+        self._fin_trabajo = 0
+        self._latido_cocina = 0
+        self._n_cerebro = 0
+        self._ingesta_viva = True
+        self.inicio = self.fin = 0
+
+    # ── preparación ───────────────────────────────────────────────
+
+    def preparar(self) -> None:
+        ahora = self.reloj.ahora()
+        self.inicio = ahora + 12 * MINUTO
+        self.fin = self.inicio + self.e.duracion_ms
+        self.n.anfitrion.autorizar(self.p.slug, desde=ahora - HORA, hasta=self.fin + HORA, via="panel")
+        self.n.anfitrion.programar_turno(self.p.slug, self.inicio, self.fin)
+        self.reloj.cada(2 * SEGUNDO, self.n.programador.tick)
+        self.reloj.cada(3 * SEGUNDO, self._cerebro)
+        self.reloj.cada(2 * SEGUNDO, self._cocina)
+        self.reloj.cada(30 * SEGUNDO, self._latido_ingesta)
+        if self.e.ingesta_cae_en_ms is not None:
+            self.reloj.en(self.inicio + self.e.ingesta_cae_en_ms, self._tumbar_ingesta)
+        self._programar_chat()
+        for i, texto in enumerate(self.e.encargos_cierre):
+            self.reloj.en(self.inicio + 5 * MINUTO + i, lambda t=texto, i=i: self._encargo(t, i))
+
+    def _programar_chat(self) -> None:
+        e, az = self.e, self.azar
+        gente = [(f"u{i}", f"fan{i:02d}") for i in range(e.personas)]
+        dobles = gente[: e.vinculadas]
+        for uid, usuario in dobles:
+            id_tw, _ = self.p.comunidad.identidad("twitch", f"tw-{uid}", usuario)
+            id_yt, _ = self.p.comunidad.identidad("youtube", f"yt-{uid}", f"{usuario}_yt")
+            self.p.comunidad.vincular(id_tw, id_yt, "confirmado", "mismo avatar y lo confirmó en el chat", "muse")
+        if e.canario:
+            id_dm, _ = self.p.comunidad.identidad("instagram", "ig-u0", gente[0][1])
+            self.p.comunidad.registrar_interaccion(identidad_id=id_dm, red="instagram", mensaje_id="dm-canario",
+                                                   tipo="dm", texto=f"secreto {e.canario}", registrada_por="muse")
+
+        ventana_llegadas = (2 * MINUTO, e.duracion_ms - 30 * MINUTO)
+        ventana_chat = (2 * MINUTO, e.duracion_ms - 5 * MINUTO)
+        n = 0
+        for i, (uid, usuario) in enumerate(gente):
+            red = self._red(uid)
+            self._chat(az.randint(*ventana_llegadas), red, uid, usuario, f"hola, soy {usuario}", n)
+            n += 1
+        for uid, usuario in dobles:  # también escriben desde la otra red: se les saluda una sola vez
+            self._chat(az.randint(*ventana_chat), "youtube", uid, usuario, "también ando por YouTube", n)
+            n += 1
+        temas = ["qué juegan hoy", "me encanta tu voz", "saludos desde Monterrey", "qué canción sigue",
+                 "ya cené", "jaja", "qué opinas del ska", "buenas noches"]
+        while n < e.mensajes:
+            uid, usuario = az.choice(gente)
+            red = self._red(uid)
+            self._chat(az.randint(*ventana_chat), red, uid, usuario, f"{az.choice(temas)} {n}", n)
+            n += 1
+        for k in range(e.canciones):
+            uid, usuario = gente[(k * 7 + 1) % len(gente)]
+            hueco = max(e.duracion_ms - 40 * MINUTO, 0) // max(e.canciones - 1, 1)
+            momento = 10 * MINUTO + k * hueco
+            red = self._red(uid)
+            if k == 0 and e.pedido_sin_encontrar:
+                self._chat(momento, red, uid, usuario, "!cancion Canción inexistente de Nadie", f"p{k}")
+                self._chat(momento + e.cocina_ms + 3 * MINUTO, red, uid, usuario,
+                           "aquí está https://youtu.be/ejemplo", f"l{k}")
+            else:
+                self._chat(momento, red, uid, usuario, f"!cancion Canción {k} de Artista {k}", f"p{k}")
+        for k in range(e.subs):
+            uid, usuario = gente[(k * 5 + 2) % len(gente)]
+            assert self._red(uid) == "twitch"
+            self.reloj.en(self.inicio + e.duracion_ms * (k + 1) // (e.subs + 1) + 7 * SEGUNDO,
+                          lambda uid=uid, usuario=usuario, k=k: self._evento(
+                              Evento("twitch", "sub", f"sub-{k}", f"tw-{uid}", usuario)))
+        if e.canario:
+            uid, usuario = gente[1]
+            self.reloj.en(self.inicio + 15 * MINUTO, lambda: self._evento(
+                Evento("twitch", "automod_retenido", "automod-1", f"tw-{uid}", usuario, texto=e.canario)))
+
+    def _red(self, uid: str) -> str:
+        return "youtube" if int(uid[1:]) % 3 == 0 else "twitch"
+
+    def _chat(self, offset: int, red: str, uid: str, usuario: str, texto: str, n) -> None:
+        prefijo = "yt" if red == "youtube" else "tw"
+        nombre = f"{usuario}_yt" if red == "youtube" and int(uid[1:]) < self.e.vinculadas else usuario
+        ev = Evento(red, "chat", f"{red}-m{n}", f"{prefijo}-{uid}", nombre, texto=texto)
+        self.reloj.en(self.inicio + offset, lambda: self._evento(ev))
+
+    def _evento(self, ev: Evento) -> None:
+        if self._ingesta_viva:
+            procesar(self.p, ev)
+
+    def _encargo(self, texto: str, i: int) -> None:
+        self.n.comandos[self.p.slug].recibir(clave=f"encargo-{i}", comando="agregar_a_cierre",
+                                            args={"texto": texto, "tipo": "felicitar"})
+
+    def _latido_ingesta(self):
+        if not self._ingesta_viva:
+            return False
+        self.p.salud.latido("ingesta", "conexión viva")
+
+    def _tumbar_ingesta(self) -> None:
+        self._ingesta_viva = False
+
+    # ── componentes falsos ────────────────────────────────────────
+
+    def _cerebro(self) -> None:
+        s = self.p.fila.sesion_activa()
+        if not s or s["estado"] != "en_vivo":
+            return
+        if self.p.db.uno("SELECT 1 FROM tareas WHERE sesion_id = ? AND origen = 'cerebro' "
+                         "AND estado IN ('pendiente','tomada','sonando')", (s["id"],)):
+            return
+        propuesta = self.llm.generar(cerebro.contexto(self.p))
+        if not propuesta:
+            return
+        self._n_cerebro += 1
+        try:
+            cerebro.proponer(self.p, texto=propuesta["texto"], atiende=propuesta.get("atiende"),
+                             tema_id=propuesta.get("tema_id"), clave=f"cerebro-{s['id']}-{self._n_cerebro}")
+        except Rechazado as e:
+            self.rechazos[e.codigo] += 1
+            if propuesta.get("atiende"):  # no se queda atorado en el mismo mensaje
+                cerebro.proponer(self.p, texto="", ignora=propuesta["atiende"],
+                                 clave=f"cerebro-ign-{s['id']}-{self._n_cerebro}")
+
+    def _cocina(self) -> None:
+        ahora = self.reloj.ahora()
+        a = self.n.anfitrion
+        vivas = a.db.valor("SELECT COUNT(*) FROM trabajos_cocina WHERE estado IN ('cocinando','verificando')")
+        self.cocina_concurrencia_max = max(self.cocina_concurrencia_max, vivas)
+        if self._trabajo is None:
+            t = a.cocina_tomar("cocina-falsa")
+            if t:
+                self._trabajo, self._fin_trabajo, self._latido_cocina = t, ahora + self.e.cocina_ms, ahora
+            return
+        t = self._trabajo
+        if ahora >= self._fin_trabajo:
+            c = self.p.db.uno("SELECT titulo, fuente_url FROM canciones WHERE id = ?", (t["cancion_ref"],))
+            if "inexistente" in c["titulo"].lower() and not c["fuente_url"]:
+                self.n.cocina_resultado(t["id"], "cocina-falsa", ok=False, no_encontrada=True)
+            else:
+                sha = hashlib.sha256(f"cancion-{t['cancion_ref']}".encode()).hexdigest()
+                self.n.cocina_resultado(t["id"], "cocina-falsa", ok=True,
+                                        archivo_ref=f"canciones/cancion-{t['cancion_ref']}-completa.mp3",
+                                        sha256=sha, duracion_ms=self.e.duracion_cancion_ms, bpm=96.0, desfase_ms=120)
+            self._trabajo = None
+        elif ahora - self._latido_cocina >= 20 * SEGUNDO:
+            a.cocina_latido(t["id"], "cocina-falsa")
+            self._latido_cocina = ahora
+
+    # ── correr y medir ────────────────────────────────────────────
+
+    def correr(self) -> Reporte:
+        self.correr_hasta(None)
+        return self.reporte()
+
+    def correr_hasta(self, momento: int | None) -> None:
+        """Corre el show (el Conductor sondea la fila) hasta `momento`, o hasta 20 min después del fin."""
+        if not self.inicio:
+            self.preparar()
+        limite = self.fin + 20 * MINUTO if momento is None else momento
+        while self.reloj.ahora() < limite:
+            if self.conductor.ejecutar_una() is None:
+                self.reloj.dormir(500)
+
+    def sesion_id(self) -> int:
+        return self.p.db.valor("SELECT id FROM sesiones ORDER BY id DESC LIMIT 1")
+
+    def reporte(self) -> Reporte:
+        db, sid = self.p.db, self.sesion_id()
+        problemas: list[str] = []
+        tareas = [dict(t) for t in db.todos("SELECT * FROM tareas WHERE sesion_id = ? ORDER BY id", (sid,))]
+        hechas = sorted((t for t in tareas if t["estado"] == "hecha"), key=lambda t: t["tomada_en"])
+
+        # Saludos: nadie sin saludo, nadie dos veces.
+        llegadas = [dict(l) for l in db.todos("SELECT * FROM llegadas WHERE sesion_id = ?", (sid,))]
+        sin_saludo = [l["persona_id"] for l in llegadas if l["saludada_en"] is None]
+        veces = Counter()
+        for t in hechas:
+            if t["tipo"] == "saludo":
+                for pid in de_json(t["payload"], {}).get("personas", []):
+                    veces[pid] += 1
+        for l in llegadas:
+            if l["saludada_en"] and l["saludo_tarea_id"] and \
+                    db.valor("SELECT tipo FROM tareas WHERE id = ?", (l["saludo_tarea_id"],)) != "saludo":
+                veces[l["persona_id"]] += 1  # saludada dentro de una receta (saludar_llegados)
+        duplicados = [pid for pid, n in veces.items() if n > 1]
+        personas_esperadas = self.e.personas
+        if sin_saludo:
+            problemas.append(f"{len(sin_saludo)} personas sin saludo")
+        if duplicados:
+            problemas.append(f"{len(duplicados)} personas saludadas más de una vez")
+        if len(llegadas) != personas_esperadas:
+            problemas.append(f"llegadas {len(llegadas)} ≠ personas {personas_esperadas}")
+
+        # Subs: tomadas en < 2 s después de que se libera la voz.
+        esperas_sub = []
+        for t in (t for t in tareas if t["tipo"] == "alerta"):
+            if t["tomada_en"] is None:
+                problemas.append(f"la alerta {t['id']} nunca se tomó")
+                continue
+            previas = [h["terminada_en"] for h in tareas if h["terminada_en"] and h["id"] != t["id"]
+                       and h["terminada_en"] <= t["tomada_en"]]
+            liberada = max([t["encolada_en"], *previas])
+            esperas_sub.append(t["tomada_en"] - liberada)
+        if any(e > 2 * SEGUNDO for e in esperas_sub):
+            problemas.append(f"una sub esperó {max(esperas_sub)} ms con la voz libre")
+
+        # Nada caducado se dijo; nada se encimó.
+        tarde = [t["id"] for t in hechas if t["caduca_en"] and t["caduca_en"] < t["tomada_en"]]
+        if tarde:
+            problemas.append(f"se dijeron tareas ya caducadas: {tarde}")
+        for a, b in zip(hechas, hechas[1:]):
+            if b["tomada_en"] < a["terminada_en"]:
+                problemas.append(f"las tareas {a['id']} y {b['id']} se enciman")
+
+        # Canciones completas, con regreso verificado a EN VIVO.
+        en_vivo = self.p.paquete.escenas["EN_VIVO"]
+        cantadas = [t for t in hechas if t["tipo"] == "cancion"]
+        for t in cantadas:
+            pasos = [dict(x) for x in db.todos("SELECT * FROM pasos WHERE tarea_id = ? ORDER BY n", (t["id"],))]
+            if any(x["estado"] not in ("hecho", "saltado") for x in pasos):
+                problemas.append(f"la canción {t['id']} cerró con pasos sin terminar")
+            regresos = [x for x in pasos if x["tipo"] == "escena"
+                        and de_json(x["parametros"], {}).get("nombre") == en_vivo and x["estado"] == "hecho"]
+            if not regresos or de_json(regresos[-1]["verificacion"], {}).get("escena_leida") != en_vivo:
+                problemas.append(f"la canción {t['id']} no tiene el regreso a EN VIVO verificado")
+        if len(cantadas) != self.e.canciones:
+            problemas.append(f"se cantaron {len(cantadas)} de {self.e.canciones} canciones")
+        if self.cocina_concurrencia_max > 1:
+            problemas.append(f"hubo {self.cocina_concurrencia_max} cocinas a la vez")
+
+        # Nada repetido.
+        repetidas = db.valor("SELECT COUNT(*) FROM (SELECT huella FROM lineas_dichas WHERE sesion_id = ? "
+                             "AND tarea_id IN (SELECT id FROM tareas WHERE origen = 'cerebro') "
+                             "GROUP BY huella HAVING COUNT(*) > 1)", (sid,))
+        if repetidas:
+            problemas.append(f"{repetidas} líneas del Cerebro se dijeron dos veces")
+
+        # Privacidad.
+        if self.e.canario:
+            textos = [t["texto"] or "" for t in tareas] + [x["texto"] or "" for x in db.todos(
+                "SELECT texto FROM pasos WHERE tarea_id IN (SELECT id FROM tareas WHERE sesion_id = ?)", (sid,))]
+            if any(self.e.canario in x for x in textos):
+                problemas.append("el canario apareció en una tarea")
+            if any(self.e.canario in str(c) for c in self.llm.contextos_vistos):
+                problemas.append("el canario apareció en el contexto del Cerebro")
+
+        sesion = self.p.sesion(sid)
+        metricas = {
+            "sesion_estado": sesion["estado"],
+            "tareas": Counter(t["estado"] for t in tareas),
+            "por_tipo": Counter(t["tipo"] for t in hechas),
+            "llegadas": len(llegadas),
+            "saludos_dados": sum(veces.values()),
+            "espera_max_sub_ms": max(esperas_sub, default=None),
+            "canciones_cantadas": len(cantadas),
+            "cocina_concurrencia_max": self.cocina_concurrencia_max,
+            "rechazos_cerebro": dict(self.rechazos),
+            "mensajes_atendidos": db.valor("SELECT COUNT(*) FROM interacciones WHERE sesion_id = ? "
+                                           "AND estado_atencion = 'atendido'", (sid,)),
+            "resumen": de_json(db.valor("SELECT contenido FROM resumenes_sesion WHERE sesion_id = ?", (sid,))),
+        }
+        if sesion["estado"] != "terminada":
+            problemas.append(f"la sesión terminó en «{sesion['estado']}»")
+        return Reporte(sid, metricas, problemas)

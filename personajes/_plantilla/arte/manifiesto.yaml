@@ -1,0 +1,3 @@
+# Los binarios (.pngRemix, PNG de expresiones) no van en el repo.
+# Cada archivo se registra aquí con su SHA-256 para verificar que el pod usa el correcto.
+archivos: []

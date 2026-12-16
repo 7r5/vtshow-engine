@@ -1,0 +1,23 @@
+# Datos vivos y secretos: nunca al repo.
+datos/
+respaldos/
+*.db
+*.db-wal
+*.db-shm
+despliegue/.env
+.env
+
+# Binarios de arte: solo su SHA-256 en arte/manifiesto.yaml.
+*.pngRemix
+personajes/*/arte/*.png
+*.mp3
+*.wav
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+build/
+dist/
