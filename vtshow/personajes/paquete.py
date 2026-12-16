@@ -376,15 +376,21 @@ class RespiracionYaml(_Estricto):
 
 
 class BocaYaml(_Estricto):
-    """Boca binaria (abierta/cerrada) sobre el volumen RMS (0 a 1) de la voz que la mueve."""
+    """Boca binaria (abierta/cerrada). Al cantar sigue la ENVOLVENTE que mide la cocina (0 a 1, relativo a la voz más
+    fuerte de la canción: `umbral_envolvente`); la voz que habla (y una canción sin envolvente) sigue el volumen RMS
+    absoluto (0 a 1: `umbral`)."""
     umbral: float = Field(0.08, gt=0, lt=1)          # abre al llegar a este volumen
     histeresis: float = Field(0.02, ge=0, lt=1)      # cierra por debajo de umbral − histeresis
     suavizado_ms: int = Field(60, ge=0, le=500)      # no cambia más seguido que esto (sin parpadeo)
+    umbral_envolvente: float = Field(0.12, gt=0, lt=1)       # lo mismo, sobre la envolvente de la cocina (255 = 1.0)
+    histeresis_envolvente: float = Field(0.04, ge=0, lt=1)
 
     @model_validator(mode="after")
     def _coherente(self):
         if self.histeresis >= self.umbral:
             raise ValueError("boca: la histéresis tiene que ser menor que el umbral")
+        if self.histeresis_envolvente >= self.umbral_envolvente:
+            raise ValueError("boca: la histéresis de la envolvente tiene que ser menor que su umbral")
         return self
 
 

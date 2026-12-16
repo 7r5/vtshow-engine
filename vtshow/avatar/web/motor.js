@@ -172,6 +172,32 @@ export function letraEn(letra, ms) {
   return { actual, progreso: (ms - actual.inicio_ms) / (actual.fin_ms - actual.inicio_ms), siguiente: sig };
 }
 
+// La boca que mide la cocina (vtshow/nucleo/boca.py): un byte por paso de la canción, 0 = cerrada, 255 = la voz más fuerte.
+const BOCA_PASO_MS = [10, 100];
+const BOCA_MAX_NIVELES = 75000;
+const BOCA_TOLERANCIA_MS = 2000; // cuánto puede diferir lo que dura la envolvente de lo que dura la mezcla
+const BASE64 = /^(?:[A-Za-z0-9+/]{4})+$|^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)$/;
+
+/** Los niveles de la envolvente de la boca {paso_ms, niveles: base64}, o ErrorPlan. */
+export function decodificarBoca(boca) {
+  if (!boca || typeof boca !== "object") throw new ErrorPlan("boca: no es un objeto");
+  const paso = boca.paso_ms;
+  if (!Number.isInteger(paso) || paso < BOCA_PASO_MS[0] || paso > BOCA_PASO_MS[1]) throw new ErrorPlan(`boca: paso_ms fuera de ${BOCA_PASO_MS[0]}–${BOCA_PASO_MS[1]}`);
+  if (typeof boca.niveles !== "string" || !BASE64.test(boca.niveles)) throw new ErrorPlan("boca: los niveles no son base64");
+  const crudo = atob(boca.niveles);
+  if (crudo.length > BOCA_MAX_NIVELES) throw new ErrorPlan(`boca: ${crudo.length} niveles`);
+  return { paso_ms: paso, niveles: Uint8Array.from(crudo, (c) => c.charCodeAt(0)) };
+}
+
+/** El nivel (0–1) de la envolvente a `ms` de la mezcla: es el MISMO reloj que el audio, no hay segunda reproducción. 0 fuera de la señal. */
+export function nivelDeEnvolvente(boca, ms) {
+  const i = Math.floor(ms / boca.paso_ms);
+  return i >= 0 && i < boca.niveles.length ? boca.niveles[i] / 255 : 0;
+}
+
+/** De dónde sale la boca de una canción: «envolvente» (la que mide la cocina), «guia» (tocada aparte) o «mezcla». */
+export const FUENTES_DE_BOCA = ["envolvente", "guia", "mezcla"];
+
 const RUTA_AUDIO = /^(?!.*\.\.)(?![/\\])[A-Za-z0-9._\-/]+\.(mp3|wav|ogg|flac|m4a)$/;
 const SHA = /^[0-9a-f]{64}$/;
 
@@ -182,12 +208,23 @@ export function validarPlan(plan, modelo) {
   if (!RUTA_AUDIO.test(plan.mezcla ?? "")) p.push("mezcla: ruta inválida");
   if (!SHA.test(plan.mezcla_sha256 ?? "")) p.push("mezcla_sha256: falta o no es un SHA-256");
   if (!Number.isInteger(plan.duracion_ms) || plan.duracion_ms <= 0) p.push("duracion_ms inválida");
-  if (!["guia", "mezcla"].includes(plan.boca_por)) p.push("boca_por debe ser «guia» o «mezcla»");
+  if (!FUENTES_DE_BOCA.includes(plan.boca_por)) p.push("boca_por debe ser «envolvente», «guia» o «mezcla»");
   if (plan.boca_por === "guia") {
     if (!RUTA_AUDIO.test(plan.guia ?? "")) p.push("guia: ruta inválida");
     if (!SHA.test(plan.guia_sha256 ?? "")) p.push("guia_sha256: falta o no es un SHA-256");
   }
+  if (plan.boca_por === "envolvente") { // la guía no se baja ni se toca: solo se lee la envolvente que ya viene en el plan
+    try {
+      const b = decodificarBoca(plan.boca);
+      const dura = b.niveles.length * b.paso_ms;
+      if (Number.isInteger(plan.duracion_ms) && Math.abs(dura - plan.duracion_ms) > BOCA_TOLERANCIA_MS) p.push(`boca: la envolvente dura ${dura} ms y la mezcla ${plan.duracion_ms} ms`);
+    } catch (e) {
+      if (!(e instanceof ErrorPlan)) throw e;
+      p.push(e.message);
+    }
+  }
   if (!finito(plan.guia_adelanto_ms ?? 0)) p.push("guia_adelanto_ms inválido");
+  if (!(finito(plan.boca_adelanto_ms ?? 0) && Math.abs(plan.boca_adelanto_ms ?? 0) <= 500)) p.push("boca_adelanto_ms inválido (±500 ms)");
   const letra = plan.letra ?? [];
   letra.forEach((l, i) => {
     if (!(l.inicio_ms >= 0 && l.fin_ms > l.inicio_ms && l.fin_ms <= plan.duracion_ms)) p.push(`letra ${l.n}: tiempos fuera de la canción`);

@@ -70,6 +70,15 @@ def escribir_wav(ruta: Path, duracion_s: float, tramos: list[tuple[float, float,
     return hashlib.sha256(ruta.read_bytes()).hexdigest()
 
 
+def envolvente_de(rafagas: list[tuple[float, float, int]], duracion_s: float, *, paso_ms: int = 20) -> dict:
+    """La envolvente de la boca como la entrega la cocina (vtshow/nucleo/boca.py): un byte por paso, 0 = cerrada,
+    255 = la voz más fuerte. Cada ráfaga es (inicio_s, fin_s, nivel 0–255)."""
+    import base64
+    n = round(duracion_s * 1000 / paso_ms)
+    niveles = bytes(next((nivel for ini, fin, nivel in rafagas if ini * 1000 <= i * paso_ms < fin * 1000), 0) for i in range(n))
+    return {"paso_ms": paso_ms, "niveles": base64.b64encode(niveles).decode("ascii")}
+
+
 # ── servidor y navegador ──────────────────────────────────────────
 
 def puerto_libre() -> int:

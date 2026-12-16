@@ -67,7 +67,11 @@ class Pagina {
     this.config = config;
     this.modelo = M.crearModelo(capas, { estados: config.estados, base: config.base });
     this.avisos.push(...this.modelo.avisos);
-    this.boca = new M.Boca(config.boca);
+    // Dos bocas: la de la voz (RMS absoluto, `umbral`) y la de la envolvente de la cocina (0–1 relativo a la voz más fuerte).
+    const { umbral_envolvente, histeresis_envolvente, ...absoluta } = config.boca;
+    this.bocaVoz = new M.Boca(absoluta);
+    this.bocaEnvolvente = new M.Boca({ umbral: umbral_envolvente, histeresis: histeresis_envolvente, suavizado_ms: absoluta.suavizado_ms });
+    this.boca = this.bocaVoz;
     this.infoImagen = new Map();
     for (const e of this.modelo.estados.values()) {
       for (const c of e.capas) this.infoImagen.set(c.imagen, { w: c.tamano[0] * c.cuadros, h: c.tamano[1], cuadros: c.cuadros });
@@ -227,7 +231,10 @@ class Pagina {
     return this.audio.decodeAudioData(bytes);
   }
 
-  /** Baja y verifica la mezcla y la guía; de la guía solo se queda la envolvente de su volumen. */
+  /**
+   * Baja y verifica la mezcla. La boca sale de la envolvente que mide la cocina y viene en el plan (la guía ni se baja);
+   * solo si el plan no la trae se baja la guía (o se usa la mezcla) y de ella solo se queda la envolvente de su volumen.
+   */
   cargarCancion(clave, plan) {
     if (!this.cargas.has(clave)) {
       const p = (async () => {
@@ -238,9 +245,10 @@ class Pagina {
         if (Math.abs(mezcla.duration * 1000 - plan.duracion_ms) > 1000) {
           throw new Error(`la mezcla dura ${Math.round(mezcla.duration * 1000)} ms y el plan dice ${plan.duracion_ms}`);
         }
+        if (plan.boca_por === "envolvente") return { mezcla, env: null, boca: M.decodificarBoca(plan.boca) };
         const fuente = guia ?? mezcla;
         const env = M.envolvente(Array.from({ length: fuente.numberOfChannels }, (_, i) => fuente.getChannelData(i)), fuente.sampleRate, VENTANA_MS);
-        return { mezcla, env };
+        return { mezcla, env, boca: null };
       })();
       p.catch(() => this.cargas.delete(clave)); // una carga fallida se puede reintentar
       this.cargas.set(clave, p);
@@ -275,14 +283,14 @@ class Pagina {
       throw new Error(`ya suena «${this.canto.plan.titulo}»: no se canta otra encima`);
     }
     const problemas = M.validarPlan(plan, this.modelo);
-    const canto = { clave, plan, fase: "cargando", t0: null, env: null, fuente: null, error: null,
+    const canto = { clave, plan, fase: "cargando", t0: null, env: null, boca: null, nivelBoca: null, fuente: null, error: null,
       evidencia: { lineas: [], caras: [], boca: [], retraso_cara_max_ms: 0 }, lineaMostrada: null, deseada: null };
     this.canto = canto;
     this.cursorAnterior = null;
     this.boca.reiniciar();
     try {
       if (problemas.length) throw new Error(`plan inválido: ${problemas.join("; ")}`);
-      const { mezcla, env } = await this.cargarCancion(clave, plan);
+      const { mezcla, env, boca } = await this.cargarCancion(clave, plan);
       const primera = plan.expresiones[0]?.expresion ?? null;
       if (primera) await this.cambiarEstado(primera); // la primera cara ya está puesta cuando empieza a sonar
       if (this.canto !== canto || canto.fase === "cortado") return; // la cortaron mientras cargaba
@@ -293,6 +301,7 @@ class Pagina {
       if (!(await this.audioListo())) throw new Error(`el audio está «${this.audio.state}»: Chromium necesita --autoplay-policy=no-user-gesture-required`);
       if (this.canto !== canto || canto.fase === "cortado") return;
       canto.env = env;
+      canto.boca = boca;
       const fuente = this.audio.createBufferSource();
       fuente.buffer = mezcla;
       this.conectarAlAire(fuente, "mezcla");
@@ -391,10 +400,19 @@ class Pagina {
     }
     if (cantando) this.seguirCancion(c, cursor);
 
-    // la boca: la guía (o la mezcla, si no hay) adelantada, o la voz que habla
+    // la boca: la envolvente de la cocina leída con el cursor de la mezcla (un solo reloj, sin segunda reproducción), o
+    // —si el plan no la trae— la guía tocada aparte adelantada, o la mezcla; o la voz que habla
+    const envolvente = cantando && c.boca !== null;
+    const boca = envolvente ? this.bocaEnvolvente : this.bocaVoz;
+    if (this.boca !== boca) { this.boca = boca; boca.reiniciar(); }
     let nivel = 0;
-    if (cantando) nivel = M.nivelEn(c.env, VENTANA_MS, cursor + (c.plan.guia_adelanto_ms ?? 0));
-    else if (this.voz?.estado === "sonando") nivel = M.nivelEn(this.voz.env, VENTANA_MS, (this.audio.currentTime - this.voz.t0) * 1000);
+    if (envolvente) {
+      nivel = M.nivelDeEnvolvente(c.boca, cursor + (c.plan.boca_adelanto_ms ?? 0));
+      c.nivelBoca = Math.round(nivel * 255);
+    } else if (cantando) {
+      const adelanto = c.plan.boca_por === "guia" ? (c.plan.guia_adelanto_ms ?? 0) : (c.plan.boca_adelanto_ms ?? 0);
+      nivel = M.nivelEn(c.env, VENTANA_MS, cursor + adelanto);
+    } else if (this.voz?.estado === "sonando") nivel = M.nivelEn(this.voz.env, VENTANA_MS, (this.audio.currentTime - this.voz.t0) * 1000);
     const antes = this.boca.abierta;
     this.boca.actualizar(nivel, ahora);
     if (cantando && this.boca.abierta !== antes) { if (c.evidencia.boca.length < 500) c.evidencia.boca.push({ cursor_ms: Math.round(cursor), abierta: this.boca.abierta }); }
@@ -483,6 +501,8 @@ class Pagina {
         linea: c.fase === "reproduciendo" ? c.lineaMostrada : null,
         expresion: this.estado?.nombre ?? null,
         guia_al_aire: this.audioRoles.has("guia"),
+        boca_por: c.plan.boca_por,
+        boca: c.boca !== null && c.fase === "reproduciendo" ? c.nivelBoca : null,
         deriva_ms: c.fase === "reproduciendo" ? Math.round(Math.max(0, ...this.intervalos.map((i) => i.d))) : 0,
         evidencia: c.evidencia,
       };

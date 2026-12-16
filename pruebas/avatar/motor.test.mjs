@@ -421,3 +421,57 @@ test("vaciar la caché suelta todo y deja la cuenta en cero", async () => {
   assert.equal(c.usado, 0);
   assert.ok(!c.tiene("a") && !c.tiene("b") && c.obtener("a") === null);
 });
+
+// ── la boca por la envolvente de la cocina ────────────────────────
+
+const b64 = (bytes) => Buffer.from(bytes).toString("base64");
+const bocaDePrueba = (niveles = [0, 0, 128, 255, 255, 0], paso_ms = 20) => ({ paso_ms, niveles: b64(niveles) });
+const planConEnvolvente = (extra = {}) => planDePrueba({
+  boca_por: "envolvente", boca: bocaDePrueba(new Uint8Array(3000).fill(10)), guia: null, guia_sha256: null, ...extra, // 3000 × 20 ms = 60 s
+});
+
+test("la envolvente de la cocina se lee con el reloj de la mezcla: un byte por paso, 0 = cerrada y 255 = la voz más fuerte", () => {
+  const b = M.decodificarBoca(bocaDePrueba());
+  assert.deepEqual([...b.niveles], [0, 0, 128, 255, 255, 0]);
+  assert.equal(b.paso_ms, 20);
+  cerca(M.nivelDeEnvolvente(b, 0), 0); cerca(M.nivelDeEnvolvente(b, 39), 0);
+  cerca(M.nivelDeEnvolvente(b, 40), 128 / 255); cerca(M.nivelDeEnvolvente(b, 59), 128 / 255);
+  cerca(M.nivelDeEnvolvente(b, 60), 1); cerca(M.nivelDeEnvolvente(b, 99), 1);
+  assert.equal(M.nivelDeEnvolvente(b, 100), 0, "después del último paso hay silencio");
+  assert.equal(M.nivelDeEnvolvente(b, 120), 0); assert.equal(M.nivelDeEnvolvente(b, -5), 0, "antes de empezar la mezcla");
+  const otro = M.decodificarBoca(bocaDePrueba([10, 20, 30], 50)); // el paso lo manda la envolvente, no es siempre 20 ms
+  cerca(M.nivelDeEnvolvente(otro, 49), 10 / 255); cerca(M.nivelDeEnvolvente(otro, 50), 20 / 255); cerca(M.nivelDeEnvolvente(otro, 149), 30 / 255);
+  assert.equal(M.nivelDeEnvolvente(otro, 150), 0);
+});
+
+test("una envolvente que no sirve se rechaza con su motivo", () => {
+  const caso = (boca, esperado) => assert.throws(() => M.decodificarBoca(boca), (e) => e instanceof M.ErrorPlan && esperado.test(e.message), String(JSON.stringify(boca)).slice(0, 50));
+  for (const paso of [9, 101, 0, -20, 20.5, "20", null, undefined]) caso({ paso_ms: paso, niveles: b64([1]) }, /paso_ms/);
+  for (const niveles of ["", "abc", "AA=", "====", "!!!!", "AAAA AAAA", 5, null, undefined, "AAAA\n"]) caso({ paso_ms: 20, niveles }, /base64/);
+  caso({ paso_ms: 20, niveles: b64(new Uint8Array(75001)) }, /75001 niveles/);
+  for (const boca of [null, undefined, "x", 5]) caso(boca, /no es un objeto/);
+  assert.equal(M.decodificarBoca({ paso_ms: 100, niveles: b64(new Uint8Array(75000)) }).niveles.length, 75000, "el tope es 75 000 y entra");
+  assert.equal(M.decodificarBoca({ paso_ms: 10, niveles: b64([7]) }).niveles[0], 7, "10 y 100 ms son pasos válidos");
+});
+
+test("un plan con la envolvente no necesita guía: ni ruta ni SHA", () => {
+  const m = modeloDePrueba();
+  assert.deepEqual(M.validarPlan(planConEnvolvente(), m), []);
+  assert.deepEqual(M.validarPlan(planConEnvolvente({ boca_adelanto_ms: -120 }), m), []);
+  assert.deepEqual(M.validarPlan(planConEnvolvente({ guia: "../mala.wav", guia_sha256: "no" }), m), [], "la guía no se baja: no se revisa");
+});
+
+test("el plan con envolvente se revisa: falta, está rota, no cuadra con la mezcla o el ajuste fino se pasa", () => {
+  const m = modeloDePrueba();
+  const caso = (extra, esperado) => assert.match(M.validarPlan(planConEnvolvente(extra), m).join(" | "), esperado, JSON.stringify(extra).slice(0, 70));
+  caso({ boca: null }, /no es un objeto/);
+  caso({ boca: { paso_ms: 20, niveles: "###" } }, /base64/);
+  caso({ boca: bocaDePrueba(new Uint8Array(1000)) }, /la envolvente dura 20000 ms y la mezcla 60000 ms/);
+  caso({ boca: bocaDePrueba(new Uint8Array(3101)) }, /la envolvente dura 62020 ms/);
+  assert.deepEqual(M.validarPlan(planConEnvolvente({ boca: bocaDePrueba(new Uint8Array(3099)) }), m), [], "dos segundos de diferencia se toleran");
+  caso({ boca_adelanto_ms: 501 }, /boca_adelanto_ms/);
+  caso({ boca_adelanto_ms: -501 }, /boca_adelanto_ms/);
+  caso({ boca_adelanto_ms: "mucho" }, /boca_adelanto_ms/);
+  caso({ boca_por: "radio" }, /envolvente/);
+  assert.match(M.validarPlan(planDePrueba({ boca_por: "guia", guia: null }), m).join("|"), /guia: ruta/, "sin envolvente la guía sigue siendo de respaldo y se revisa");
+});

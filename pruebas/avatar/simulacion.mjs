@@ -34,16 +34,28 @@ const encuadre = M.calcularEncuadre(M.limitesDelModelo(modelo, holgura), ANCHO, 
 const plano = M.validarPlan(plan, modelo);
 if (plano.length) mal(0, `el plan del Núcleo no pasa la revisión de la página: ${plano.join("; ")}`);
 
-// ── la voz guía: una ráfaga por línea de la letra, adelantada como dice el plan (en su propio archivo) ──
+// ── la boca: la envolvente de la cocina (con el cursor de la mezcla) o, sin ella, la voz guía tocada aparte ──
+// La voz de la prueba habla justo cuando dice la letra: la envolvente trae una ráfaga por línea, y la guía (que va
+// adelantada en su propio archivo) también. Así, con cualquiera de las dos, la boca tiene que abrir con la línea.
+const modoBoca = plan.boca_por ?? "guia";
 const adelanto = plan.guia_adelanto_ms ?? 0;
-const TASA = 8000;
-const pcm = new Float32Array(Math.ceil(((plan.duracion_ms + adelanto + 2000) / 1000) * TASA));
-for (const l of plan.letra) {
-  for (let i = Math.floor(((l.inicio_ms + adelanto) / 1000) * TASA); i < Math.floor(((l.fin_ms + adelanto) / 1000) * TASA); i++) {
-    pcm[i] = 0.5 * Math.sin((2 * Math.PI * 220 * i) / TASA);
+let nivelDeBoca, desplazamiento = 0, umbralesBoca = avatar.boca;
+if (modoBoca === "envolvente") {
+  const envolvente = M.decodificarBoca(plan.boca);
+  desplazamiento = plan.boca_adelanto_ms ?? 0; // el ajuste fino corre la boca: abre `desplazamiento` ms antes
+  nivelDeBoca = (t) => M.nivelDeEnvolvente(envolvente, t + desplazamiento);
+  umbralesBoca = { umbral: avatar.boca.umbral_envolvente, histeresis: avatar.boca.histeresis_envolvente, suavizado_ms: avatar.boca.suavizado_ms };
+} else {
+  const TASA = 8000;
+  const pcm = new Float32Array(Math.ceil(((plan.duracion_ms + adelanto + 2000) / 1000) * TASA));
+  for (const l of plan.letra) {
+    for (let i = Math.floor(((l.inicio_ms + adelanto) / 1000) * TASA); i < Math.floor(((l.fin_ms + adelanto) / 1000) * TASA); i++) {
+      pcm[i] = 0.5 * Math.sin((2 * Math.PI * 220 * i) / TASA);
+    }
   }
+  const env = M.envolvente([pcm], TASA, VENTANA_MS);
+  nivelDeBoca = (t) => M.nivelEn(env, VENTANA_MS, t + adelanto);
 }
-const env = M.envolvente([pcm], TASA, VENTANA_MS);
 
 // ── la caché de imágenes, con el presupuesto justo para lo que la página fija (base, cara y vecinas) ──
 const costoDe = (ruta) => {
@@ -63,7 +75,7 @@ const liberadas = [];
 const cache = new M.CacheImagenes({ presupuesto: Math.ceil(peorFijado * 1.05), cargar: async (r) => ({ imagen: { r }, costo: costoDe(r) }), liberar: (i) => liberadas.push(i.r) });
 
 // ── a correr la canción ──
-const boca = new M.Boca(avatar.boca);
+const boca = new M.Boca(umbralesBoca);
 const caras = [], lineas = [], progresos = new Map(), aperturas = [];
 let cara = null, entroEn = 0, bocaAntes = false, previo = null, lineaAntes = null, precargadas = new Set();
 const segmentos = []; // por cara: instante, cruces de x por cero, máximos
@@ -114,7 +126,7 @@ for (let t = 0; t <= total + 1000; t = (++frames) * DT) {
   }
 
   // la boca: sigue a la guía, que va adelantada
-  const abierta = boca.actualizar(M.nivelEn(env, VENTANA_MS, t + adelanto), t);
+  const abierta = boca.actualizar(nivelDeBoca(t), t);
   if (abierta !== bocaAntes) { aperturas.push({ abre: abierta, t }); bocaAntes = abierta; }
 
   // la pose: movimiento del modelo + respiración + balanceo
@@ -190,8 +202,8 @@ if (abre.length !== plan.letra.length || cierra.length !== plan.letra.length) {
 }
 plan.letra.forEach((l, i) => {
   const tol = 3 * DT + VENTANA_MS;
-  if (abre[i] && Math.abs(abre[i].t - l.inicio_ms) > tol) mal(abre[i].t, `la boca abrió en ${abre[i].t.toFixed(0)} ms y la línea ${l.n} empieza en ${l.inicio_ms} ms`);
-  if (cierra[i] && Math.abs(cierra[i].t - l.fin_ms) > tol) mal(cierra[i].t, `la boca cerró en ${cierra[i].t.toFixed(0)} ms y la línea ${l.n} termina en ${l.fin_ms} ms`);
+  if (abre[i] && Math.abs(abre[i].t - (l.inicio_ms - desplazamiento)) > tol) mal(abre[i].t, `la boca abrió en ${abre[i].t.toFixed(0)} ms y la línea ${l.n} empieza en ${l.inicio_ms - desplazamiento} ms`);
+  if (cierra[i] && Math.abs(cierra[i].t - (l.fin_ms - desplazamiento)) > tol) mal(cierra[i].t, `la boca cerró en ${cierra[i].t.toFixed(0)} ms y la línea ${l.n} termina en ${l.fin_ms - desplazamiento} ms`);
 });
 if (bocaAntes) mal(total, "la canción terminó con la boca abierta");
 
@@ -221,7 +233,7 @@ console.log(JSON.stringify({
   problemas,
   resumen: {
     cuadros: frames, duracion_ms: total, caras: caras.map((c) => c.cara), cambios_de_cara_ms: caras.map((c) => Math.round(c.t)),
-    lineas: lineas.map((l) => l.n), aperturas_de_boca: abre.length, sin_imagen: sinImagen,
+    lineas: lineas.map((l) => l.n), boca_por: modoBoca, aperturas_de_boca: abre.length, sin_imagen: sinImagen,
     holgura, peor_desplazamiento: { x: peorDx, y: peorDy }, salto_al_cambiar_de_cara_px: saltoEnCambio,
     cache: { presupuesto: cache.presupuesto, usado: cache.usado, liberadas: liberadas.length, peor_fijado: peorFijado,
       todas_las_caras: rutasDeCaras([modelo.base, ...plan.expresiones.map((e) => e.expresion)]).reduce((s, r) => s + costoDe(r), 0) }, escala: encuadre.escala,

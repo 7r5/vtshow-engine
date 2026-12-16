@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from avatar_mundo import preparar_arte
+from avatar_mundo import envolvente_de, preparar_arte
 from conftest import cancion_en_fila, en_vivo
 from vtshow.nucleo import canto
 from vtshow.reloj import MINUTO
@@ -76,6 +76,21 @@ def test_una_cancion_completa_sale_bien_de_principio_a_fin(p, reloj, arte, tmp_p
     assert len(r["vaivenes"]) == len(r["caras"])
 
 
+def con_envolvente(plan: dict, **extra) -> dict:
+    """El plan como lo deja la cocina: la boca medida una sola vez (una ráfaga por línea de la letra)."""
+    rafagas = [(l["inicio_ms"] / 1000, l["fin_ms"] / 1000, 200) for l in plan["letra"]]
+    return {**plan, "boca_por": "envolvente", "boca": envolvente_de(rafagas, plan["duracion_ms"] / 1000), "boca_adelanto_ms": 0, **extra}
+
+
+@pytest.mark.parametrize("ajuste_ms", [0, 150, -100])
+def test_una_cancion_completa_con_la_boca_por_la_envolvente_de_la_cocina(p, reloj, arte, tmp_path, ajuste_ms):
+    plan = con_envolvente(plan_de(p, reloj, "ranchera", 4 * MINUTO), boca_adelanto_ms=ajuste_ms)
+    salida = correr(tmp_path, arte, plan, p.paquete.canto.cada_expresion_s)
+    assert salida["problemas"] == [], "\n".join(salida["problemas"])
+    r = salida["resumen"]
+    assert r["boca_por"] == "envolvente" and r["aperturas_de_boca"] == 6 and r["lineas"] == [1, 2, 3, 4, 5, 6]
+
+
 def test_sin_bpm_la_cancion_se_canta_igual_sin_balanceo(p, reloj, arte, tmp_path):
     plan = plan_de(p, reloj, "ranchera", 3 * MINUTO, bpm=None, desfase_ms=None)
     assert plan["balanceo"] is None
@@ -104,6 +119,8 @@ MOTOR_ROTO = [
     ("la letra aparece tarde", "if (l.inicio_ms <= ms && ms < l.fin_ms) actual = l;", "if (l.inicio_ms + 200 <= ms && ms < l.fin_ms) actual = l;", r"después de su inicio"),
     ("el karaoke no avanza", "progreso: (ms - actual.inicio_ms) / (actual.fin_ms - actual.inicio_ms)", "progreso: 0", r"no recorre toda"),
     ("la boca sin adelanto de histéresis", "this.umbral - this.histeresis", "this.umbral + 5", r"boca"),
+    ("la envolvente corrida un paso", "const i = Math.floor(ms / boca.paso_ms);", "const i = Math.floor(ms / boca.paso_ms) + 50;", r"la boca (abrió|cerró)"),
+    ("la envolvente con el paso equivocado", "const i = Math.floor(ms / boca.paso_ms);", "const i = Math.floor(ms / (boca.paso_ms * 2));", r"la boca"),
     ("el balanceo se sale de su amplitud", "rampa * (perfil.amplitud_px ?? 0) * Math.sin", "rampa * 2 * (perfil.amplitud_px ?? 0) * Math.sin", r"pasa de la amplitud"),
     ("el rebote hacia abajo", "const y = -rampa", "const y = rampa", r"rebote"),
     ("la caché suelta lo fijado", "!this.fijadas.has(k) && (!viejo", "(!viejo", r"soltó lo que debía|cierre|sin su imagen"),
@@ -119,6 +136,8 @@ def test_la_simulacion_atrapa_un_motor_roto_a_proposito(p, reloj, arte, tmp_path
     roto = tmp_path / "motor.js"
     roto.write_text(original.replace(antes, despues, 1), encoding="utf-8")
     plan = plan_de(p, reloj, "ranchera", 4 * MINUTO)
+    if nombre.startswith("la envolvente"):
+        plan = con_envolvente(plan)
     salida = correr(tmp_path, arte, plan, p.paquete.canto.cada_expresion_s, motor=roto)
     assert salida["problemas"], f"SOBREVIVIÓ a la simulación: «{nombre}»"
     assert re.search(delata, " | ".join(salida["problemas"])), f"«{nombre}»: la simulación se quejó de otra cosa:\n" + "\n".join(salida["problemas"][:6])

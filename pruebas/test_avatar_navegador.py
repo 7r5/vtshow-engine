@@ -12,7 +12,7 @@ import httpx
 import pytest
 
 import modelo_falso as mf
-from avatar_mundo import escribir_wav, lanzar, playwright_iniciado, preparar_arte, servidor_vivo
+from avatar_mundo import envolvente_de, escribir_wav, lanzar, playwright_iniciado, preparar_arte, servidor_vivo
 from vtshow.avatar.servidor import desde_paquete
 
 # Solo para pruebas/test_avatar_mutaciones.py: una copia de la página rota a propósito, para ver que estas pruebas se enteran.
@@ -250,16 +250,16 @@ MUESTREAR = """
     const c = P.canto; if (!c || c.fase !== 'reproduciendo') return;
     const pose = P.ultimaPose;
     window.__muestras.push({ cursor: P.cursorMs(), actual: d.base.textContent, lleno: d.lleno.textContent, p: d.actual.style.getPropertyValue('--p'),
-      siguiente: d.siguiente.textContent, cara: P.estado.nombre, boca: P.boca.abierta, bx: pose.componentes.balanceo.x, by: pose.componentes.balanceo.y,
+      siguiente: d.siguiente.textContent, cara: P.estado.nombre, boca: P.boca.abierta, nivel: c.nivelBoca, rep: P.foto().canto?.boca ?? null, bx: pose.componentes.balanceo.x, by: pose.componentes.balanceo.y,
       rampa: pose.componentes.balanceo.rampa, dx: pose.dx, dy: pose.dy, resp: pose.componentes.respiracion });
   }, 20);
 }
 """
 
 
-def cantar_completa(mundo, p, clave="cancion-1"):
+def cantar_completa(mundo, p, clave="cancion-1", **plan_extra):
     ev(p, MUESTREAR)
-    mundo.orden(tipo="cantar", clave=clave, plan=mundo.plan())
+    mundo.orden(tipo="cantar", clave=clave, plan=mundo.plan(**plan_extra))
     esperar(lambda: (mundo.foto().get("canto") or {}).get("estado") == "reproduciendo", 8, "no empezó a sonar")
     esperar(lambda: (mundo.foto().get("canto") or {}).get("estado") == "terminado", DURACION_MS / 1000 + 8, "no terminó")
     return ev(p, "window.__muestras")
@@ -343,6 +343,69 @@ def test_canta_con_letra_caras_boca_y_balanceo_y_cierra_con_la_cara_feliz(pagina
     assert f["pagina"]["errores"] == []
 
 
+@pytest.mark.parametrize("ajuste_ms", [0, 200, -150])
+def test_la_boca_sigue_la_envolvente_de_la_cocina_con_el_reloj_de_la_mezcla_sin_tocar_la_guia(pagina, ajuste_ms):
+    """La cocina mide la voz una sola vez y la página la lee con el cursor de la propia mezcla: no hay segunda
+    reproducción, así que no hay offset fijo que compensar (el «−0.63 s» queda de respaldo, solo sin envolvente)."""
+    p = pagina.abrir(espiar=True)
+    pedidas = []
+    p.on("request", lambda r: pedidas.append(r.url))
+    envolvente = envolvente_de([(a, b, 200) for a, b, _ in GUIA_RAFAGAS], DURACION_MS / 1000)
+    muestras = cantar_completa(pagina, p, f"c-envolvente{ajuste_ms}", boca_por="envolvente", boca=envolvente, boca_adelanto_ms=ajuste_ms,
+                               guia=None, guia_sha256=None, guia_adelanto_ms=630)
+    c = pagina.foto()["canto"]
+    assert c["estado"] == "terminado" and c["error"] is None and c["boca_por"] == "envolvente" and c["guia_al_aire"] is False
+
+    # la boca abre y cierra con la envolvente (desplazada solo por el ajuste fino), sin el adelanto de la guía
+    abierta = [(ini * 1000 - ajuste_ms, fin * 1000 - ajuste_ms) for ini, fin, _ in GUIA_RAFAGAS]
+    for m in muestras:
+        t = m["cursor"]
+        if any(a + 110 <= t < b - 110 for a, b in abierta):
+            assert m["boca"] is True and m["nivel"] == 200 == m["rep"], f"debía estar abierta a {t:.0f} ms (ajuste {ajuste_ms})"
+        elif all(not (a - 110 <= t < b + 110) for a, b in abierta):
+            assert m["boca"] is False and m["nivel"] == 0 == m["rep"], f"debía estar cerrada a {t:.0f} ms (ajuste {ajuste_ms})"
+    cambios = c["evidencia"]["boca"]
+    assert [x["abierta"] for x in cambios] == [True, False] * 3
+    for cambio, esperado in zip(cambios, [t for a, b in abierta for t in (a, b)]):
+        assert abs(cambio["cursor_ms"] - esperado) < 110, (cambio, esperado)
+
+    # la guía ni se pidió: no se bajó, no se decodificó, no se conectó. Solo se tocó la mezcla.
+    assert not [u for u in pedidas if "guia" in u], pedidas
+    assert ev(p, "window.__arranques") == [{"canales": 2, "duracion": pytest.approx(DURACION_MS / 1000, abs=0.05)}]
+    assert all(c_[2] == 2 for c_ in ev(p, "window.__conexiones") if c_[0] == "AudioBufferSourceNode")
+    assert pagina.foto()["pagina"]["errores"] == []
+
+
+def test_una_voz_debil_no_abre_la_boca_y_una_normal_si(pagina):
+    """El umbral de la envolvente es relativo a la voz más fuerte de la canción (`umbral_envolvente`, 0.12): un murmullo
+    de 25/255 (0.098) no abre la boca aunque pase el umbral absoluto de la voz que habla (0.08); 40/255 (0.157) sí."""
+    p = pagina.abrir(espiar=True)
+    envolvente = envolvente_de([(1.0, 2.0, 25), (3.0, 4.5, 40), (6.0, 7.0, 200)], DURACION_MS / 1000)
+    muestras = cantar_completa(pagina, p, "c-debil", boca_por="envolvente", boca=envolvente, guia=None, guia_sha256=None)
+    debil = [m for m in muestras if 1100 < m["cursor"] < 1900]
+    medio = [m for m in muestras if 3100 < m["cursor"] < 4400]
+    assert debil and all(m["nivel"] == 25 and m["boca"] is False for m in debil), "25/255 es un murmullo: la boca sigue cerrada"
+    assert medio and all(m["nivel"] == 40 and m["boca"] is True for m in medio), "40/255 ya es voz: la boca se abre"
+    assert [x["abierta"] for x in pagina.foto()["canto"]["evidencia"]["boca"]] == [True, False, True, False]
+
+
+def test_la_boca_por_envolvente_vuelve_a_la_boca_de_la_voz_al_terminar(pagina):
+    """Dos bocas con umbrales distintos (relativo a la voz fuerte / volumen absoluto): al terminar la canción
+    la voz que habla usa la suya y la boca se mueve con ella."""
+    p = pagina.abrir(espiar=True)
+    cantar_completa(pagina, p, "c-dos-bocas", boca_por="envolvente", boca=envolvente_de([(a, b, 200) for a, b, _ in GUIA_RAFAGAS], DURACION_MS / 1000), guia=None, guia_sha256=None)
+    pagina.orden(tipo="cerrar_canto", expresion_final="feliz")
+    esperar(lambda: pagina.foto()["limpio"], 5)
+    ev(p, "() => { window.__boca = []; setInterval(() => window.__boca.push([window.avatarPrueba.pagina.boca.abierta, window.avatarPrueba.pagina.voz?.estado ?? null]), 20); }")
+    pagina.orden(tipo="hablar", clave="v-despues", ref="voz/frase.wav", sha256=pagina.hashes["voz"])
+    esperar(lambda: (pagina.foto().get("voz") or {}).get("estado") == "sonando", 5)
+    esperar(lambda: (pagina.foto().get("voz") or {}).get("estado") == "terminado", 6)
+    sonando = [m for m in ev(p, "window.__boca") if m[1] == "sonando"]
+    assert 0.7 < len([m for m in sonando if m[0]]) * 0.02 < 1.4, "la boca se movió con la voz, no con la canción de antes"
+    assert ev(p, "window.avatarPrueba.pagina.boca === window.avatarPrueba.pagina.bocaVoz")
+    assert pagina.foto()["pagina"]["errores"] == []
+
+
 def test_una_cancion_nunca_vuelve_a_empezar(pagina):
     p = pagina.abrir(espiar=True)
     corta = pagina.plan(mezcla="canciones/corta.wav", mezcla_sha256=pagina.hashes["corta"], boca_por="mezcla", guia=None, guia_sha256=None,
@@ -396,6 +459,9 @@ def test_cerrar_el_canto_a_media_cancion_corta_el_audio(pagina):
     ({"mezcla": "canciones/no-existe.wav"}, "HTTP 404"),
     ({"duracion_ms": 40000}, "plan"),
     ({"expresion_final": "normal"}, "plan"),
+    ({"boca_por": "envolvente", "boca": {"paso_ms": 20, "niveles": "AAAA"}, "guia": None}, "la envolvente dura"),
+    ({"boca_por": "envolvente", "boca": None, "guia": None}, "boca: no es un objeto"),
+    ({"boca_por": "envolvente", "boca": {"paso_ms": 20, "niveles": "no es base64"}, "guia": None}, "base64"),
 ])
 def test_una_cancion_que_no_es_la_entregada_no_suena(pagina, daño, texto):
     p = pagina.abrir(espiar=True)

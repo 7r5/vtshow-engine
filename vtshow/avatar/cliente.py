@@ -57,7 +57,8 @@ class AvatarWeb:
         c = f.get("canto") if f else None
         if not c or c.get("clave") != clave:
             return dict(DESCONOCIDO)
-        return {k: c.get(k) for k in ("estado", "cursor_ms", "linea", "expresion", "guia_al_aire", "deriva_ms", "error", "evidencia")}
+        # `boca`: el nivel (0–255) de la envolvente que la página lee ahora, o None si la boca no sigue una envolvente
+        return {k: c.get(k) for k in ("estado", "cursor_ms", "linea", "expresion", "boca", "boca_por", "guia_al_aire", "deriva_ms", "error", "evidencia")}
 
     def canto_cerrar(self, expresion_final: str | None) -> None:
         self._ordenar("cerrar_canto", expresion_final=expresion_final)
