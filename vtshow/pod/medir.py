@@ -52,10 +52,32 @@ def _clave(ruta: Path, clave: str) -> int | None:
     return None
 
 
+def _detalle_memoria(ruta: Path, nombres: dict[str, str]) -> dict[str, int]:
+    """De qué está hecha la memoria: heap de los programas (`anon`), caché de archivos, memoria compartida, núcleo.
+
+    Sirve para saber *dónde* crece cuando la memoria de trabajo crece; no entra al veredicto. Lo que falte se omite.
+    """
+    valores: dict[str, int] = {}
+    try:
+        for linea in ruta.read_text().splitlines():
+            nombre, _, valor = linea.partition(" ")
+            valores[nombre] = int(valor)
+    except (OSError, ValueError):
+        return {}
+    return {nuestro: valores[suyo] for nuestro, suyo in nombres.items() if suyo in valores}
+
+
+_DETALLE_V2 = {"anon": "anon", "archivo": "file", "compartida": "shmem", "archivo_activo": "active_file",
+               "archivo_inactivo": "inactive_file", "nucleo": "kernel"}
+_DETALLE_V1 = {"anon": "total_rss", "archivo": "total_cache", "compartida": "total_shmem",
+               "archivo_activo": "total_active_file", "archivo_inactivo": "total_inactive_file"}
+
+
 def leer_cgroup(raiz: str = "/sys/fs/cgroup") -> dict[str, Any] | None:
     """CPU acumulada (µs) y memoria de trabajo (bytes) del contenedor. cgroup v2 o v1 (Docker Desktop usa uno u otro).
 
-    Memoria de trabajo = uso − caché inactiva de archivos: lo mismo que muestra `docker stats`.
+    Memoria de trabajo = uso − caché inactiva de archivos: lo mismo que muestra `docker stats`. `detalle` desglosa la
+    memoria (bytes) para poder decir dónde crece.
     """
     r = Path(raiz)
     try:
@@ -65,12 +87,14 @@ def leer_cgroup(raiz: str = "/sys/fs/cgroup") -> dict[str, Any] | None:
             cpu = _clave(r / "cpu.stat", "usage_usec")
             if cpu is None:
                 return None
-            return {"version": 2, "cpu_us": cpu, "mem_bytes": max(uso - inactivo, 0)}
+            return {"version": 2, "cpu_us": cpu, "mem_bytes": max(uso - inactivo, 0),
+                    "detalle": _detalle_memoria(r / "memory.stat", _DETALLE_V2)}
         if (r / "cpuacct" / "cpuacct.usage").exists() and (r / "memory" / "memory.usage_in_bytes").exists():   # v1
             uso = int((r / "memory" / "memory.usage_in_bytes").read_text())
             inactivo = _clave(r / "memory" / "memory.stat", "total_inactive_file") or 0
             return {"version": 1, "cpu_us": int((r / "cpuacct" / "cpuacct.usage").read_text()) // 1000,
-                    "mem_bytes": max(uso - inactivo, 0)}
+                    "mem_bytes": max(uso - inactivo, 0),
+                    "detalle": _detalle_memoria(r / "memory" / "memory.stat", _DETALLE_V1)}
     except (OSError, ValueError):
         return None
     return None
@@ -253,6 +277,7 @@ class Opciones:
     sonda_ms: int = 5 * MINUTO
     captura_ms: int = 1 * MINUTO
     desfase_ms: int = 30 * MINUTO
+    calentamiento_ms: int = 0           # lo que no cuenta para el veredicto (p. ej. 1 h de una medición de 3 h); se fija ANTES de medir
     extra_meta: dict[str, Any] = field(default_factory=dict)
 
 
@@ -282,7 +307,8 @@ def metadatos(c: Config, op: Opciones, version_cgroup: int | None) -> dict[str, 
         "perfil": {"ancho": c.ancho, "alto": c.alto, "fps": c.fps, "kbps": c.kbps, "audio_kbps": c.audio_kbps,
                    "clave_cada_s": c.clave_cada_s, "preset": c.preset},
         "plan": {"duracion_s": op.duracion_ms // 1000, "muestra_s": op.muestra_ms // 1000, "sonda_s": op.sonda_ms // 1000,
-                 "captura_s": op.captura_ms // 1000, "desfase_s": op.desfase_ms // 1000},
+                 "captura_s": op.captura_ms // 1000, "desfase_s": op.desfase_ms // 1000,
+                 "calentamiento_s": op.calentamiento_ms // 1000},
         **op.extra_meta,
     }
 

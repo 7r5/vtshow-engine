@@ -242,3 +242,143 @@ def test_si_se_midio_menos_que_una_ventana_vale_todo_lo_medido():
     hilos, largo = informe.peor_ventana(intervalos([2.0] * 10), 300.0)
     assert hilos == pytest.approx(2.0) and largo == pytest.approx(100.0)
     assert informe.peor_ventana([], 300.0) is None
+
+
+# ── la forma de la memoria: ¿fuga o calentamiento? (informativo: el veredicto no cambia) ──
+
+import math  # noqa: E402
+
+
+def test_un_calentamiento_lento_se_ve_en_las_mitades_pero_el_veredicto_sigue_la_regla(tmp_path):
+    """Sube rápido y se asienta (constante de 30 min): la primera mitad crece mucho y la segunda casi nada."""
+    r, v = evaluar(tmp_path, mem_mb=lambda t: 800 + 400 * (1 - math.exp(-t / 1800)))
+    primera, segunda = r["memoria"]["crecimiento_pct_h_mitades"]
+    assert primera > 20 and segunda < 5
+    assert v.resultado == NO_APROBADO and prueba(v, "memoria_estable").estado == "falla"      # la regla no se ablanda sola
+    md = (tmp_path / "informe.md").read_text()
+    assert "ya crece dentro del límite" in md and "sigue creciendo por encima" not in md
+    tramos = r["memoria"]["tramos_mb"]
+    assert len(tramos) == 9 and tramos[0] < tramos[4] < tramos[8] and tramos[8] - tramos[7] < 10
+
+
+def test_una_fuga_constante_crece_igual_en_las_dos_mitades(tmp_path):
+    r, _ = evaluar(tmp_path, mem_mb=lambda t: 600 + 84 * t / 3600)
+    primera, segunda = r["memoria"]["crecimiento_pct_h_mitades"]
+    assert primera == pytest.approx(13.6, abs=0.5) and segunda == pytest.approx(12.1, abs=0.5)
+    md = (tmp_path / "informe.md").read_text()
+    assert "sigue creciendo por encima" in md and "ya crece dentro del límite" not in md
+
+
+def test_el_informe_dice_que_programa_y_que_componente_crecen(tmp_path):
+    r, _ = evaluar(tmp_path, mem_mb=lambda t: 600 + 84 * t / 3600,
+                   rss_mb=lambda g, t: {"chromium": 900 + 60 * t / 3600, "ffmpeg": 250.0}[g],
+                   detalle_mb=lambda t: {"anon": 400 + 80 * t / 3600, "archivo": 100.0, "compartida": 50.0})
+    assert r["por_programa"]["chromium"].get("rss_pendiente_mb_h") == pytest.approx(60.0, abs=0.5)
+    assert r["por_programa"]["ffmpeg"].get("rss_pendiente_mb_h") == pytest.approx(0.0, abs=0.5)
+    assert r["memoria"]["componentes_mb_h"].get("anon") == pytest.approx(80.0, abs=0.5)
+    assert r["memoria"]["componentes_mb_h"].get("archivo") == pytest.approx(0.0, abs=0.5)
+    md = (tmp_path / "informe.md").read_text()
+    assert "| chromium | 12 | 2.00 | 1020 | +60 |" in md and "| ffmpeg | 1 | 1.00 | 250 | +0 |" in md
+    assert "memoria de los programas (anon) | +80 |" in md
+
+
+def test_una_medicion_vieja_sin_desglose_no_se_rompe(tmp_path):
+    r, _ = evaluar(tmp_path)                                              # sin `detalle` en el cgroup
+    assert r["memoria"]["componentes_mb_h"] == {}
+    assert "no trae el desglose de la memoria" in (tmp_path / "informe.md").read_text()
+
+
+def test_el_informe_muestra_cuando_estuvo_activa_la_cocina_y_cuando_no(tmp_path):
+    """Una cocina que se para a los 50 min: la lista por tramos de 15 min dice cuándo, y la condición no pasa."""
+    r, v = evaluar(tmp_path, cocina=lambda t: 40.0 if t < 3000 else 0.5)
+    tramos = r["cocina"]["activa_pct_tramos"]
+    assert tramos[:3] == [100.0, 100.0, 100.0] and tramos[4:] == [0.0] * 5 and 30 < tramos[3] < 36
+    assert r["cocina"]["activa_pct_tiempo"] == pytest.approx(41.7, abs=0.5)
+    assert prueba(v, "cocina_activa").estado == "falla" and v.resultado == NO_CONCLUYENTE
+    assert "por tramos de 15 min" in (tmp_path / "informe.md").read_text()
+
+
+def test_una_medicion_de_dos_horas_con_la_primera_muestra_unos_milisegundos_tarde_cuenta_como_completa(tmp_path):
+    """El caso real del 16 dic: `medir --horas 2` dejó la medición apenas por debajo de las 2 h y el informe decía «prueba corta» con «120 min»."""
+    import shutil
+    evaluar(tmp_path / "base")
+    muestras = informe.cargar_jsonl(tmp_path / "base" / "muestras.jsonl")
+    inicio = muestras[0]["epoch_ms"]
+    muestras[0]["epoch_ms"] = inicio + 30                              # la primera muestra, 30 ms después de arrancar
+    muestras[-1]["epoch_ms"] = inicio + 7_200_000 - 10                 # la última, 10 ms antes de las 2 h exactas
+    carpeta = tmp_path / "justo"
+    shutil.copytree(tmp_path / "base", carpeta)
+    (carpeta / "muestras.jsonl").write_text("".join(json.dumps(m) + "\n" for m in muestras))
+    r, v = informe.generar(carpeta)
+    assert 7199.9 < r["duracion_s"] < 7200.0, "el caso tiene que quedar justo por debajo de las 2 h"
+    assert prueba(v, "duracion").estado == "ok"
+
+
+# ── 3 h con la primera hora de calentamiento y la cocina por ventanas de 10 min (decisión del 17 dic) ──
+
+def escalon(t):
+    """Como el del 16 dic: plano en 630 MB, sube 130 MB entre el min 34.5 y el 39.5 y se queda ahí."""
+    return 630 + 130 * min(max((t - 2070) / 300, 0.0), 1.0)
+
+
+def cocina_a_rachas(t):
+    """5 min cocinando y 6 min casi parada, otra vez: 45 % de las muestras sueltas, pero siempre trabajando."""
+    return 40.0 if (t % 660) < 300 else 0.5
+
+
+def test_el_escalon_de_memoria_en_la_primera_hora_no_cuenta_si_la_hora_se_declaro_de_calentamiento(tmp_path):
+    r, v = evaluar(tmp_path / "con", horas=3.0, calentamiento_min=60, mem_mb=escalon, cocina=cocina_a_rachas)
+    assert v.resultado == APROBADO, v.razones
+    assert r["evaluar_desde_s"] == 3600.0 and r["memoria"]["crecimiento_pct_h"] == pytest.approx(0.0, abs=0.1)
+    assert prueba(v, "duracion").valor == "120.0 min"
+    _, v = evaluar(tmp_path / "sin", horas=3.0, calentamiento_min=0, mem_mb=escalon, cocina=cocina_a_rachas)
+    assert v.resultado == NO_APROBADO and prueba(v, "memoria_estable").estado == "falla", "sin calentamiento, el escalón sí se nota"
+
+
+def test_el_calentamiento_no_esconde_un_crecimiento_que_sigue_despues(tmp_path):
+    """Una hora de calentamiento no perdona una fuga que sigue en las horas que cuentan."""
+    _, v = evaluar(tmp_path, horas=3.0, calentamiento_min=60, mem_mb=lambda t: 630 + 84 * t / 3600, cocina=cocina_a_rachas)
+    assert v.resultado == NO_APROBADO and prueba(v, "memoria_estable").estado == "falla"
+
+
+def test_las_dos_horas_que_cuentan_son_dos_horas_aunque_se_midieran_tres(tmp_path):
+    r, v = evaluar(tmp_path / "corta", horas=2.5, calentamiento_min=60, cocina=cocina_a_rachas)      # 1.5 h evaluadas
+    assert v.resultado == NO_CONCLUYENTE and prueba(v, "duracion").estado == "falla"
+    assert "90.0 min" in prueba(v, "duracion").detalle and "calentamiento" in prueba(v, "duracion").detalle
+    r, v = evaluar(tmp_path / "justa", horas=3.0, calentamiento_min=60, cocina=cocina_a_rachas)
+    assert prueba(v, "duracion").estado == "ok"
+
+
+def test_el_calentamiento_se_declara_al_medir_y_queda_en_meta_pero_se_puede_pedir_otro_al_evaluar(tmp_path):
+    evaluar(tmp_path, horas=3.0, calentamiento_min=60, mem_mb=escalon, cocina=cocina_a_rachas)
+    assert json.loads((tmp_path / "meta.json").read_text())["plan"]["calentamiento_s"] == 3600
+    r, v = informe.generar(tmp_path, umbrales=Umbrales(evaluar_desde_s=0.0), cocina_csv=tmp_path / "anfitrion.csv")
+    assert r["evaluar_desde_s"] == 0.0 and v.resultado == NO_APROBADO, "con otro valor pedido al evaluar, manda ese (y se nota)"
+
+
+def test_la_cocina_que_baja_a_casi_cero_entre_etapas_sigue_activa_por_ventanas(tmp_path):
+    r, v = evaluar(tmp_path / "rachas", cocina=cocina_a_rachas)
+    assert r["cocina"]["activa_pct_tiempo"] < 50 and r["cocina"].get("activa_pct_ventanas") == 100.0
+    assert prueba(v, "cocina_activa").estado == "ok" and v.resultado == APROBADO
+
+
+def test_una_cocina_parada_media_medicion_no_pasa_por_ventanas(tmp_path):
+    r, v = evaluar(tmp_path, cocina=lambda t: 40.0 if t < 2700 else 0.5)                # 37 % del tiempo
+    assert r["cocina"].get("activa_pct_ventanas", 100.0) < 50
+    assert prueba(v, "cocina_activa").estado == "falla" and v.resultado == NO_CONCLUYENTE
+
+
+def test_la_linea_de_comandos_acepta_el_calentamiento_al_medir_y_al_evaluar(tmp_path):
+    evaluar(tmp_path, horas=3.0, calentamiento_min=60, mem_mb=escalon, cocina=cocina_a_rachas)
+    pc = str(tmp_path / "anfitrion.csv")
+    assert cli.main(["pod", "informe", str(tmp_path), "--cocina", pc]) == 0                         # lo declarado al medir
+    assert cli.main(["pod", "informe", str(tmp_path), "--cocina", pc, "--evaluar-desde-min", "0"]) == 1
+    assert cli.main(["pod", "informe", str(tmp_path), "--cocina", pc, "--evaluar-desde-min", "60"]) == 0
+
+
+def test_un_pico_de_cpu_en_la_hora_de_calentamiento_no_cuenta_y_uno_despues_si(tmp_path):
+    pico = lambda desde: (lambda t: 12.0 if desde <= t < desde + 600 else 3.0)               # 10 min a 75 % de la máquina
+    _, v = evaluar(tmp_path / "antes", horas=3.0, calentamiento_min=60, hilos=pico(1800), cocina=cocina_a_rachas)
+    assert v.resultado == APROBADO, "el pico fue en la hora de calentamiento"
+    _, v = evaluar(tmp_path / "despues", horas=3.0, calentamiento_min=60, hilos=pico(5400), cocina=cocina_a_rachas)
+    assert v.resultado == NO_APROBADO and prueba(v, "cpu_sostenida").estado == "falla"
