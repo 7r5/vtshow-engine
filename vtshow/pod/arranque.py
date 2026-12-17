@@ -1,0 +1,457 @@
+"""El supervisor del pod: arranca cada pieza en orden, comprueba que quedó lista y, si una cae, cae todo.
+
+Orden: Xvfb → PulseAudio (+ el sumidero virtual, creado aquí) → la escena → Chromium → FFmpeg.
+Cada pieza tiene que estar *lista* (no solo viva) antes de arrancar la siguiente:
+
+    Xvfb        responde y mide lo que dice la configuración
+    PulseAudio  responde, y el sumidero virtual existe, es el de salida por defecto y tiene su monitor
+    escena      la página responde 200
+    Chromium    la pantalla ya pinta algo (no está en blanco ni negra)
+    FFmpeg      ya entregó su primer bloque de progreso con fotogramas
+
+Nada se reinicia en silencio: si una pieza cae, o si FFmpeg deja de avanzar, el pod entero se detiene con un
+código distinto de cero y la causa en el registro; Docker lo levanta limpio (`restart: unless-stopped`). Un pod
+que «sigue» con la escena congelada es peor que uno que cae.
+"""
+from __future__ import annotations
+
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from collections import deque
+from pathlib import Path
+from typing import Callable
+from urllib.parse import urlsplit
+
+import numpy as np
+
+from . import comandos as cmd
+from .config import Config
+
+SALIDA_OK, SALIDA_CAIDA, SALIDA_NO_ARRANCO = 0, 1, 2
+
+
+class ErrorArranque(Exception):
+    """Una pieza no quedó lista a tiempo, o no pudo arrancar."""
+
+
+def _registrar(texto: str) -> None:
+    print(f"[pod] {texto}", file=sys.stderr, flush=True)
+
+
+# ── estado compartido con los hilos que leen a FFmpeg ───────────────
+
+class EstadoPod:
+    """Lo último que dijo FFmpeg y cuántas advertencias ha dado. Lo escriben dos hilos; lo lee el bucle."""
+
+    def __init__(self, ahora: Callable[[], float] = time.time):
+        self._ahora = ahora
+        self._lock = threading.Lock()
+        self._bloque: dict[str, str] = {}
+        self.progreso: dict[str, str] = {}
+        self.progreso_epoch: float = 0.0
+        self.advertencias = 0
+        self.ultimas_advertencias: deque[str] = deque(maxlen=20)
+
+    def linea_progreso(self, linea: str) -> None:
+        """Una línea `clave=valor` de `-progress`; el bloque termina con `progress=continue|end`."""
+        clave, igual, valor = linea.strip().partition("=")
+        if not igual:
+            return
+        with self._lock:
+            self._bloque[clave] = valor
+            if clave == "progress":
+                self.progreso, self._bloque = dict(self._bloque), {}
+                self.progreso_epoch = self._ahora()
+
+    def linea_advertencia(self, linea: str) -> None:
+        with self._lock:
+            self.advertencias += 1
+            self.ultimas_advertencias.append(linea.rstrip())
+
+    def foto(self) -> tuple[dict[str, str], float, int]:
+        with self._lock:
+            return dict(self.progreso), self.progreso_epoch, self.advertencias
+
+
+# ── una pieza del pod ───────────────────────────────────────────────
+
+class Servicio:
+    def __init__(self, nombre: str, argv: list[str], *, entorno: dict[str, str] | None = None,
+                 listo: Callable[[], bool] | None = None, preparar: Callable[[], None] | None = None,
+                 espera_s: float = 60.0, senal_de_cierre: int = signal.SIGTERM, gracia_s: float = 5.0,
+                 log: Path | None = None, al_stdout: Callable[[str], None] | None = None,
+                 al_stderr: Callable[[str], None] | None = None, cierre_normal: tuple[int, ...] = (0,),
+                 reposo_s: float = 0.0, antes: Callable[[], None] | None = None):
+        self.nombre = nombre
+        self.antes = antes                  # corre antes de lanzar el programa (si levanta ErrorArranque, el pod no arranca)
+        self.argv = argv
+        self.entorno = entorno or {}
+        self.listo = listo
+        self.preparar = preparar
+        self.espera_s = espera_s
+        self.senal_de_cierre = senal_de_cierre
+        self.gracia_s = gracia_s
+        self.log = log
+        self.al_stdout = al_stdout
+        self.al_stderr = al_stderr
+        self.cierre_normal = cierre_normal
+        self.reposo_s = reposo_s
+        self.proc: subprocess.Popen | None = None
+        self.inicio_epoch = 0.0
+        self._hilos: list[threading.Thread] = []
+        self._archivo = None
+
+    # arranque
+    def iniciar(self) -> None:
+        env = {**os.environ, **self.entorno}
+        if self.log:
+            self.log.parent.mkdir(parents=True, exist_ok=True)
+            self._archivo = open(self.log, "ab")
+        salida = subprocess.PIPE if self.al_stdout else (self._archivo or subprocess.DEVNULL)
+        error = subprocess.PIPE if self.al_stderr else (self._archivo or subprocess.DEVNULL)
+        try:
+            self.proc = subprocess.Popen(self.argv, env=env, stdin=subprocess.DEVNULL, stdout=salida, stderr=error,
+                                         start_new_session=True)      # su propio grupo: se cierra con todos sus hijos
+        except OSError as e:
+            raise ErrorArranque(f"{self.nombre}: no se pudo ejecutar «{self.argv[0]}»: {e}") from e
+        self.inicio_epoch = time.time()
+        for flujo, destino in ((self.proc.stdout, self.al_stdout), (self.proc.stderr, self.al_stderr)):
+            if destino and flujo:
+                h = threading.Thread(target=self._leer, args=(flujo, destino), daemon=True)
+                h.start()
+                self._hilos.append(h)
+
+    def _leer(self, flujo, destino: Callable[[str], None]) -> None:
+        for linea in iter(flujo.readline, b""):
+            texto = linea.decode("utf-8", "replace")
+            if self._archivo:
+                try:
+                    self._archivo.write(linea)
+                    self._archivo.flush()
+                except ValueError:       # el archivo ya se cerró: el servicio terminó
+                    pass
+            destino(texto)
+
+    def vivo(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+    def esperar_listo(self, dormir: Callable[[float], None] = time.sleep, ahora: Callable[[], float] = time.monotonic) -> None:
+        limite = ahora() + self.espera_s
+        while True:
+            if not self.vivo():
+                raise ErrorArranque(f"{self.nombre} se cerró al arrancar (código {self.proc.returncode if self.proc else '?'})")
+            try:
+                if self.listo is None or self.listo():
+                    return
+            except Exception as e:      # una comprobación que revienta es una pieza que no está lista
+                ultimo = f" ({type(e).__name__}: {e})"
+            else:
+                ultimo = ""
+            if ahora() >= limite:
+                raise ErrorArranque(f"{self.nombre} no quedó listo en {self.espera_s:g} s{ultimo}")
+            dormir(0.25)
+
+    # cierre
+    def detener(self, dormir: Callable[[float], None] = time.sleep, ahora: Callable[[], float] = time.monotonic) -> int | None:
+        p = self.proc
+        if p is None:
+            return None
+        if p.poll() is None:
+            self._senal(self.senal_de_cierre)
+            limite = ahora() + self.gracia_s
+            while p.poll() is None and ahora() < limite:
+                dormir(0.05)
+            if p.poll() is None:
+                _registrar(f"{self.nombre} no cerró en {self.gracia_s:g} s: se mata")
+                self._senal(signal.SIGKILL)
+                p.wait()
+        else:
+            self._senal(signal.SIGKILL)   # ya murió el principal: que no queden sus hijos sueltos
+        for h in self._hilos:
+            h.join(timeout=2)
+        if self._archivo:
+            self._archivo.close()
+            self._archivo = None
+        return p.returncode
+
+    def _senal(self, senal: int) -> None:
+        try:
+            os.killpg(self.proc.pid, senal)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+    def cola_del_log(self, lineas: int = 15) -> str:
+        if not self.log or not self.log.exists():
+            return ""
+        return "\n".join(self.log.read_text("utf-8", "replace").splitlines()[-lineas:])
+
+
+# ── el pod ──────────────────────────────────────────────────────────
+
+class Pod:
+    def __init__(self, cfg: Config, servicios: list[Servicio], estado: EstadoPod | None = None, *,
+                 dormir: Callable[[float], None] = time.sleep, ahora: Callable[[], float] = time.monotonic,
+                 reloj: Callable[[], float] = time.time, vigilado: str = "ffmpeg", periodo_s: float = 1.0):
+        self.cfg = cfg
+        self.servicios = servicios
+        self.estado = estado or EstadoPod(reloj)
+        self.dormir = dormir
+        self.ahora = ahora
+        self.reloj = reloj
+        self.vigilado = vigilado                    # la pieza cuyo progreso tiene que avanzar
+        self.periodo_s = periodo_s                  # cada cuánto revisa que todo siga en pie
+        self.fase = "arrancando"
+        self.motivo = ""
+        self._parar = threading.Event()
+        self._inicio = reloj()
+
+    def pedir_parar(self, *_):
+        self._parar.set()
+
+    # estado en disco (lo leen la sonda de salud y el medidor)
+    def escribir_estado(self) -> None:
+        progreso, progreso_epoch, advertencias = self.estado.foto()
+        datos = {
+            "estado": self.fase, "motivo": self.motivo, "desde_epoch": self._inicio, "actualizado_epoch": self.reloj(),
+            "servicios": {s.nombre: {"pid": s.proc.pid if s.proc else None, "inicio_epoch": s.inicio_epoch,
+                                     "vivo": s.vivo()} for s in self.servicios},
+            "ffmpeg": progreso, "ffmpeg_actualizado_epoch": progreso_epoch, "advertencias_ffmpeg": advertencias,
+            "ultimas_advertencias_ffmpeg": list(self.estado.ultimas_advertencias),
+            "destino": _sin_clave(self.cfg.destino),
+        }
+        ruta = self.cfg.ruta_estado
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        tmp = ruta.with_suffix(".tmp")
+        tmp.write_text(json.dumps(datos), "utf-8")
+        os.replace(tmp, ruta)
+
+    def arrancar(self) -> None:
+        for s in self.servicios:
+            _registrar(f"arrancando {s.nombre}")
+            if s.antes:
+                s.antes()
+            s.iniciar()
+            s.esperar_listo(self.dormir, self.ahora)
+            if s.preparar:
+                s.preparar()
+            if s.reposo_s:
+                self.dormir(s.reposo_s)
+            self.escribir_estado()
+            _registrar(f"{s.nombre} listo")
+
+    def detener(self) -> None:
+        if self.fase != "caido":
+            self.fase = "parando"
+        for s in reversed(self.servicios):
+            codigo = s.detener(self.dormir, self.ahora)
+            _registrar(f"{s.nombre} detenido (código {codigo})")
+        if self.fase == "parando":
+            self.fase = "detenido"
+        self.escribir_estado()
+
+    def _caida(self) -> str | None:
+        """La causa de la caída, o None si todo sigue bien."""
+        for s in self.servicios:
+            if not s.vivo():
+                codigo = s.proc.returncode if s.proc else None
+                if codigo in s.cierre_normal and self._parar.is_set():
+                    continue
+                cola = s.cola_del_log()
+                return f"{s.nombre} se cerró (código {codigo})" + (f":\n{cola}" if cola else "")
+        vigilado = next((s for s in self.servicios if s.nombre == self.vigilado), None)
+        if vigilado is not None:
+            _, epoch, _ = self.estado.foto()
+            referencia = max(epoch, vigilado.inicio_epoch)
+            silencio = self.reloj() - referencia
+            if silencio > self.cfg.silencio_ffmpeg_max_s:
+                return f"{self.vigilado} lleva {silencio:.0f} s sin avanzar (máximo {self.cfg.silencio_ffmpeg_max_s:g} s)"
+        return None
+
+    def correr(self) -> int:
+        try:
+            self.arrancar()
+        except ErrorArranque as e:
+            self.fase, self.motivo = "caido", str(e)
+            _registrar(f"no arrancó: {e}")
+            self.detener()
+            return SALIDA_NO_ARRANCO
+        except BaseException:
+            self.detener()
+            raise
+        self.fase = "transmitiendo"
+        self.escribir_estado()
+        _registrar(f"transmitiendo {self.cfg.tam}@{self.cfg.fps} a {_sin_clave(self.cfg.destino)}")
+        codigo = SALIDA_OK
+        while not self._parar.is_set():
+            causa = self._caida()
+            if causa:
+                self.fase, self.motivo = "caido", causa
+                _registrar(f"CAÍDA: {causa}")
+                codigo = SALIDA_CAIDA
+                break
+            self.escribir_estado()
+            self._parar.wait(self.periodo_s)
+        else:
+            _registrar("pidieron detener")
+        self.detener()
+        return codigo
+
+
+def _sin_clave(url: str) -> str:
+    from .config import _sin_clave as f
+    return f(url)
+
+
+# ── cómo se sabe que cada pieza está lista ──────────────────────────
+
+def _correr(argv: list[str], env: dict[str, str], timeout: float = 5.0, entrada: bytes | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(argv, env={**os.environ, **env}, capture_output=True, timeout=timeout, input=entrada)
+
+
+def xvfb_listo(c: Config) -> bool:
+    r = _correr(["xdpyinfo", "-display", c.pantalla], {}, 3)
+    return r.returncode == 0 and f"{c.ancho}x{c.alto} pixels" in r.stdout.decode("utf-8", "replace")
+
+
+def crear_sumidero(c: Config, env: dict[str, str]) -> None:
+    """El sumidero virtual, por código: se crea, se pone de salida por defecto y se comprueba que existe su monitor."""
+    r = _correr(cmd.argv_crear_sumidero(c), env)
+    if r.returncode != 0:
+        raise ErrorArranque(f"no se pudo crear el sumidero «{c.sumidero}»: {r.stderr.decode('utf-8', 'replace').strip()}")
+    r = _correr(["pactl", "set-default-sink", c.sumidero], env)
+    if r.returncode != 0:
+        raise ErrorArranque(f"no se pudo poner «{c.sumidero}» como salida por defecto: {r.stderr.decode('utf-8', 'replace').strip()}")
+    por_defecto = _correr(["pactl", "get-default-sink"], env).stdout.decode().strip()
+    fuentes = _correr(["pactl", "list", "short", "sources"], env).stdout.decode()
+    if por_defecto != c.sumidero:
+        raise ErrorArranque(f"la salida por defecto es «{por_defecto}», no «{c.sumidero}»")
+    if c.monitor not in {linea.split("\t")[1] for linea in fuentes.splitlines() if "\t" in linea}:
+        raise ErrorArranque(f"el sumidero «{c.sumidero}» no tiene monitor «{c.monitor}» (fuentes: {fuentes.strip()!r})")
+
+
+def http_listo(url: str) -> bool:
+    try:
+        with urllib.request.urlopen(url, timeout=3) as r:
+            return r.status == 200
+    except OSError:
+        return False
+
+
+def pantalla_pinta(c: Config, minimo_desviacion: float = 4.0) -> bool:
+    """La pantalla ya muestra algo: un fotograma gris con variación (no una pantalla en blanco ni negra)."""
+    r = _correr(cmd.argv_captura_pantalla(c), {}, 10)
+    if r.returncode != 0 or len(r.stdout) != c.ancho * c.alto:
+        return False
+    return float(np.frombuffer(r.stdout, dtype=np.uint8).std()) >= minimo_desviacion
+
+
+def escribir_perfil_chromium(c: Config) -> None:
+    """Deja el perfil de Chromium como debe estar ANTES de abrirlo (sin traducción, sin avisos de sesión cerrada).
+
+    Se reescribe en cada arranque: un perfil que Chromium modificó en otra vida del pod no tiene por qué seguir valiendo.
+    """
+    carpeta = Path(c.ejecucion) / "chromium"
+    for resto in ("SingletonLock", "SingletonSocket", "SingletonCookie"):      # de un Chromium que murió a la fuerza
+        try:
+            (carpeta / resto).unlink()
+        except OSError:
+            pass
+    (carpeta / "Default").mkdir(parents=True, exist_ok=True)
+    destino = carpeta / "Default" / "Preferences"
+    tmp = destino.with_suffix(".tmp")
+    tmp.write_text(json.dumps(cmd.preferencias_chromium(c)), "utf-8")
+    os.replace(tmp, destino)
+
+
+def esperar_destino(c: Config, dormir: Callable[[float], None] = time.sleep, ahora: Callable[[], float] = time.monotonic) -> None:
+    """Que el destino RTMP ya acepte conexiones: con `docker compose up`, MediaMTX y el pod arrancan a la vez."""
+    partes = urlsplit(c.destino)
+    puerto = partes.port or 1935
+    limite = ahora() + c.espera_arranque_s
+    while True:
+        try:
+            socket.create_connection((partes.hostname, puerto), timeout=2).close()
+            return
+        except OSError as e:
+            ultimo = e
+        if ahora() >= limite:
+            raise ErrorArranque(f"el destino {_sin_clave(c.destino)} (puerto {puerto}) no aceptó conexiones en {c.espera_arranque_s:g} s: {ultimo}")
+        dormir(0.5)
+
+
+def ffmpeg_listo(estado: EstadoPod) -> Callable[[], bool]:
+    def listo() -> bool:
+        progreso, _, _ = estado.foto()
+        return int(progreso.get("frame", "0") or 0) > 0
+    return listo
+
+
+# ── el pod de verdad ────────────────────────────────────────────────
+
+def escena_dir(c: Config) -> str:
+    if c.escena_dir:
+        return c.escena_dir
+    from importlib import resources
+    return str(resources.files("vtshow.pod") / "escena")
+
+
+def construir_servicios(c: Config, estado: EstadoPod) -> list[Servicio]:
+    ejec = Path(c.ejecucion)
+    logs = ejec / "logs"
+    pulse = cmd.entorno_pulse(c)
+    ambiente = {"DISPLAY": c.pantalla, "HOME": os.environ.get("HOME", "/tmp"), **pulse}
+    for d in (Path(pulse["XDG_RUNTIME_DIR"]), Path(cmd.socket_pulse(c)).parent):
+        d.mkdir(parents=True, exist_ok=True)
+        d.chmod(0o700)
+    espera = c.espera_arranque_s
+    servicios = [
+        Servicio("xvfb", cmd.argv_xvfb(c), listo=lambda: xvfb_listo(c), espera_s=espera, log=logs / "xvfb.log"),
+        Servicio("pulseaudio", cmd.argv_pulseaudio(c), entorno=pulse,
+                 listo=lambda: _correr(["pactl", "info"], pulse, 3).returncode == 0,
+                 preparar=lambda: crear_sumidero(c, pulse), espera_s=espera, log=logs / "pulseaudio.log"),
+        Servicio("escena", list(c.escena_cmd) or cmd.argv_servidor_escena(c, escena_dir(c)),
+                 listo=lambda: http_listo(c.escena_url), espera_s=espera, log=logs / "escena.log"),
+        Servicio("chromium", cmd.argv_chromium(c), entorno=ambiente, listo=lambda: pantalla_pinta(c),
+                 espera_s=espera, log=logs / "chromium.log", gracia_s=8.0,
+                 reposo_s=c.reposo_s, antes=lambda: escribir_perfil_chromium(c)),
+        Servicio("ffmpeg", cmd.argv_ffmpeg(c), entorno=ambiente, listo=ffmpeg_listo(estado), espera_s=espera,
+                 senal_de_cierre=signal.SIGINT, gracia_s=10.0, log=logs / "ffmpeg.log",
+                 al_stdout=estado.linea_progreso, al_stderr=lambda l: (estado.linea_advertencia(l), _registrar(f"ffmpeg: {l.rstrip()}")),
+                 cierre_normal=(0, 255), antes=lambda: esperar_destino(c)),         # FFmpeg sale con 255 al recibir SIGINT: es su cierre normal
+    ]
+    return servicios
+
+
+def servir(c: Config | None = None) -> int:
+    """Punto de entrada del contenedor: `vtshow pod servir`."""
+    c = c or Config.desde_entorno()
+    estado = EstadoPod()
+    pod = Pod(c, construir_servicios(c, estado), estado)
+    signal.signal(signal.SIGTERM, pod.pedir_parar)
+    signal.signal(signal.SIGINT, pod.pedir_parar)
+    return pod.correr()
+
+
+# ── la sonda de salud de Docker ─────────────────────────────────────
+
+def salud(c: Config | None = None, ahora: Callable[[], float] = time.time, frescura_s: float = 20.0) -> tuple[bool, str]:
+    """Sano = transmitiendo y con FFmpeg avanzando hace poco. Es lo que revisa el HEALTHCHECK."""
+    c = c or Config.desde_entorno()
+    try:
+        d = json.loads(c.ruta_estado.read_text("utf-8"))
+    except (OSError, ValueError):
+        return False, "sin estado del pod"
+    if d.get("estado") != "transmitiendo":
+        return False, f"estado «{d.get('estado')}»: {d.get('motivo', '')}".strip()
+    if ahora() - d.get("actualizado_epoch", 0) > frescura_s:
+        return False, "el supervisor dejó de actualizar su estado"
+    if ahora() - d.get("ffmpeg_actualizado_epoch", 0) > frescura_s:
+        return False, "FFmpeg no avanza"
+    return True, f"transmitiendo, {d.get('ffmpeg', {}).get('frame', '?')} fotogramas"

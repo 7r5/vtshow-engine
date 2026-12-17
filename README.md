@@ -97,11 +97,12 @@ vtshow/            el motor (genérico, sin nombres de personaje)
   mcp/             servidor MCP para Muse: capa delgada sobre la API, mismos tokens
   cocina/          adaptador de la cocina en la PC: toma trabajos, la envuelve, verifica y reporta
   voz/             la voz: ElevenLabs, voz local de pruebas, filtros (sonidera…), caché, cliente
+  pod/             el pod de stream (hito 2): Xvfb + PulseAudio + Chromium + FFmpeg → RTMP local; medidor, criterio e informe
   simulacion.py    shows completos sobre un reloj falso (con el Cerebro real contra un OpenAI o un Meta de mentiras: `--cerebro openai-falso` / `meta-falso`)
 personajes/
   _plantilla/      base para una VTuber nueva
   pixela/            personaje.yaml, biblia/, frases, límites, escenas, avatar, chat, recetas/
-despliegue/        Dockerfile, compose.yaml para el NAS
+despliegue/        Dockerfile, compose.yaml para el NAS; pod/ = la imagen del pod, su compose, MediaMTX y .wslconfig para la PC
 pruebas/           invariantes, fila, caos, saludos, privacidad, comandos, API, aceptación;
                    avatar/ (Node: motor y simulación de una canción completa)
 datos/             (fuera del repo) anfitrion.db, personajes/<slug>/nucleo.db, secretos/, arte/
@@ -296,10 +297,19 @@ Lo que falta calibrar con el modelo real y el oído de 7r5 está en `docs/decisi
 cómo se hace la primera prueba: [`docs/cocina-pc.md`](docs/cocina-pc.md); configuración de ejemplo en
 `despliegue/cocina-pc.ejemplo.yaml`.
 
+## El pod de stream (hito 2)
+
+`vtshow pod servir` (imagen `vtshow-pod`) dibuja una página en Chromium dentro de Xvfb, la captura con FFmpeg
+(x264 en CPU, 1280×720 a 30 fps, 3000 kbps fijos) y la manda a un MediaMTX **local**; nunca a Twitch. `vtshow pod
+medir` y `vtshow pod informe` miden CPU, memoria, fotogramas perdidos y desfase de audio y video durante 2 horas y
+dan el veredicto del criterio (aprobado, no aprobado o no concluyente). Pasos en la PC, criterio, contrato con la
+página de escena y qué se probó y qué no: [`docs/pod-pc.md`](docs/pod-pc.md). **La medición real en la PC del manager
+está pendiente: hasta entonces el pod no está aprobado.**
+
 ## Siguiente
 
-- **Hito 2:** pod de stream en contenedor (Chromium + FFmpeg + PulseAudio) contra RTMP local; decide si el video vive en Docker en la PC.
-- **Hito 3:** avatar web: hecho y probado con un modelo sintético (ver «El avatar web»); falta calibrarlo contra el modelo real. La voz de ElevenLabs con caché ya está (ver «La voz»).
+- **Hito 2:** el pod de stream está construido y probado; falta la medición de 2 horas en la PC con la cocina trabajando, que decide si el video vive en Docker (plan B: OBS nativo).
+- **Hito 3:** avatar web: hecho y probado con un modelo sintético (ver «El avatar web»); falta calibrarlo contra el modelo real y llevarlo dentro del pod (ver «El pod de stream»). La voz de ElevenLabs con caché ya está (ver «La voz»).
 - **Hito 4:** escenas como rutas web y canción completa en el pod.
 - **Hito 5:** ingesta real de Twitch/YouTube e importar `fans.json`. (El Cerebro con OpenAI o Meta ya está; falta su primer test con la key real.)
 - **Hito 6:** asistente de setup y segundo personaje. **Hito 7:** primer stream real.

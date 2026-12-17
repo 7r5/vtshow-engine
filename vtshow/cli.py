@@ -21,6 +21,7 @@
     vtshow cerebro llave [--proveedor meta]
     vtshow cerebro probar --personaje <slug> [--completo] [--perfil <nombre> | --todos]
     vtshow voz estado | decir "<texto>" | probar
+    vtshow pod servir | salud | medir | informe | anfitrion
 
 Las rutas por defecto salen de VTSHOW_DATOS (./datos) y VTSHOW_PERSONAJES (./personajes).
 """
@@ -476,6 +477,8 @@ def main(argv: list[str] | None = None) -> int:
 
     from .voz.cli import registrar as registrar_voz
     registrar_voz(sub, _datos, _personajes)
+    from .pod.cli import registrar as registrar_pod
+    registrar_pod(sub)
 
     args = ap.parse_args(argv)
     if args.cmd == "cerebro" and args.sub != "llave" and not args.personaje:

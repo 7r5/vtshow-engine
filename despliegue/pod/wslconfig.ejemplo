@@ -1,0 +1,17 @@
+# Límites de WSL 2 para Docker Desktop, para que el pod y la cocina no se pisen.
+# Va en  C:\Users\<tu usuario>\.wslconfig   (copia este archivo allí, ajusta y quita «.ejemplo»).
+# Para que apliquen hay que apagar WSL:  wsl --shutdown   y reabrir Docker Desktop.
+#
+# Los números son de partida para una PC de 16 hilos y 32 GB; ajústalos a la tuya (ver docs/pod-pc.md):
+#   · El criterio del hito mide el pod, no WSL: estos límites protegen a la cocina y a Windows, no deben ahogar al pod.
+#   · processors: deja libres al menos 4 hilos para Windows y la cocina nativa (Demucs/RVC usan CPU y GPU).
+#   · memory: el pod gasta ~1.5 GB con la escena de prueba; con el avatar real (hito 3) calcula más.
+[wsl2]
+memory=8GB
+processors=10
+swap=0
+
+[experimental]
+# Devuelve a Windows la memoria que WSL ya no usa (si no, vmmem se queda con ella hasta apagarse).
+autoMemoryReclaim=gradual
+sparseVhd=true
