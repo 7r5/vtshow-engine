@@ -92,7 +92,13 @@ def test_un_cerebro_sin_precio_para_su_modelo_no_arranca(personajes_dir):
     from vtshow.personajes import validar
     ruta = personajes_dir / "pixela" / "cerebro.yaml"
     d = yaml.safe_load(ruta.read_text())
+    d["perfil"] = None                      # sin perfil manda el modelo de arriba
     d["modelo"] = "gpt-sin-precio"
+    ruta.write_text(yaml.safe_dump(d, allow_unicode=True))
+    assert any("sin precio" in x or "no tiene precio" in x for x in validar(personajes_dir / "pixela"))
+    d = yaml.safe_load(ruta.read_text())    # y con perfil, el del perfil
+    d["perfil"], d["modelo"] = "gpt", "gpt-6-luna"
+    d["perfiles"]["gpt"]["modelo"] = "gpt-sin-precio"
     ruta.write_text(yaml.safe_dump(d, allow_unicode=True))
     assert any("sin precio" in x or "no tiene precio" in x for x in validar(personajes_dir / "pixela"))
 
@@ -672,15 +678,17 @@ def test_en_el_repo_no_hay_ninguna_key_ni_su_archivo():
     if not rastreados:                                    # una copia sin .git (la de las mutaciones)
         rastreados = [str(a.relative_to(RAIZ)) for a in RAIZ.rglob("*") if a.is_file() and ".git" not in a.parts
                       and "__pycache__" not in a.parts and ".pytest_cache" not in a.parts]
-    patron = re.compile(r"sk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,}")
+    patron = re.compile(r"sk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,}|LLM_\d+_[A-Za-z0-9_-]{10,}")
     for nombre in rastreados:
         ruta = RAIZ / nombre
         if ruta.suffix in {".png", ".pngRemix", ".mp3", ".wav", ".db"} or not ruta.is_file():
             continue
         for hallazgo in patron.findall(ruta.read_text(encoding="utf-8", errors="ignore")):
-            marcador = hallazgo.startswith("sk-prueba-") or re.fullmatch(r"sk-(?:(?:proj|svcacct|admin)-)?(.)\1+", hallazgo)
+            marcador = (hallazgo.startswith("sk-prueba-") or re.fullmatch(r"LLM_\d+_prueba[A-Za-z0-9_-]*", hallazgo)
+                        or re.fullmatch(r"sk-(?:(?:proj|svcacct|admin)-)?(.)\1+", hallazgo))
             assert marcador, f"{nombre}: parece una API key"
-    assert not [n for n in rastreados if n.endswith("secretos/openai.yaml") or n.startswith("datos/")]
+    assert not [n for n in rastreados if n.endswith("secretos/openai.yaml") or n.endswith("secretos/meta.yaml")
+                or n.startswith("datos/")]
 
 
 def test_git_ignora_los_secretos_y_el_compose_no_pone_la_key_en_el_entorno():

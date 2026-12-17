@@ -16,6 +16,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from .adaptadores.falsos import AvatarFalso, EscenaFalsa, LLMFalso, VozFalsa
+from .adaptadores.meta_falso import MetaFalso
 from .adaptadores.openai_falso import OpenAIFalso
 from .cerebro.backend import BackendLocal
 from .cerebro.trabajador import Cerebro
@@ -46,14 +47,14 @@ class Escenario:
     ingesta_cae_en_ms: int | None = None
     encargos_cierre: list[str] = field(default_factory=list)
     cerebro_caido: bool = False          # sin Cerebro, todo sale con frases de respaldo
-    cerebro: str = "falso"               # «falso» (LLMFalso en proceso) u «openai-falso» (el Cerebro real contra un OpenAI de mentiras)
+    cerebro: str = "falso"               # «falso» (LLMFalso en proceso), «openai-falso» o «meta-falso» (el Cerebro real contra un proveedor de mentiras)
     openai_fallas: list[tuple[int, list[str]]] = field(default_factory=list)   # (ms desde el inicio, fallas por inyectar)
     memoria: str | None = None           # texto de un MEMORIA-STREAMS.md (de mentiras) para importar antes del show
 
 
-def _sin_trabajo(peticion: dict) -> bool:
+def _sin_trabajo(variable: str) -> bool:
     """Una llamada de turno sin mensajes, sin tema y sin línea que continuar: gasto en vacío."""
-    tipo, _, resto = peticion["input"][1]["content"].partition("\n")
+    tipo, _, resto = variable.partition("\n")
     if tipo != "LLAMADA: turno":
         return False
     datos = json.loads(resto)
@@ -92,11 +93,14 @@ class Simulacion:
         self.conductor = Conductor(ClienteLocal(self.p), self.voz, self.escena, self.avatar, self.reloj,
                                    escena_en_vivo=escenas["EN_VIVO"])
         self.rechazos: Counter = Counter()
-        self.openai: OpenAIFalso | None = None
+        self.proveedor_falso: OpenAIFalso | MetaFalso | None = None     # el servidor de mentiras (cualquiera de los dos)
         self.cerebro_real: Cerebro | None = None
-        if self.e.cerebro == "openai-falso":
-            self.openai = OpenAIFalso()
-            self.cerebro_real = Cerebro(BackendLocal(self.p), self.openai.cliente(), self.reloj, slug=slug)
+        if self.e.cerebro in ("openai-falso", "meta-falso"):
+            meta = self.e.cerebro == "meta-falso"
+            self.proveedor_falso = MetaFalso() if meta else OpenAIFalso()
+            config = self.p.paquete.cerebro.para("meta" if meta else "openai")
+            self.cerebro_real = Cerebro(BackendLocal(self.p, cerebro=config), self.proveedor_falso.cliente(),
+                                        self.reloj, slug=slug)
         self.cocina_concurrencia_max = 0
         self._trabajo: dict | None = None
         self._fin_trabajo = 0
@@ -105,6 +109,11 @@ class Simulacion:
         self.continuaciones = 0
         self._ingesta_viva = True
         self.inicio = self.fin = 0
+
+    @property
+    def openai(self):
+        """El servidor de mentiras con el nombre que tenía cuando solo había OpenAI (lo usan pruebas ya escritas)."""
+        return self.proveedor_falso
 
     # ── preparación ───────────────────────────────────────────────
 
@@ -127,7 +136,7 @@ class Simulacion:
             from .nucleo import memoria
             memoria.importar(self.p, self.e.memoria, fuente="MEMORIA-FALSA.md")
         for cuando, fallas in self.e.openai_fallas:
-            self.reloj.en(self.inicio + cuando, lambda f=tuple(fallas): self.openai.fallas.extend(f))
+            self.reloj.en(self.inicio + cuando, lambda f=tuple(fallas): self.proveedor_falso.fallas.extend(f))
         self._programar_chat()
         for i in range(self.e.saludos_sonidero):
             self.reloj.en(self.inicio + (20 + 25 * i) * MINUTO, lambda i=i: self._sonidero(i))
@@ -381,14 +390,15 @@ class Simulacion:
         for i, f in enumerate(filas):                       # ritmo: nunca más de N intentos en un minuto
             ventana = [x for x in filas[: i + 1] if x["creado_en"] > f["creado_en"] - MINUTO]
             if len(ventana) > cfg.presupuesto.llamadas_por_minuto:
-                problemas.append(f"{len(ventana)} llamadas a OpenAI en un minuto (tope {cfg.presupuesto.llamadas_por_minuto})")
+                problemas.append(f"{len(ventana)} llamadas al LLM en un minuto (tope {cfg.presupuesto.llamadas_por_minuto})")
                 break
-        if len(self.openai.peticiones) != len(filas):
-            problemas.append(f"{len(self.openai.peticiones)} peticiones a OpenAI pero {len(filas)} filas en el libro del gasto")
-        vacias = [c for c in self.openai.peticiones if _sin_trabajo(c)]
+        servidor = self.proveedor_falso
+        if len(servidor.peticiones) != len(filas):
+            problemas.append(f"{len(servidor.peticiones)} peticiones al LLM pero {len(filas)} filas en el libro del gasto")
+        vacias = [c for c in servidor.peticiones if _sin_trabajo(servidor.partes(c)[1])]
         if vacias:
-            problemas.append(f"{len(vacias)} llamadas a OpenAI sin nada que decidir")
-        fijos = {c["input"][0]["content"] for c in self.openai.peticiones}
+            problemas.append(f"{len(vacias)} llamadas al LLM sin nada que decidir")
+        fijos = {servidor.partes(c)[0] for c in servidor.peticiones}
         if len(fijos) > 1:
             problemas.append(f"la parte fija del prompt cambió {len(fijos)} veces: la caché no sirve")
         entrada = sum(f["entrada_tokens"] for f in filas)
@@ -511,8 +521,9 @@ class Simulacion:
                 problemas.append("el canario apareció en el chat")
             if any(self.e.canario in str(c) for c in self.llm.contextos_vistos):
                 problemas.append("el canario apareció en el contexto del Cerebro")
-            if self.openai and any(self.e.canario in json.dumps(c, ensure_ascii=False) for c in self.openai.peticiones):
-                problemas.append("el canario viajó a OpenAI")
+            if self.proveedor_falso and any(self.e.canario in json.dumps(c, ensure_ascii=False)
+                                            for c in self.proveedor_falso.peticiones):
+                problemas.append("el canario viajó al LLM")
 
         llm = self._revisar_llm(problemas) if self.cerebro_real else None
         sesion = self.p.sesion(sid)

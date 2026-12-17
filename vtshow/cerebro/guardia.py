@@ -1,4 +1,4 @@
-"""Quién decide si se puede llamar a OpenAI, y quién lo anota: el presupuesto y el corta-circuito.
+"""Quién decide si se puede llamar al LLM (OpenAI o Meta), y quién lo anota: el presupuesto y el corta-circuito.
 
 Toda llamada pasa por `Llamador.llamar`:
 
@@ -10,21 +10,33 @@ Toda llamada pasa por `Llamador.llamar`:
 4. Se anota en el libro del gasto, salga bien o mal (un intento fallido también cuenta contra el ritmo).
 
 Lección del 2026-12-14: el Cerebro llamó a OpenAI en vacío 8,515 veces. Aquí cada llamada pasa por los cuatro
-pasos y no hay forma de llegar al HTTP sin ellos.
+pasos y no hay forma de llegar al HTTP sin ellos, con cualquier proveedor: los topes son del personaje, no del
+proveedor, así que al cambiar de uno a otro el gasto del día sigue contando junto.
 """
 from __future__ import annotations
 
 import threading
+from typing import Protocol
 
 from ..nucleo import consumo
 from ..personajes.paquete import Precio
 from ..reloj import SEGUNDO, Reloj
+from . import secretos
 from .backend import Backend
-from .cliente_openai import ClienteOpenAI, Respuesta, armar_peticion
 from .prompt import tokens_estimados
+from .respuesta import Respuesta
 from .secretos import Llave, ocultar
 
-CLAVE_ALARMA = "openai-corta-circuito"
+CLAVE_ALARMA = "openai-corta-circuito"      # la de OpenAI; las demás: «<proveedor>-corta-circuito»
+
+
+class Cliente(Protocol):
+    """Lo que `Llamador` necesita de un proveedor: armar su petición y hacer UN intento."""
+    proveedor: str
+    nombre: str
+
+    def armar(self, **datos) -> dict: ...
+    def intentar(self, peticion: dict) -> Respuesta: ...
 
 
 class CortaCircuito:
@@ -66,7 +78,7 @@ class CortaCircuito:
 
 
 class Llamador:
-    def __init__(self, backend: Backend, cliente: ClienteOpenAI, config: dict, reloj: Reloj, *, llave: Llave | None = None,
+    def __init__(self, backend: Backend, cliente: Cliente, config: dict, reloj: Reloj, *, llave: Llave | None = None,
                  clave_cache: str = "vtshow"):
         self.backend = backend
         self.cliente = cliente
@@ -79,6 +91,7 @@ class Llamador:
                                       pausa_maxima_s=cc["pausa_maxima_s"])
         precio = config["precios"][config["modelo"]]
         self._precio = precio
+        self._clave_alarma = f"{cliente.proveedor}-corta-circuito"
         self._candado = threading.Lock()           # el circuito se comparte entre el hilo de turnos y el de redacciones
         self.llamadas = 0                          # solo para métricas
         self.bloqueadas: dict[str, int] = {}
@@ -106,7 +119,7 @@ class Llamador:
             if not estado["permitido"]:
                 return self._bloqueada(estado["motivo"] or "presupuesto")
             self.llamadas += 1
-        peticion = armar_peticion(
+        peticion = self.cliente.armar(
             modelo=self.cfg["modelo"], fijo=fijo, variable=variable, nombre_esquema=nombre_esquema,
             esquema=esquema, max_salida=self.cfg["max_salida_tokens"], razonamiento=self.cfg["razonamiento"],
             temperatura=self.cfg["temperatura"], clave_cache=self.clave_cache)
@@ -122,15 +135,16 @@ class Llamador:
                              detalle=detalle)
         cambio = self.circuito.anotar(r)
         if cambio == "abre":
+            nombre, archivo = self.cliente.nombre, secretos.PROVEEDORES[self.cliente.proveedor]["archivo"]
             if r.fatal:
-                texto = (f"OpenAI rechazó al Cerebro ({detalle}): la key o el modelo no sirven. No se vuelve a "
-                         f"llamar en {self.circuito.segundos_restantes()} s; revisa datos/secretos/openai.yaml y el saldo.")
+                texto = (f"{nombre} rechazó al Cerebro ({detalle}): la key o el modelo no sirven. No se vuelve a "
+                         f"llamar en {self.circuito.segundos_restantes()} s; revisa datos/secretos/{archivo} y el saldo.")
             else:
-                texto = (f"OpenAI viene fallando ({self.circuito.fallas} seguidas, la última: {detalle}). El Cerebro "
+                texto = (f"{nombre} viene fallando ({self.circuito.fallas} seguidas, la última: {detalle}). El Cerebro "
                          f"deja de llamar {self.circuito.segundos_restantes()} s; las frases de respaldo cubren la voz.")
-            self.backend.alarma("critica", ocultar(texto, self.llave), clave=CLAVE_ALARMA)
+            self.backend.alarma("critica", ocultar(texto, self.llave), clave=self._clave_alarma)
         elif cambio == "cierra":
-            self.backend.resolver_alarma(CLAVE_ALARMA)
+            self.backend.resolver_alarma(self._clave_alarma)
 
     def _bloqueada(self, motivo: str) -> Respuesta:
         self.bloqueadas[motivo] = self.bloqueadas.get(motivo, 0) + 1

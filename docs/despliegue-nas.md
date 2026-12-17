@@ -27,26 +27,39 @@ Antes de levantar: `ss -ltn | grep -E ':(8770|8781)\b'` debe salir vacío.
 6. **Publicar** con tu cloudflared actual (recomendado, ver abajo).
 7. **Probar por fuera**: `curl -i https://<host>/mcp` debe dar 401 (no 404 ni 502). Luego registra el conector en Muse con `https://<host>/mcp` y el token.
 
-## El Cerebro con OpenAI (opcional, después de probar el resto)
+## El Cerebro: OpenAI o Meta (opcional, después de probar el resto)
 
-No arranca con el `up` normal: lleva su propio perfil, y sin key no hace nada (el show sigue con las frases de respaldo).
-No publica puertos: solo habla con el `nucleo` y con OpenAI. Los topes de gasto viven en `personajes/<slug>/cerebro.yaml`.
+No arranca con el `up` normal: cada uno lleva su propio perfil de compose, y sin key no hace nada (el show sigue con las
+frases de respaldo). No publica puertos: solo habla con el `nucleo` y con su proveedor. Los topes de gasto viven en
+`personajes/<slug>/cerebro.yaml` y son los mismos para los dos. **Cuál LLM se usa lo dice `perfil:` en ese archivo**
+(`gpt` = OpenAI, `ember` = Meta Muse Ember); el compose solo decide qué key se monta. Arranca uno solo.
 
-1. **La key de OpenAI**, sin pasar por el chat ni por el repo ni por variables de entorno. Se pega en la terminal del NAS (no se ve al escribir)
-   y queda en `<datos>/secretos/openai.yaml` con modo 0600:
+1. **La key**, sin pasar por el chat ni por el repo ni por variables de entorno. Se pega en la terminal del NAS (no se ve al escribir)
+   y queda en `<datos>/secretos/openai.yaml` o `meta.yaml` con modo 0600:
    ```bash
-   docker compose -f despliegue/compose.yaml run --rm -it nucleo vtshow cerebro llave
+   docker compose -f despliegue/compose.yaml run --rm -it nucleo vtshow cerebro llave                      # OpenAI
+   docker compose -f despliegue/compose.yaml run --rm -it nucleo vtshow cerebro llave --proveedor meta    # Meta
    ```
+   La de Meta se crea en dev.meta.ai → API keys (se muestra una sola vez; empieza con `LLM_`).
 2. **Su token** (alcance «cerebro» solamente; se muestra una vez). Ponlo en `despliegue/.env` como `VTSHOW_TOKEN_CEREBRO`, junto con `VTSHOW_PERSONAJE`:
    ```bash
    docker compose -f despliegue/compose.yaml exec nucleo vtshow token nuevo --cliente cerebro --personaje pixela
    docker compose -f despliegue/compose.yaml restart nucleo
    ```
-3. **La prueba con la key real** (centavos; una llamada, o dos con `--completo` para ver la caché):
+3. **La prueba con la key real** (centavos; una llamada, o dos con `--completo` para ver la caché). Prueba un perfil sin
+   cambiar el que está en uso, o los dos y compara:
    ```bash
    docker compose -f despliegue/compose.yaml run --rm nucleo vtshow cerebro probar --personaje pixela --completo
+   docker compose -f despliegue/compose.yaml run --rm nucleo vtshow cerebro probar --personaje pixela --perfil ember --completo
+   docker compose -f despliegue/compose.yaml run --rm nucleo vtshow cerebro probar --personaje pixela --todos
    ```
-4. **Levantarlo**: `docker compose -f despliegue/compose.yaml --profile cerebro up -d`. El gasto del día lo ve Muse con `ver_gasto_llm`.
+   `probar` imprime también los nombres de los campos de uso que devolvió la API: compáralos con lo que dice
+   `docs/decisiones.md` («Sin verificar contra la API real»).
+4. **Levantarlo**: `docker compose -f despliegue/compose.yaml --profile cerebro up -d` (perfil `gpt`) o
+   `--profile cerebro-meta up -d` (perfil `ember`). El gasto del día lo ve Muse con `ver_gasto_llm`.
+5. **Cambiar de uno a otro**: baja el que corre (`stop cerebro` o `stop cerebro-meta`), cambia `perfil:` en
+   `cerebro.yaml`, `restart nucleo` y levanta el otro. Si arrancas el servicio que no corresponde al perfil, sale con un
+   mensaje que dice qué key falta y no llama a nadie.
 
 ## Túnel: reusar tu cloudflared (recomendado)
 

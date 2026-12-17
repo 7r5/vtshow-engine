@@ -222,13 +222,28 @@ def test_guardar_la_llave_no_la_repite_y_deja_el_archivo_privado(tmp_path):
     assert "esto no es" not in " ".join(salida) and "GUARDADA" in ruta.read_text(), "una entrada mala no pisa la buena"
 
 
-def test_servir_sin_token_o_sin_llave_no_arranca_y_no_repite_nada_secreto(tmp_path, capsys):
+def test_servir_sin_token_o_sin_llave_no_arranca_y_no_repite_nada_secreto(api, tmp_path, capsys):
+    cliente, t = api
+    de_este_token = lambda: BackendHttp("http://testserver", "pixela", t["cerebro"], http=cliente)   # noqa: E731
+    # sin ninguna key no se pregunta ni al Núcleo: dice dónde ponerlas (las dos) y sale
     assert servicio.servir(datos=tmp_path, api="http://x", slug="pixela", entorno={}) == 2
-    assert "openai.yaml" in capsys.readouterr().err
-    servicio.guardar(tmp_path, entrada=lambda: "sk-prueba-SERVIR0123456789", salida=lambda _: None)
+    err = capsys.readouterr().err
+    assert "openai.yaml" in err and "meta.yaml" in err
+    # con una key pero sin token no hay forma de preguntarle al Núcleo con quién hablar
+    servicio.guardar(tmp_path, entrada=lambda: "LLM_0000000000000000_pruebaSERVIR0123", salida=lambda _: None,
+                     proveedor="meta")
     assert servicio.servir(datos=tmp_path, api="http://x", slug="pixela", entorno={}) == 2
     err = capsys.readouterr().err
     assert "VTSHOW_TOKEN_CEREBRO" in err and "SERVIR0123" not in err
+    # el perfil en uso (gpt = OpenAI) no tiene su key aunque haya otra: dice cuál falta y no usa la que sí hay
+    entorno = {"VTSHOW_TOKEN_CEREBRO": t["cerebro"]}
+    assert servicio.servir(datos=tmp_path, api="http://x", slug="pixela", entorno=entorno, backend=de_este_token()) == 2
+    err = capsys.readouterr().err
+    assert "openai.yaml" in err and t["cerebro"] not in err and "SERVIR0123" not in err
+    # el Núcleo no contesta: un error limpio, sin rastro del token
+    assert servicio.servir(datos=tmp_path, api="http://127.0.0.1:9", slug="pixela", entorno=entorno) == 2
+    err = capsys.readouterr().err
+    assert "Núcleo" in err and t["cerebro"] not in err
 
 
 MEMORIA_FALSA = f"""# Memoria de streams
