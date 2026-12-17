@@ -231,3 +231,32 @@ def test_el_registro_en_archivo_guarda_lo_que_pasa_y_si_no_puede_abrirlo_no_tumb
     with caplog.at_level(logging.WARNING, logger="vtshow.cocina"):
         assert _log_a_archivo(cfg2, "x.log") is None
     assert "no puedo escribir el log" in caplog.text
+
+
+def test_revisar_prueba_tambien_la_busqueda_de_la_letra_con_la_duracion_del_video(pc):
+    from vtshow.cocina.letra_internet import LetraNoDisponible
+    from test_cocina_letra_internet import LetrasFalsas, cantada, letra_de
+    cfg = config(pc, yt_dlp=sys.executable, ffprobe=sys.executable)
+    m = MetadatosFalsos(resultados=[Candidato("dQw4w9WgXcQ", "Amor eterno", "Rocío Dúrcal - Topic", 190.0)])
+    buscar = ("Amor eterno", "Rocío Dúrcal")
+    falsas = LetrasFalsas(letra_de(cantada()))
+    bien = textos(revisar(cfg, None, m, buscar, letras=falsas))
+    assert any(t.startswith("✓ letra por internet") and "30 líneas con tiempos" in t and "el video, 190 s" in t for t in bien), bien
+    assert falsas.pedidos == [("Amor eterno", "Rocío Dúrcal", 190.0)]
+    nada = textos(revisar(cfg, None, m, buscar, letras=LetrasFalsas(None)))
+    assert any(t.startswith("✗ letra por internet: LRCLIB no tiene una letra con tiempos") for t in nada)
+    caida = textos(revisar(cfg, None, m, buscar, letras=LetrasFalsas(error=LetraNoDisponible("LRCLIB respondió 500"))))
+    assert any("✗ letra por internet: no pude consultar LRCLIB (LRCLIB respondió 500)" in t for t in caida)
+    sin_artista = LetrasFalsas(letra_de(cantada()))
+    revisar(cfg, None, m, ("Amor eterno", None), letras=sin_artista)
+    assert sin_artista.pedidos == [], "sin artista no se busca"
+    apagada = textos(revisar(config(pc, yt_dlp=sys.executable, ffprobe=sys.executable, letra_por_internet=False), None, m, buscar))
+    assert any("letra por internet apagada en la configuración" in t for t in apagada)
+
+
+def test_la_letra_por_internet_viene_prendida_y_el_cli_la_apaga_con_la_configuracion(pc):
+    from vtshow.cli import _letras
+    from vtshow.cocina.letra_internet import LetrasLRCLIB
+    assert isinstance(_letras(config(pc)), LetrasLRCLIB)
+    assert _letras(config(pc, letra_por_internet=False)) is None
+    assert _letras(config(pc, contacto="manager@example.org")).cabeceras["User-Agent"].endswith("( manager@example.org )")

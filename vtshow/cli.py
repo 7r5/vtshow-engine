@@ -181,6 +181,13 @@ def _log_a_archivo(cfg, nombre: str):
     return h
 
 
+def _letras(cfg, siempre: bool = False):
+    """El buscador de letras, o None si está apagado en la configuración. `siempre`: aunque esté apagado (el servidor
+    lo vuelve a leer antes de cada canción y puede encenderse sin reiniciar)."""
+    from .cocina.letra_internet import LetrasLRCLIB
+    return LetrasLRCLIB(contacto=cfg.contacto) if (cfg.letra_por_internet or siempre) else None
+
+
 def cmd_cocina_servir(args) -> int:
     import logging
     from .cocina.adaptador import Adaptador
@@ -190,7 +197,9 @@ def cmd_cocina_servir(args) -> int:
     if cliente is None or metadatos is None:
         print(f"✗ falta el token en {cfg.token_env} o yt_dlp en la configuración; corre `vtshow cocina revisar`")
         return 2
-    adaptador = Adaptador(cfg, cliente, metadatos, generos=_generos(cfg))
+    from .cocina.pc import Interruptor
+    adaptador = Adaptador(cfg, cliente, metadatos, generos=_generos(cfg), letras=_letras(cfg, siempre=True),
+                          letras_activas=Interruptor(Path(args.config), "letra_por_internet", True, cfg.letra_por_internet))
     try:
         adaptador.servir(una_vez=args.una_vez)
     except KeyboardInterrupt:
@@ -209,7 +218,7 @@ def cmd_cocina_probar(args) -> int:
         print("✗ falta yt_dlp en la configuración; corre `vtshow cocina revisar`")
         return 2
     r = probar(cfg, metadatos, titulo=args.titulo, artista=args.artista, link=args.link, personajes=_personajes(args),
-               slug=args.personaje, generos=_generos(cfg))
+               slug=args.personaje, generos=_generos(cfg), letras=_letras(cfg))
     print(json.dumps(r, indent=2, ensure_ascii=False))
     if r["estado"] == "lista":
         print("✓ canción lista: mezcla con dos copias iguales, guía, BPM y letra verificados")
@@ -221,7 +230,8 @@ def cmd_cocina_probar(args) -> int:
 def cmd_cocina_revisar(args) -> int:
     from .cocina.revision import revisar
     cfg, cliente, metadatos = _cocina_pc(args)
-    lineas = revisar(cfg, cliente, metadatos, (args.buscar, args.artista) if args.buscar else None, generos=_generos(cfg))
+    lineas = revisar(cfg, cliente, metadatos, (args.buscar, args.artista) if args.buscar else None, generos=_generos(cfg),
+                     letras=_letras(cfg))
     for ok, texto in lineas:
         print(("✓ " if ok else "✗ ") + texto)
     return 0 if all(ok for ok, _ in lineas) else 1

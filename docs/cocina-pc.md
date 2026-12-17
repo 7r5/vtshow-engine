@@ -94,14 +94,49 @@ Sin `--una-vez` se queda sirviendo (ponlo como tarea programada al iniciar sesi�
 corre OBS, para compartir el mutex). Si lo detienes (Ctrl+C) con una cocina en marcha, esa cocina sigue viva y la
 retoma al volver a arrancar.
 
-## La letra: lo que se avisa
+## La letra
 
-La letra llega en segundos y se convierte (ver arriba). Además de lo que descarta, el adaptador **dice** cuando la
-letra existe pero no sirve para un karaoke: si termina mucho antes que la canción («termina en 3:44 y la canción
-dura 6:49», más que el mayor de 60 s y 25 %) o si trae líneas de más de 15 s («el karaoke saldrá en bloques»). Se
-entrega igual; el aviso llega al manager. Con la cocina de hoy (Whisper `small`, un segmento por frase y VAD) una
-canción de 6:49 salió en 6 bloques de hasta 47 s que acaban en 3:44: el detector de voz (Silero) casi no reconoce
-el canto. Mejorarlo es un cambio de la transcripción, no de la conversión.
+**De dónde sale.** Primero se busca en internet, en [LRCLIB](https://lrclib.net) (gratis, sin llave): se manda el
+título, el artista y la duración de la canción, y solo se acepta una letra **con tiempos** cuya grabación coincide
+(título, artista y duración ±3 s, mínimo 16 líneas que abarquen 20 s). Esa letra se **alinea con la voz de esta
+canción**: se busca el desfase global (±15 s) con el que los comienzos de línea caen sobre los comienzos de voz de
+la envolvente que ya mide la cocina, y se acepta solo si el encaje es claro (puntaje ≥ 0.40, pico ≥ 6 sobre el
+ruido y las dos mitades de la canción encajan por separado). Si no encaja (otra edición, otra velocidad, otra
+canción), **no se usa**. Si no hay letra utilizable, o internet falla, se cae a la transcripción de la cocina
+(Whisper) con sus avisos, como antes. Cualquiera de los dos caminos deja un aviso que llega al manager.
+
+- Prueba real (2026-12-17, «Amor eterno», 6:49): LRCLIB tiene 34 líneas hasta 5:51; alineó con la voz de la
+  guía (desfase −0.02 s, puntaje 0.73, pico 10.4) y con la voz de Demucs (0.0 s, 0.63, 15.3); líneas de 8.5 s como
+  máximo; contra lo que Whisper sí oyó, coincide el 100 % de las líneas (corriendo los tiempos 7 u 11 s baja al
+  ~25 %). La transcripción de la cocina de antes llegaba solo a 3:45, en 6 bloques de hasta 47 s.
+- **La letra no se guarda en el repo ni en los registros**: va en la base del personaje, como siempre.
+- **Derechos**: LRCLIB no declara una licencia para las letras (las aporta su comunidad). Es una decisión del
+  manager usarla; se apaga con `letra_por_internet: false` y todo vuelve a la transcripción de la cocina.
+- **Apagarla o encenderla sin reiniciar**: el adaptador vuelve a leer la línea `letra_por_internet` de
+  `cocina-pc.yaml` antes de cada canción. Quien edite el archivo (tú, o Muse por SSH) cambia lo que pasa desde la
+  **siguiente** canción que se cocine; las ya entregadas conservan su letra. Un archivo a medio escribir, roto o
+  con un valor que no es `true`/`false` no cambia nada (vale el último valor bueno); si se borra la línea, vale
+  `true`. El cambio queda en `adaptador.log` («letra_por_internet: ahora está apagado»).
+- Con `--buscar` y un artista, `vtshow cocina revisar` dice si LRCLIB tiene la canción con tiempos.
+- Cortesía con el servicio: un `User-Agent` con el nombre y versión (y el `contacto` opcional), 0.5 s entre
+  peticiones, se respeta `Retry-After` y no se insiste más de 30 s.
+
+**Lo que se avisa.** La letra llega en segundos y se convierte (ver arriba). Además de lo que descarta, el
+adaptador **dice** cuando la letra existe pero no sirve para un karaoke: si termina mucho antes que la canción
+(«termina en 3:44 y la canción dura 6:49», más que el mayor de 60 s y 25 %) o si trae líneas de más de 15 s («el
+karaoke saldrá en bloques»). Se entrega igual; el aviso llega al manager. Con la cocina de hoy (Whisper `small`, un
+segmento por frase y VAD) una canción de 6:49 salió en 6 bloques de hasta 47 s que acaban en 3:44: el detector de
+voz (Silero) casi no reconoce el canto. Por eso la letra de internet va primero; mejorar la transcripción de
+respaldo (regiones por energía de la voz, líneas de ≤7 s) queda como mejora aparte, y después de ~4:15 la
+transcripción de esa canción no era fiable (`small` y `medium` casi no coinciden).
+
+## Sin ventanas
+
+Todo programa que el adaptador lanza en Windows (la cocina, yt-dlp, ffprobe) va con `CREATE_NO_WINDOW`: no abre ni
+parpadea una consola, y lo que ellos lancen la hereda sin ventana. Una prueba recorre todo `vtshow/cocina/` y falla
+si aparece un `subprocess` nuevo sin decidir lo de la ventana. Lo que no depende del adaptador (tu propio lanzador, la
+ventana del `vtshow cocina servir` si lo abres en una terminal) sigue siendo tuyo: para que `servir` no tenga
+ventana, ponlo como tarea programada «ejecutar tanto si el usuario inició sesión como si no» o con `pythonw`.
 
 ## La boca y el reloj
 

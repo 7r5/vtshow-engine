@@ -15,9 +15,10 @@ from pathlib import Path
 from typing import Callable
 
 from ..errores import ErrorVtshow, InvarianteRota, NoAutenticado, NoEncontrado, SinPermiso
-from . import entrega, envolvente, fuente, genero, letra
+from . import entrega, envolvente, fuente, genero, letra, letra_internet
 from .cliente import ClienteCocina, ErrorRed
 from .pc import Candado, ConfigPC, Diario, DiarioDanado, Proceso, Pulso, cocinas_vivas, lanzar, leer_cola, ultimo_json
+from .sinventana import sin_ventana
 
 log = logging.getLogger("vtshow.cocina")
 BPM_MIN, BPM_MAX = 40, 250          # lo que acepta la base
@@ -95,9 +96,10 @@ class Adaptador:
                  tiempos: Tiempos = Tiempos(), candado: Candado | None = None,
                  duracion: Callable[[Path], float | None] | None = None,
                  procesos_vivos: Callable | None = None, generos: genero.Generos | None = None,
-                 diario: Diario | None = None):
+                 diario: Diario | None = None, letras: letra_internet.Letras | None = None,
+                 letras_activas: Callable[[], bool] | None = None):
         self.cfg, self.cliente, self.metadatos, self.t = cfg, cliente, metadatos, tiempos
-        self.generos = generos
+        self.generos, self.letras, self.letras_activas = generos, letras, letras_activas
         self.candado = candado or Candado(cfg.estado / "cocina.lock", cfg.mutex)
         self.diario = diario or Diario(cfg.estado / "trabajo-en-curso.json")
         self.duracion = duracion or self._ffprobe
@@ -334,11 +336,12 @@ class Adaptador:
         elif not tr.genero:
             self._averiguar_genero(tr, datos, avisos)
 
-        try:
-            crudo = json.loads((self.cfg.canciones / f"cancion-{kid}-letra.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            crudo = None
-            avisos.append("sin letra: la cocina no dejó su transcripción")
+        crudo = self._letra_de_internet(tr, datos, duracion_ms, avisos)
+        if crudo is None:
+            try:
+                crudo = json.loads((self.cfg.canciones / f"cancion-{kid}-letra.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                avisos.append("sin letra: la cocina no dejó su transcripción")
         if crudo is not None:
             lineas, av = letra.a_milisegundos(crudo, duracion_ms)
             avisos += av
@@ -349,6 +352,39 @@ class Adaptador:
         if avisos:
             datos["avisos"] = [a[:300] for a in avisos[:10]]
         return datos
+
+    def _letra_de_internet(self, tr: Trabajo, datos: dict, duracion_ms: int, avisos: list[str]) -> dict | None:
+        """La letra con tiempos de internet, ALINEADA con la voz de esta canción (la envolvente que ya se midió); si no
+        encaja, no se usa. Regresa `{"lineas": [...]}` en segundos como la cocina, o None: entonces vale la que
+        transcribió la cocina. Que falle o no encuentre NUNCA estorba la entrega."""
+        if self.letras is None or not tr.artista:
+            return None
+        if self.letras_activas is not None and not self.letras_activas():      # apagado en la config, sin reiniciar
+            return None
+        if not datos.get("boca"):
+            avisos.append("letra de internet sin buscar: sin envolvente de la voz no hay con qué validarla")
+            return None
+        try:
+            hallada = self.letras.buscar(tr.titulo, tr.artista, duracion_ms / 1000.0)
+            if hallada is None:
+                log.info("trabajo %s: no hay letra sincronizada en internet", tr.id)
+                return None
+            alineada = letra_internet.alinear(hallada, datos["boca"], duracion_ms)
+        except letra_internet.LetraNoDisponible as e:
+            log.warning("trabajo %s: no pude buscar la letra: %s", tr.id, e)
+            avisos.append(f"letra de internet: {e}"[:200])
+            return None
+        except letra_internet.LetraRechazada as e:
+            log.warning("trabajo %s: la letra de internet no encaja: %s", tr.id, e)
+            avisos.append(f"letra de internet descartada: {e}"[:200])
+            return None
+        except Exception as e:                                  # un servicio externo jamás tumba la entrega
+            log.exception("trabajo %s: falló la búsqueda de la letra", tr.id)
+            avisos.append(f"letra de internet: falló la búsqueda ({e.__class__.__name__})")
+            return None
+        avisos.append(f"letra de internet ({hallada.fuente}): {len(alineada.lineas)} líneas alineadas con la voz "
+                      f"(desfase {alineada.desfase_s:+.2f} s)")
+        return {"idioma": None, "lineas": alineada.lineas}
 
     def _averiguar_genero(self, tr: Trabajo, datos: dict, avisos: list[str]) -> None:
         """Las etiquetas de género de internet. Que falle o no encuentre NUNCA estorba la entrega: queda un aviso y el
@@ -418,7 +454,7 @@ class Adaptador:
         import subprocess
         try:
             r = subprocess.run([self.cfg.ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "json", str(ruta)],
-                               capture_output=True, text=True, timeout=60)
+                               capture_output=True, text=True, timeout=60, **sin_ventana())
             return float(json.loads(r.stdout)["format"]["duration"])
         except Exception:
             return None

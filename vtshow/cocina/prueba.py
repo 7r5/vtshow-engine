@@ -17,6 +17,7 @@ from .adaptador import Adaptador, Tiempos
 from .cliente import ClienteLocal
 from .fuente import Metadatos
 from .genero import Generos
+from .letra_internet import Letras
 from .pc import ConfigPC, Diario, DiarioDanado
 
 log = logging.getLogger("vtshow.cocina")
@@ -24,7 +25,7 @@ log = logging.getLogger("vtshow.cocina")
 
 def probar(cfg: ConfigPC, metadatos: Metadatos, *, titulo: str, artista: str | None, link: str | None,
            personajes: Path, slug: str | None = None, tiempos: Tiempos = Tiempos(),
-           generos: Generos | None = None) -> dict:
+           generos: Generos | None = None, letras: Letras | None = None) -> dict:
     slug = slug or sorted(d.name for d in personajes.iterdir() if d.is_dir() and not d.name.startswith("_"))[0]
     # Su propio diario: la base de una prueba se tira al terminar, así que el resto de una prueba cortada no es de
     # nadie y NO se puede retomar (retomarlo descartaba la prueba nueva sin cocinar ni entregar). El candado y la
@@ -47,7 +48,8 @@ def probar(cfg: ConfigPC, metadatos: Metadatos, *, titulo: str, artista: str | N
             cid = p.db.valor("SELECT cancion_id FROM pedidos_cancion WHERE id = ?", (pid,))
             # Un solo ciclo, no `servir`: si el candado o una cocina ajena lo impiden, la prueba lo dice y termina
             # en vez de esperar para siempre.
-            Adaptador(cfg, ClienteLocal(n), metadatos, tiempos=tiempos, generos=generos, diario=diario).ciclo()
+            Adaptador(cfg, ClienteLocal(n), metadatos, tiempos=tiempos, generos=generos, letras=letras,
+                      diario=diario).ciclo()
             informe = _informe(cfg, n, p, cid)
         finally:
             n.cerrar()                     # en Windows una base abierta no deja borrar la carpeta temporal

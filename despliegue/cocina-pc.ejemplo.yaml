@@ -30,4 +30,8 @@ sin_progreso_s: 900                          # 15 min sin CPU, sin salida y sin 
 
 # El género se busca en MusicBrainz (sin llave) con el título y el artista; el del manager siempre gana.
 genero_por_internet: true
-# contacto: tu-correo@ejemplo.org            # opcional: MusicBrainz pide un contacto en el User-Agent; sin esto no se manda ninguno
+# contacto: tu-correo@ejemplo.org            # opcional: MusicBrainz y LRCLIB piden un contacto en el User-Agent; sin esto no se manda ninguno
+
+# La letra se busca primero en LRCLIB (con tiempos) y se alinea con la voz; si no hay o no encaja, se usa la transcripción de la cocina.
+# LRCLIB no declara licencia para las letras: apágalo si no quieres usarla.
+letra_por_internet: true
