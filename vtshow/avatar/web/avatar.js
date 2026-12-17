@@ -14,6 +14,9 @@ import * as M from "./motor.js";
 const VERSION = 1;
 const q = new URLSearchParams(location.search);
 const PRUEBAS = q.has("pruebas");
+// Incrustado en la página de escenas: ella dice el encuadre de cada escena y pinta la letra.
+const INCRUSTADO = q.has("incrustado") && window.parent !== window;
+const ESCALA_MAXIMA = Number(q.get("escala_max")) || null; // la mayor que pedirá la escena: las imágenes se bajan una sola vez
 const VENTANA_MS = 10; // resolución de la envolvente de la voz
 const ADELANTO_ARRANQUE_S = 0.25; // la mezcla se agenda un poco adelante para que su reloj sea exacto
 
@@ -52,6 +55,8 @@ class Pagina {
     this.ultimoReporte = 0;
     this.bocaForzada = null;
     this.cursorMuestras = null;
+    this.encuadreEscena = null; // el que pide la página de escenas (manda sobre el de avatar.yaml)
+    this.letraEnviada = "";
   }
 
   ahora() {
@@ -83,6 +88,7 @@ class Pagina {
     });
     this.ajustar();
     window.addEventListener("resize", () => this.ajustar(true));
+    if (INCRUSTADO) this.escucharEscena();
     this.audio = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: "interactive" });
     this.salida = this.audio.createGain();
     this.salida.connect(this.audio.destination);
@@ -94,6 +100,20 @@ class Pagina {
     setInterval(() => this.reportar(), config.reportar_ms);
     this.calentar();
     this.bucleOrdenes();
+    if (INCRUSTADO) window.parent.postMessage({ vtshow: "avatar", tipo: "listo" }, "*");
+  }
+
+  /** Solo la página que la incrusta puede moverle el encuadre. La letra la pinta ella: aquí se oculta. */
+  escucharEscena() {
+    document.querySelector("#letra").style.visibility = "hidden";
+    window.addEventListener("message", (ev) => {
+      const m = ev.data;
+      if (ev.source !== window.parent || m?.vtshow !== "escenario" || m.tipo !== "encuadre") return;
+      const e = m.encuadre;
+      if (!e || ![e.escala, e.x, e.y].every(Number.isFinite) || e.escala <= 0) return;
+      this.encuadreEscena = { escala: e.escala, x: e.x, y: e.y };
+      this.encuadre = M.calcularEncuadre(this.limites, this.dim.ancho, this.dim.alto, { fijo: this.encuadreEscena });
+    });
   }
 
   error(texto) {
@@ -113,9 +133,9 @@ class Pagina {
     this.g.imageSmoothingQuality = "high";
     const holgura = M.holguraDelMovimiento(this.modelo, this.config, [this.config.balanceo_maximo]); // fija: el avatar no cambia de tamaño entre canciones
     this.limites = M.limitesDelModelo(this.modelo, this.config.encuadre ? undefined : holgura);
-    this.encuadre = M.calcularEncuadre(this.limites, ancho, alto, { fijo: this.config.encuadre });
+    this.encuadre = M.calcularEncuadre(this.limites, ancho, alto, { fijo: this.encuadreEscena ?? this.config.encuadre });
     this.dim = { ancho, alto, dpr };
-    this.escalaFisica = this.encuadre.escala * dpr;
+    this.escalaFisica = ((INCRUSTADO && ESCALA_MAXIMA) || this.encuadre.escala) * dpr;
     if (cambio) {
       this.cache.vaciar();
       if (this.estado) this.cambiarEstado(this.estado.nombre).catch((e) => this.error(e.message));
@@ -479,6 +499,15 @@ class Pagina {
     if (d.siguiente.textContent !== sig) d.siguiente.textContent = sig;
     if (n !== null) d.actual.style.setProperty("--p", String(Math.min(1, Math.max(0, progreso))));
     if (this.canto) this.canto.lineaMostrada = n;
+    if (INCRUSTADO) this.enviarLetra(actual?.texto ?? "", n === null ? 0 : progreso, sig);
+  }
+
+  enviarLetra(texto, progreso, siguiente) {
+    const p = Math.round(Math.min(1, Math.max(0, progreso)) * 200) / 200;
+    const clave = `${texto}\u0000${siguiente}\u0000${p}`;
+    if (clave === this.letraEnviada) return;
+    this.letraEnviada = clave;
+    window.parent.postMessage({ vtshow: "avatar", tipo: "letra", actual: texto, progreso: p, siguiente }, "*");
   }
 
   // ── lo que se reporta ───────────────────────────────────────────
@@ -510,7 +539,7 @@ class Pagina {
     const mem = { usado_mb: +(this.cache.usado / 1048576).toFixed(1), imagenes: this.cache.items.size, excedido: this.cache.excedido };
     return {
       version: VERSION, t_ms: Date.now(), listo: this.listo,
-      pagina: { audio: this.audio?.state ?? null, ancho: this.dim?.ancho, alto: this.dim?.alto, dpr: this.dim?.dpr, memoria: mem, avisos: this.avisos, errores: this.errores },
+      pagina: { audio: this.audio?.state ?? null, ancho: this.dim?.ancho, alto: this.dim?.alto, dpr: this.dim?.dpr, encuadre: this.encuadre ?? null, memoria: mem, avisos: this.avisos, errores: this.errores },
       avatar: { estado: this.estado?.nombre ?? null, solicitado: this.solicitado, boca_abierta: Boolean(this.boca?.abierta), faltan_imagenes: this.faltantes ?? 0 },
       canto,
       ultimo_canto: this.ultimoCanto ?? null,

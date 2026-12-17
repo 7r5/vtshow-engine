@@ -1,0 +1,52 @@
+# Los binarios de las escenas (imágenes, videos, música, fuentes) no van en el repo: viven en
+# $VTSHOW_DATOS/<carpeta>, y aquí se registra cada uno con su SHA-256. `origen` es su ruta en la carpeta
+# de la que se traen (`vtshow escenas traer --desde …`).
+# (Las huellas de este ejemplo son ficticias.)
+carpeta: arte/pixela/escenas
+archivos:
+- {archivo: fondos/bg-oficina-blur.png, origen: ejemplo/fondos/bg-oficina-blur.png, sha256: ed2313336d5b17dd8ef44acea57a080d8a7226057f9b49c5fb539da1227fe10a, bytes: 1026, ancho: 1920, alto: 1080}
+- {archivo: fondos/consola-sonidera.png, origen: ejemplo/fondos/consola-sonidera.png, sha256: 44d76fd60838fdcc803e36997ff1bdb3dd47ce6989f810e9f1d901b1aa13c4e8, bytes: 1027, ancho: 1920, alto: 1080}
+- {archivo: fondos/microfono-cantando-recorte.png, origen: ejemplo/fondos/microfono-cantando-recorte.png, sha256: a220b773101dc83ebb2dfd127d8f52b9ac9e999417550de4a6d01667555abbec, bytes: 1037, ancho: 918, alto: 2008}
+- {archivo: fondos/placa-cantando-plaza-base-v3.png, origen: ejemplo/fondos/placa-cantando-plaza-base-v3.png, sha256: 95ca377a338320721d14ceee8830f8beea596e64d71e47f323462fe4144040f4, bytes: 1039, ancho: 2096, alto: 1184}
+- {archivo: fondos/placa-oficina-v1.png, origen: ejemplo/fondos/placa-oficina-v1.png, sha256: fb8d7321a9e21138c7b956a5377b38f737cc112ec6757c51e25139a5a25bf55b, bytes: 1027, ancho: 2096, alto: 1184}
+- {archivo: fondos/pixela-cables-dificultades-parada.png, origen: ejemplo/fondos/pixela-cables-dificultades-parada.png, sha256: 22dcddf0ad23fb79fb2fc690e0b486031acfba1fe981f5612fcae387c9c8fcd7, bytes: 1044, ancho: 935, alto: 2121}
+- {archivo: fondos/sonidera-fondo.png, origen: ejemplo/fondos/sonidera-fondo.png, sha256: 39d354e2ae25c21a07689e618215025220c6d3331d57737ef028b32fa00958e9, bytes: 1025, ancho: 1920, alto: 1080}
+- {archivo: fonts/m-plus-1-code-japanese-500-normal.woff2, origen: ejemplo/fonts/m-plus-1-code-japanese-500-normal.woff2, sha256: 48d021319e0e3c4de24861684b25dc2efcca0ee6bd3c0a36f42a33dc91d1b978, bytes: 1045}
+- {archivo: fonts/m-plus-1-code-japanese-700-normal.woff2, origen: ejemplo/fonts/m-plus-1-code-japanese-700-normal.woff2, sha256: ce88531757fc8201a4aa4ef608b2f50e2baa60abaa024bde39882b22e347a1a0, bytes: 1045}
+- {archivo: fonts/maple-mono-latin-400-italic.woff2, origen: ejemplo/fonts/maple-mono-latin-400-italic.woff2, sha256: cf339a620d059c4e00c42c4577f3e9579220fbd60108b91d6c8f3f9b6ebce62e, bytes: 1039}
+- {archivo: fonts/maple-mono-latin-400-normal.woff2, origen: ejemplo/fonts/maple-mono-latin-400-normal.woff2, sha256: 051733ec836bc6c1c0deb4890b455373b5c8ee1dfc594538d44b17893d9830d2, bytes: 1039}
+- {archivo: fonts/maple-mono-latin-500-normal.woff2, origen: ejemplo/fonts/maple-mono-latin-500-normal.woff2, sha256: 5433547f04521e29785fa9bb42fee04f16d62d8a4036432c874cd6550dcb4266, bytes: 1039}
+- {archivo: fonts/maple-mono-latin-700-normal.woff2, origen: ejemplo/fonts/maple-mono-latin-700-normal.woff2, sha256: 21d47fb0285a01fcc4dfe0e2cda2125d384fc0d727f4e2f3c0ab7af8cd43eee1, bytes: 1039}
+- {archivo: fonts/maple-mono-latin-800-normal.woff2, origen: ejemplo/fonts/maple-mono-latin-800-normal.woff2, sha256: ab39f75ce4e46dca81d4a123c441927825416f6609ff3a9e5ff64d277348f784, bytes: 1039}
+- {archivo: laminas/fundadores.png, origen: ejemplo/laminas/fundadores.png, sha256: 19ddaf5eaeb62887be170c08077e21032f3a27af05e258b9a65876698019bfb7, bytes: 1022, ancho: 1920, alto: 1080}
+- {archivo: laminas/moderadores.png, origen: ejemplo/laminas/moderadores.png, sha256: 56a38fd37b2b03841fd0aadd05e550a1b548a3e16b39208a7dbf2da02d3184a1, bytes: 1023, ancho: 1920, alto: 1080}
+- {archivo: laminas/presentacion-1-versiones.png, origen: ejemplo/laminas/presentacion-1-versiones.png, sha256: 192ba97320fef4c4ca803e1f8b409ddcffc47841f60bf99cbf9ad79e5698187c, bytes: 1036, ancho: 1920, alto: 1080}
+- {archivo: laminas/presentacion-3-datos.png, origen: ejemplo/laminas/presentacion-3-datos.png, sha256: 8b75c7e9acfe203dce60f319f8fdc44d1d25beee342a792563b7fa2d428f9e16, bytes: 1032, ancho: 1920, alto: 1080}
+- {archivo: laminas/presentacion-5-canal.png, origen: ejemplo/laminas/presentacion-5-canal.png, sha256: 70f0b5e3bd562f859b9ecf68c6bab6ad6e41b4af830e3bb4609b0bb0c39412a8, bytes: 1032, ancho: 1920, alto: 1080}
+- {archivo: laminas/presentacion-6-nube.png, origen: ejemplo/laminas/presentacion-6-nube.png, sha256: b592dedba74c9e2e04b10ba736008c2b1f9c3a9e3b6da9d1fec9f46bf87d3a6e, bytes: 1031, ancho: 1920, alto: 1080}
+- {archivo: laminas/presentacion-7-canales.png, origen: ejemplo/laminas/presentacion-7-canales.png, sha256: aed3a36510bf6179db28b7d6d1cad539da2e44981d52a5b8eb98f159fcd9c4b4, bytes: 1034, ancho: 1920, alto: 1080}
+- {archivo: musica/cama-sonidera.mp3, origen: ejemplo/musica/cama-sonidera.mp3, sha256: f59d578f128f2e1b83db48cdec9654cc65981d33c81010747ebd4e9d600f897d, bytes: 1024}
+- {archivo: musica/fluffing-a-duck.mp3, origen: ejemplo/musica/fluffing-a-duck.mp3, sha256: 827cfbd2b74b432f6783cc907ba50e1f9c52908a6c6948e5aef6dd1063e80b00, bytes: 1026}
+- {archivo: musica/happy-time.mp3, origen: ejemplo/musica/happy-time.mp3, sha256: b984748e4915edaed04ffa91464f865fb71edce08d78e6c366be9ba7b3465a88, bytes: 1021}
+- {archivo: musica/local-forecast-elevator.mp3, origen: ejemplo/musica/local-forecast-elevator.mp3, sha256: f3c5f5782e1748d967bdc37c47b76acec90e90a321a96e322ad6d9d0e95c443f, bytes: 1034}
+- {archivo: musica/lovely-flower.mp3, origen: ejemplo/musica/lovely-flower.mp3, sha256: 062d993a27691f8f9a9367cd04eba6015ab2c0ab532475388bdccb76048da331, bytes: 1024}
+- {archivo: musica/mischief-maker.mp3, origen: ejemplo/musica/mischief-maker.mp3, sha256: e6c7cb7192e104eedaf347c309c8bef20583bab0fa9a55206ab54f72e5542531, bytes: 1025}
+- {archivo: musica/pamgaea.mp3, origen: ejemplo/musica/pamgaea.mp3, sha256: 7031c051223eb6db8d1914486392e8fda01043c9d637f8831041073118162b54, bytes: 1018}
+- {archivo: musica/plastic-love.mp3, origen: ejemplo/musica/plastic-love.mp3, sha256: 9f0e0239a25047294f453e0a52fc01193dd48f2ac6c5f2d90723f67da6b986db, bytes: 1023}
+- {archivo: musica/retro-party.mp3, origen: ejemplo/musica/retro-party.mp3, sha256: fd5cf1b728e3ff5b4194e31b4373de13807f56865113b68d0eb85b2876069f17, bytes: 1022}
+- {archivo: musica/sneaky-snitch.mp3, origen: ejemplo/musica/sneaky-snitch.mp3, sha256: d77ed3fdb7104f388baaf34609380862801360650d5614b7f50868aa5fd2fddc, bytes: 1024}
+- {archivo: musica/two-finger-johnny.mp3, origen: ejemplo/musica/two-finger-johnny.mp3, sha256: d53e58df26b7faaeaefebd189d737ea5658158a4d2aa0bf69ddd73f0c6763cab, bytes: 1028}
+- {archivo: musica/wallpaper.mp3, origen: ejemplo/musica/wallpaper.mp3, sha256: b10a0d98b798d6fb6b9acc75b17d2556fbb5bf5cd265a72a7072a274fb25652a, bytes: 1020}
+- {archivo: sonidos/celebracion-canto.mp3, origen: ejemplo/sonidos/celebracion-canto.mp3, sha256: a38754c2ae035de7617ff615a8c98d8062b38fe68a64c767d9b2f66a8b766e10, bytes: 1029}
+- {archivo: splash/01-concierto.webp, origen: ejemplo/splash/01-concierto.webp, sha256: 587a2b5d024ada2283b3168e4fb570db34a67ab6b6f2d72d1c16f947089c9a3b, bytes: 1024, ancho: 1920, alto: 1072}
+- {archivo: stickers/p1.webm, origen: ejemplo/stickers/p1.webm, sha256: ea5ee8cd09deac7e4ccb26b5421546660825a9a58665e1bdc1046297023014d1, bytes: 1016, ancho: 518, alto: 170}
+- {archivo: stickers/s1.webm, origen: ejemplo/stickers/s1.webm, sha256: 7a84cf342cc79358761eec7a1b5ff0791b0596f3dd53fc0f504fb384bd1e2a1b, bytes: 1016, ancho: 212, alto: 236}
+- {archivo: stickers/s2.webm, origen: ejemplo/stickers/s2.webm, sha256: 39e9f4f7ecdba5df3d1d3cde124438a43a76e77a8922395664c86240cf04199f, bytes: 1016, ancho: 198, alto: 246}
+- {archivo: stickers/s3.webm, origen: ejemplo/stickers/s3.webm, sha256: 92efc9e6cb89133c8e0c27fb1481b7b015af47ad8ff0302221cc836e06ed62e5, bytes: 1016, ancho: 238, alto: 278}
+- {archivo: stickers/s4.webm, origen: ejemplo/stickers/s4.webm, sha256: 75d0360c65329b605d222d1b123dbe42e8102814d93131b2f0ad22959915df35, bytes: 1016, ancho: 308, alto: 220}
+- {archivo: stickers/s5.webm, origen: ejemplo/stickers/s5.webm, sha256: 7da37a5bec714ec9027014f5ed7ae2f40e05c0ddef5dfbb6b2781743121d07cd, bytes: 1016, ancho: 176, alto: 324}
+- {archivo: stickers/s6.webm, origen: ejemplo/stickers/s6.webm, sha256: 47107ec0a0d0694446bacd4d3f41bd0bdbe675a7f38165cc4ca1a2538e8fb38a, bytes: 1016, ancho: 204, alto: 228}
+- {archivo: stickers/s7.webm, origen: ejemplo/stickers/s7.webm, sha256: 77bf0a8245c2e5fdad58a5612db5decb92c77a36868154d80b29f73c30d33594, bytes: 1016, ancho: 218, alto: 264}
+- {archivo: stickers/star.webm, origen: ejemplo/stickers/star.webm, sha256: 533492601bfb2b6770b35cf2615c64f4483b545fc57b4bca7bfa1521aeaa1d40, bytes: 1018, ancho: 186, alto: 186}
+- {archivo: transiciones/pixela-stinger.webm, origen: ejemplo/transiciones/pixela-stinger.webm, sha256: f688c40e79210bff1ee9d4c61456cb69f87ebd69c3338ca5734041cce990b2bd, bytes: 1032, ancho: 1920, alto: 1080}
+- {archivo: videos/reaccion.mp4, origen: ejemplo/videos/reaccion.mp4, sha256: 5af39ccae7789d1122be1c6b3a836d93ff6790ef79e9c93bdbe0195a508c4b95, bytes: 1019, ancho: 360, alto: 640}

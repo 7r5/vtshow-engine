@@ -7,6 +7,7 @@
       limites.yaml      temas vetados, términos internos, afirmaciones prohibidas
       manager.yaml      qué puede decir del manager dentro del roleo
       escenas.yaml      nombre lógico → escena real
+      escenas/          (opcional) las escenas web: escenario.yaml, manifiesto.yaml y paginas/
       avatar.yaml       expresiones y parámetros del avatar
       chat.yaml         (opcional) lo que escribe en el chat: links de sus redes y candados
       canto.yaml        (opcional) cómo canta: expresiones por género, balanceo, voz guía
@@ -30,6 +31,7 @@ from pydantic import (BaseModel, ConfigDict, Field, PrivateAttr, ValidationError
                       model_validator)
 
 from ..errores import Rechazado
+from ..escenas import config as _escenas
 from ..recetas import Receta, RecetaInvalida, cargar as cargar_receta, validar as validar_receta, variables_de
 from ..voz import filtros as _filtros_de_voz
 from . import biblia as _biblia
@@ -64,6 +66,10 @@ FRASES_REQUERIDAS: dict[str, set[str]] = {
 
 _SLUG = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
 _HORA = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+# Lo que nunca entra al repo dentro de un paquete: va en datos/, con su SHA-256 en un manifiesto.
+_BINARIOS = {".pngremix", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp3", ".wav", ".ogg", ".mp4", ".webm",
+             ".mov", ".woff", ".woff2", ".ttf", ".otf", ".zip"}
+
 _POSIBLES_SECRETOS = [
     re.compile(r"oauth:[a-z0-9]{20,}", re.IGNORECASE),
     re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"),
@@ -726,20 +732,23 @@ def validar(ruta: Path) -> list[str]:
         problemas.extend(validar_receta(receta, frases=paquete.frases, escenas=paquete.escenas,
                                         expresiones=paquete.avatar.expresiones, enlaces=set(chat.enlaces)))
 
+    if _escenas.hay(ruta):
+        problemas.extend(_escenas.validar(ruta, paquete.escenas))
+
     manifiesto = ruta / "arte" / "manifiesto.yaml"
     for archivo in ruta.rglob("*"):
-        if archivo == manifiesto:
+        if archivo == manifiesto or archivo == ruta / "escenas" / "manifiesto.yaml":
             continue  # sus hashes SHA-256 no son secretos
-        if archivo.is_file() and archivo.suffix in {".yaml", ".yml", ".md", ".txt", ".json"}:
+        if archivo.is_file() and archivo.suffix in {".yaml", ".yml", ".md", ".txt", ".json", ".html", ".js", ".css"}:
             texto = archivo.read_text(encoding="utf-8", errors="ignore")
             for patron in _POSIBLES_SECRETOS:
                 if patron.search(texto):
                     problemas.append(f"{archivo.relative_to(ruta)}: parece contener un secreto; "
                                      "los secretos van en datos/secretos/, nunca en el paquete")
                     break
-        if archivo.is_file() and archivo.suffix in {".pngRemix", ".png", ".mp3", ".wav"}:
+        if archivo.is_file() and archivo.suffix.lower() in _BINARIOS:
             problemas.append(f"{archivo.relative_to(ruta)}: los binarios no van en el repo; "
-                             "registra su SHA-256 en arte/manifiesto.yaml")
+                             "registra su SHA-256 en arte/manifiesto.yaml o escenas/manifiesto.yaml")
     if manifiesto.is_file():
         for i, item in enumerate(_yaml(manifiesto).get("archivos", []) or []):
             if not isinstance(item, dict) or not re.fullmatch(r"[a-f0-9]{64}", str(item.get("sha256", ""))):
