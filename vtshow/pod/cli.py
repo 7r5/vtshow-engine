@@ -44,6 +44,8 @@ def _umbrales(args):
         v = getattr(args, flag, None)
         if v is not None:
             cambios[campo] = v
+    if getattr(args, "evaluar_desde_min", None) is not None:
+        cambios["evaluar_desde_s"] = args.evaluar_desde_min * 60
     return replace(Umbrales(), **cambios)
 
 
@@ -76,7 +78,7 @@ def cmd_medir(args) -> int:
     base = Path(args.carpeta) if args.carpeta else Path("/medicion" if Path("/medicion").is_dir() else "medicion") / datetime.now().strftime("%Y-%m-%d_%H%M")
     op = medir.Opciones(carpeta=base, duracion_ms=int(duracion), muestra_ms=int(args.muestra_s * SEGUNDO),
                         sonda_ms=int(args.sonda_min * MINUTO), captura_ms=int(args.captura_s * SEGUNDO),
-                        desfase_ms=int(args.desfase_min * MINUTO))
+                        desfase_ms=int(args.desfase_min * MINUTO), calentamiento_ms=int(args.calentamiento_min * MINUTO))
     parar = {"si": False}
     for s in (signal.SIGINT, signal.SIGTERM):
         signal.signal(s, lambda *_: parar.__setitem__("si", True))
@@ -113,6 +115,8 @@ def _umbral_args(s) -> None:
     for flag, tipo in (("cpu-max", float), ("perdidos-max", float), ("desfase-max", float), ("memoria-max-pct-h", float),
                        ("duracion-min-s", float), ("calentamiento-s", float), ("memoria-calentamiento-s", float)):
         s.add_argument(f"--{flag}", type=tipo, help="umbral (ver criterio.py)")
+    s.add_argument("--evaluar-desde-min", type=float,
+                   help="desde qué minuto cuenta lo medido (por defecto, el calentamiento declarado al medir con --calentamiento-min)")
 
 
 def registrar(sub) -> None:
@@ -135,6 +139,8 @@ def registrar(sub) -> None:
     s.add_argument("--sonda-min", type=float, default=5)
     s.add_argument("--captura-s", type=float, default=60)
     s.add_argument("--desfase-min", type=float, default=30)
+    s.add_argument("--calentamiento-min", type=float, default=0,
+                   help="minutos del principio que no cuentan para el veredicto (p. ej. 60 en una medición de 3 h); se fija antes de medir")
     _umbral_args(s)
     s.set_defaults(f=cmd_medir)
 

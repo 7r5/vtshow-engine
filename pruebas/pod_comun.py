@@ -32,11 +32,13 @@ class FuentesFalsas:
     def __init__(self, reloj: RelojFalso, *, hilos: Callable[[float], float] = lambda t: 3.0,
                  mem_mb: Callable[[float], float] = lambda t: 1500.0, dup_por_s: float = 0.0, drop_por_s: float = 0.0,
                  desfase: Callable[[float], float | None] = lambda t: -20.0, reinicios_en: tuple[float, ...] = (),
-                 sonda: Callable[[float], dict] | None = None, congelado: bool = False, fps: int = 30):
+                 sonda: Callable[[float], dict] | None = None, congelado: bool = False, fps: int = 30,
+                 rss_mb: Callable[[str, float], float] | None = None, detalle_mb: Callable[[float], dict] | None = None):
         self.reloj = reloj
         self.t0 = reloj.ahora() / 1000
         self.hilos, self.mem_mb, self.dup_por_s, self.drop_por_s = hilos, mem_mb, dup_por_s, drop_por_s
         self.desfase_f, self.reinicios_en, self.sonda_f, self.congelado, self.fps = desfase, reinicios_en, sonda, congelado, fps
+        self.rss_mb, self.detalle_mb = rss_mb, detalle_mb
         self._cpu_us = 5_000_000.0
         self._propio_us = 0.0
         self._ultimo = self.t0
@@ -58,15 +60,19 @@ class FuentesFalsas:
 
     def cgroup(self):
         self._avanzar()
-        return {"version": 2, "cpu_us": int(self._cpu_us), "mem_bytes": int(self.mem_mb(self._t()) * 1024 * 1024)}
+        r = {"version": 2, "cpu_us": int(self._cpu_us), "mem_bytes": int(self.mem_mb(self._t()) * 1024 * 1024)}
+        if self.detalle_mb:
+            r["detalle"] = {k: int(v * 1024 * 1024) for k, v in self.detalle_mb(self._t()).items()}
+        return r
 
     def propia_us(self):
         return int(self._propio_us)
 
     def procesos(self):
         t = self._t()
-        return {"chromium": {"n": 12, "cpu_ticks": int(t * 100 * 2.0), "rss_bytes": 900 * 1024 * 1024},
-                "ffmpeg": {"n": 1, "cpu_ticks": int(t * 100 * 1.0), "rss_bytes": 250 * 1024 * 1024}}
+        rss = self.rss_mb or (lambda programa, t: {"chromium": 900.0, "ffmpeg": 250.0}[programa])
+        return {"chromium": {"n": 12, "cpu_ticks": int(t * 100 * 2.0), "rss_bytes": int(rss("chromium", t) * 1024 * 1024)},
+                "ffmpeg": {"n": 1, "cpu_ticks": int(t * 100 * 1.0), "rss_bytes": int(rss("ffmpeg", t) * 1024 * 1024)}}
 
     def estado_pod(self):
         t = self._t()
@@ -103,23 +109,25 @@ class FuentesFalsas:
         return {"desfase_ms": v, "pares": 6, "motivo": ""}
 
 
-def correr_simulacion(carpeta: Path, *, horas: float = 2.0, cfg=None, **kw) -> RelojFalso:
+def correr_simulacion(carpeta: Path, *, horas: float = 2.0, cfg=None, calentamiento_min: float = 0.0, **kw) -> RelojFalso:
     """Mide `horas` de un pod falso, con el reloj falso, y deja los datos crudos en `carpeta`."""
     from vtshow.pod import medir
     from vtshow.pod.config import Config
     from vtshow.reloj import HORA
     reloj = RelojFalso()
     fuentes = FuentesFalsas(reloj, **kw)
-    medir.correr(medir.Opciones(carpeta=carpeta, duracion_ms=int(horas * HORA)), fuentes, reloj, cfg or Config())
+    medir.correr(medir.Opciones(carpeta=carpeta, duracion_ms=int(horas * HORA), calentamiento_ms=int(calentamiento_min * 60_000)),
+                 fuentes, reloj, cfg or Config())
     return reloj
 
 
-def csv_de_la_pc(ruta: Path, reloj_inicio_s: float, horas: float = 2.0, cocina_pct: float = 40.0, cada_s: float = 10.0) -> Path:
-    """El registro de la PC de una medición, con la cocina a `cocina_pct` de la máquina."""
+def csv_de_la_pc(ruta: Path, reloj_inicio_s: float, horas: float = 2.0, cocina_pct=40.0, cada_s: float = 10.0) -> Path:
+    """El registro de la PC de una medición, con la cocina a `cocina_pct` de la máquina (un número o una función del tiempo, en s)."""
     filas = ["epoch,cpu_total,cpu_cocina,cpu_wsl,mem_total"]
     t = 0.0
     while t <= horas * 3600:
-        filas.append(f"{reloj_inicio_s + t:.1f},{cocina_pct + 20:.1f},{cocina_pct:.1f},12.0,55.0")
+        c = cocina_pct(t) if callable(cocina_pct) else cocina_pct
+        filas.append(f"{reloj_inicio_s + t:.1f},{c + 20:.1f},{c:.1f},12.0,55.0")
         t += cada_s
     ruta.write_text("\n".join(filas) + "\n")
     return ruta

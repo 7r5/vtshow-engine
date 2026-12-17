@@ -94,7 +94,11 @@ def _cpu(muestras: list[dict], t0: float, u: Umbrales, hilos_maquina: float) -> 
 
 
 def _por_programa(muestras: list[dict], t0: float, u: Umbrales, hz: int) -> dict:
-    """CPU media (en hilos) y memoria al final de cada programa del pod. Es para saber quién gasta; no decide nada."""
+    """CPU media (en hilos) y memoria de cada programa del pod, y cuánto crece. Es para saber quién gasta; no decide nada.
+
+    La memoria es la residente (RSS) de todos sus procesos: lo compartido se cuenta en cada uno, así que los programas
+    no suman lo que dice el contenedor. Sí sirve para ver cuál crece (`rss_pendiente_mb_h`, después del calentamiento).
+    """
     utiles = [m for m in muestras if m.get("procesos") and (m["epoch_ms"] / 1000 - t0) >= u.cpu_calentamiento_s]
     if len(utiles) < 2:
         return {}
@@ -105,20 +109,59 @@ def _por_programa(muestras: list[dict], t0: float, u: Umbrales, hz: int) -> dict
         antes = a["procesos"].get(g, {"cpu_ticks": datos["cpu_ticks"]})
         salida[g] = {"cpu_hilos": max(datos["cpu_ticks"] - antes["cpu_ticks"], 0) / hz / dt if dt > 0 else 0.0,
                      "memoria_mb": datos["rss_bytes"] / MB, "procesos": datos["n"]}
+        puntos = [((m["epoch_ms"] / 1000 - t0) / 3600, m["procesos"][g]["rss_bytes"] / MB) for m in muestras
+                  if m.get("procesos") and g in m["procesos"] and (m["epoch_ms"] / 1000 - t0) >= u.memoria_calentamiento_s]
+        if len(puntos) >= 12:
+            salida[g]["rss_inicio_mb"] = statistics.fmean(y for _, y in puntos[:min(30, len(puntos))])
+            salida[g]["rss_pendiente_mb_h"] = pendiente([x for x, _ in puntos], [y for _, y in puntos])
     return salida
 
 
+def _pendiente_pct_h(pts: list[tuple[float, float]]) -> float | None:
+    """Crecimiento por hora, en % de lo que había al empezar, de puntos (horas, MB)."""
+    if len(pts) < 12:
+        return None
+    base = statistics.fmean(y for _, y in pts[:min(30, len(pts))])
+    return pendiente([x for x, _ in pts], [y for _, y in pts]) / base * 100 if base else None
+
+
 def _memoria(muestras: list[dict], t0: float, u: Umbrales) -> dict | None:
-    pts = [((m["epoch_ms"] / 1000 - t0), m["cgroup"]["mem_bytes"] / MB) for m in muestras if m.get("cgroup")]
-    pts = [p for p in pts if p[0] >= u.memoria_calentamiento_s]
+    todos = [((m["epoch_ms"] / 1000 - t0), m["cgroup"]["mem_bytes"] / MB) for m in muestras if m.get("cgroup")]
+    pts = [p for p in todos if p[0] >= u.memoria_calentamiento_s]
     if len(pts) < 12 or pts[-1][0] - pts[0][0] < u.memoria_min_span_s:
         return None
     horas = [p[0] / 3600 for p in pts]
     mbs = [p[1] for p in pts]
     base = statistics.fmean(mbs[:min(30, len(mbs))])
     pend = pendiente(horas, mbs)
-    return {"pendiente_mb_h": pend, "crecimiento_pct_h": pend / base * 100 if base else 0.0, "inicio_mb": base,
-            "fin_mb": statistics.fmean(mbs[-min(30, len(mbs)):]), "max_mb": max(mbs), "puntos": len(pts)}
+    r = {"pendiente_mb_h": pend, "crecimiento_pct_h": pend / base * 100 if base else 0.0, "inicio_mb": base,
+         "fin_mb": statistics.fmean(mbs[-min(30, len(mbs)):]), "max_mb": max(mbs), "puntos": len(pts)}
+    # Lo que sigue es para distinguir una fuga de un calentamiento lento; no entra al veredicto.
+    medio = (pts[0][0] + pts[-1][0]) / 2
+    r["crecimiento_pct_h_mitades"] = [_pendiente_pct_h([(p[0] / 3600, p[1]) for p in pts if p[0] < medio]),
+                                      _pendiente_pct_h([(p[0] / 3600, p[1]) for p in pts if p[0] >= medio])]
+    tramos: dict[int, list[float]] = {}
+    for t, y in todos:
+        tramos.setdefault(int(t // u.tramo_s), []).append(y)
+    r["tramos_mb"] = [statistics.fmean(tramos[k]) if k in tramos else None for k in range(max(tramos) + 1)]
+    r["componentes_mb_h"] = _componentes(muestras, t0, u)
+    return r
+
+
+_NOMBRES_COMPONENTE = {"anon": "memoria de los programas (anon)", "archivo": "caché de archivos", "compartida": "memoria compartida (shm)",
+                       "archivo_activo": "caché activa", "archivo_inactivo": "caché inactiva", "nucleo": "núcleo"}
+
+
+def _componentes(muestras: list[dict], t0: float, u: Umbrales) -> dict[str, float]:
+    """Cuánto crece por hora (MB) cada parte de la memoria del contenedor, si la medición trae el desglose."""
+    series: dict[str, list[tuple[float, float]]] = {}
+    for m in muestras:
+        t = m["epoch_ms"] / 1000 - t0
+        if t < u.memoria_calentamiento_s:
+            continue
+        for k, v in ((m.get("cgroup") or {}).get("detalle") or {}).items():
+            series.setdefault(k, []).append((t / 3600, v / MB))
+    return {k: pendiente([x for x, _ in pts], [y for _, y in pts]) for k, pts in series.items() if len(pts) >= 12}
 
 
 def _fotogramas(muestras: list[dict], t0: float, u: Umbrales) -> dict | None:
@@ -209,12 +252,25 @@ def _bitrate(muestras: list[dict]) -> dict | None:
     return {"medio_kbps": (pts[-1][1] - pts[0][1]) * 8 / (pts[-1][0] - pts[0][0]) / 1000}
 
 
-def _cocina(filas: list[dict], t_ini: float, t_fin: float, u: Umbrales) -> dict | None:
-    dentro = [f for f in filas if t_ini <= f.get("epoch", -1) <= t_fin]
+def _cocina(filas: list[dict], t0: float, t_fin: float, u: Umbrales, desde_s: float = 0.0) -> dict | None:
+    """La cocina en el registro de la PC. Lo que cuenta empieza `desde_s` después de `t0`; los tramos se ven desde `t0`."""
+    todas = [f for f in filas if t0 <= f.get("epoch", -1) <= t_fin]
+    dentro = [f for f in todas if f["epoch"] >= t0 + desde_s]
     if not dentro:
         return None
-    activas = sum(1 for f in dentro if f.get("cpu_cocina", 0) >= u.cocina_cpu_min_pct)
-    return {"muestras": len(dentro), "activa_pct_tiempo": activas / len(dentro) * 100,
+    activa = lambda f: f.get("cpu_cocina", 0) >= u.cocina_cpu_min_pct
+    ventanas: dict[int, list[float]] = {}
+    for f in dentro:
+        ventanas.setdefault(int((f["epoch"] - t0 - desde_s) // u.cocina_ventana_s), []).append(f.get("cpu_cocina", 0))
+    n_completas = int((t_fin - t0 - desde_s) // u.cocina_ventana_s)
+    completas = [v for k, v in sorted(ventanas.items()) if k < max(n_completas, 1)]       # una medición más corta que una ventana: la única
+    tramos: dict[int, list[bool]] = {}
+    for f in todas:
+        tramos.setdefault(int((f["epoch"] - t0) // u.tramo_s), []).append(activa(f))
+    return {"muestras": len(dentro), "activa_pct_tiempo": sum(activa(f) for f in dentro) / len(dentro) * 100,
+            "activa_pct_ventanas": sum(statistics.fmean(v) >= u.cocina_cpu_min_pct for v in completas) / len(completas) * 100,
+            "ventanas": len(completas),
+            "activa_pct_tramos": [sum(tramos[k]) / len(tramos[k]) * 100 if k in tramos else None for k in range(max(tramos) + 1)],
             "cpu_media_pct": statistics.fmean(f.get("cpu_cocina", 0) for f in dentro),
             "cpu_total_media_pct": statistics.fmean(f.get("cpu_total", 0) for f in dentro),
             "cpu_wsl_media_pct": statistics.fmean(f.get("cpu_wsl", 0) for f in dentro) if any("cpu_wsl" in f for f in dentro) else None}
@@ -239,6 +295,12 @@ def resumir(carpeta: Path, *, hilos_maquina: float = 16.0, umbrales: Umbrales = 
     t0 = muestras[0]["epoch_ms"] / 1000
     t1 = muestras[-1]["epoch_ms"] / 1000
     r["duracion_s"] = t1 - t0
+    # Lo que cuenta empieza donde se declaró al medir (`--calentamiento-min`), o donde se pida aquí: la regla se fija antes, no después.
+    desde = umbrales.evaluar_desde_s if umbrales.evaluar_desde_s is not None else float((meta.get("plan") or {}).get("calentamiento_s") or 0)
+    r["evaluar_desde_s"] = desde
+    if desde:
+        umbrales = replace(umbrales, cpu_calentamiento_s=max(umbrales.cpu_calentamiento_s, desde),
+                           memoria_calentamiento_s=max(umbrales.memoria_calentamiento_s, desde))
     r["cpu"] = _cpu(muestras, t0, umbrales, hilos_maquina)
     r["por_programa"] = _por_programa(muestras, t0, umbrales, meta.get("clk_tck", 100))
     r["memoria"] = _memoria(muestras, t0, umbrales)
@@ -248,7 +310,7 @@ def resumir(carpeta: Path, *, hilos_maquina: float = 16.0, umbrales: Umbrales = 
     r["perfil_stream"] = _perfil(sondas, meta, umbrales)
     r["bitrate"] = _bitrate(muestras)
     r["capturas"] = _capturas(carpeta)
-    r["cocina"] = _cocina(cargar_cocina(cocina_csv), t0, t1, umbrales) if cocina_csv else None
+    r["cocina"] = _cocina(cargar_cocina(cocina_csv), t0, t1, umbrales, desde) if cocina_csv else None
     ultima = (muestras[-1].get("pod") or {})
     r["advertencias_ffmpeg"] = ultima.get("advertencias_ffmpeg")
     return r
@@ -270,10 +332,37 @@ SIGUE = {
 }
 
 
+def _memoria_a_markdown(m: dict | None, u: Umbrales) -> list[str]:
+    """La forma de la memoria a lo largo de la medición: ¿se asienta o sigue creciendo? Informativo: no cambia el veredicto."""
+    if not m or not m.get("tramos_mb"):
+        return []
+    L = ["## Memoria a lo largo de la medición (informativo; no cambia el veredicto)", "",
+         f"Memoria de trabajo del contenedor, promedio por tramos de {u.tramo_s / 60:g} min (MB): " +
+         ", ".join("—" if x is None else f"{x:.0f}" for x in m["tramos_mb"]) + ".", ""]
+    primera, segunda = (m.get("crecimiento_pct_h_mitades") or [None, None])
+    if primera is not None and segunda is not None:
+        L += [f"Crecimiento por hora después del calentamiento, primera mitad / segunda mitad: {primera:+.1f} % / {segunda:+.1f} % "
+              f"(límite {u.memoria_crecimiento_max_pct_h:g} %).", ""]
+        if segunda <= u.memoria_crecimiento_max_pct_h:
+            L += ["En la segunda mitad la memoria ya crece dentro del límite: es lo que se vería si el calentamiento se asienta. "
+                  "Medir más tiempo lo confirmaría; el veredicto sigue la regla de arriba.", ""]
+        else:
+            L += ["En la segunda mitad la memoria sigue creciendo por encima del límite: es lo que se vería con una fuga (o con un "
+                  "calentamiento muy lento). Con 2 h no se distinguen; mirar qué programa o qué componente crece, o medir más tiempo.", ""]
+    if m.get("componentes_mb_h"):
+        L += ["| Componente de la memoria del contenedor | Crece (MB/h) |", "|---|---|"]
+        for k, v in sorted(m["componentes_mb_h"].items(), key=lambda kv: -abs(kv[1])):
+            L.append(f"| {_NOMBRES_COMPONENTE.get(k, k)} | {v:+.0f} |")
+        L += ["", "La memoria de trabajo que decide el veredicto es el uso del contenedor menos la caché inactiva.", ""]
+    else:
+        L += ["Esta medición no trae el desglose de la memoria por componente (se agregó después).", ""]
+    return L
+
+
 def a_markdown(r: dict, v: Veredicto, u: Umbrales) -> str:
     sello = {"ok": "✓", "falla": "✗", "sin_datos": "?"}
     L = [f"# Informe del pod de stream · {v.resultado.replace('_', ' ').upper()}", "",
-         f"Carpeta: `{r['carpeta']}` · {r['duracion_s'] / 60:.0f} min medidos · {r['muestras']} muestras · "
+         f"Carpeta: `{r['carpeta']}` · {r['duracion_s'] / 60:.1f} min medidos · {r['muestras']} muestras · "
          f"{r.get('capturas', {}).get('total', 0)} capturas", "",
          "## Veredicto", "", *[f"- {x}" for x in v.razones], "", SIGUE[v.resultado], "",
          "## Pruebas", "", "| | Prueba | Resultado | Umbral | Detalle |", "|---|---|---|---|---|"]
@@ -282,10 +371,15 @@ def a_markdown(r: dict, v: Veredicto, u: Umbrales) -> str:
         L.append(f"| {sello[p.estado]} | {p.nombre} ({'condición' if p.clase == 'condicion' else 'medida'}) | {valor} | {p.limite} | {p.detalle} |")
     L += ["", "«Condición» es lo que tiene que cumplirse para que las medidas valgan; «medida» es un umbral del documento de diseño.", ""]
     if r.get("por_programa"):
-        L += ["## Por programa (promedio de lo medido; informativo)", "", "| Programa | Procesos | CPU (hilos) | Memoria (MB) |", "|---|---|---|---|"]
+        L += ["## Por programa (promedio de lo medido; informativo)", "",
+              "| Programa | Procesos | CPU (hilos) | Memoria al final (MB) | Crece (MB/h) |", "|---|---|---|---|---|"]
         for g, d in sorted(r["por_programa"].items(), key=lambda kv: -kv[1]["cpu_hilos"]):
-            L.append(f"| {g} | {d['procesos']} | {d['cpu_hilos']:.2f} | {d['memoria_mb']:.0f} |")
-        L.append("")
+            crece = d.get("rss_pendiente_mb_h")
+            L.append(f"| {g} | {d['procesos']} | {d['cpu_hilos']:.2f} | {d['memoria_mb']:.0f} | "
+                     f"{'—' if crece is None else f'{crece:+.0f}'} |")
+        L += ["", "La memoria de cada programa es la residente de todos sus procesos: lo compartido se cuenta en cada uno, "
+                  "así que no suma lo que gasta el contenedor. Sirve para ver cuál crece.", ""]
+    L += _memoria_a_markdown(r.get("memoria"), u)
     if r.get("bitrate"):
         L += [f"Bitrate recibido por MediaMTX: {r['bitrate']['medio_kbps']:.0f} kbps (video {r['meta'].get('perfil', {}).get('kbps', '?')} + "
               f"audio {r['meta'].get('perfil', {}).get('audio_kbps', '?')} + envoltura).", ""]
@@ -293,6 +387,9 @@ def a_markdown(r: dict, v: Veredicto, u: Umbrales) -> str:
         c = r["cocina"]
         L += [f"Registro de la PC ({c['muestras']} muestras): CPU total media {c['cpu_total_media_pct']:.0f} %, cocina {c['cpu_media_pct']:.1f} %"
               + (f", WSL {c['cpu_wsl_media_pct']:.1f} %" if c.get("cpu_wsl_media_pct") is not None else "") + ".", ""]
+    if r.get("cocina") and r["cocina"].get("activa_pct_tramos"):
+        L += [f"Cocina activa (≥ {u.cocina_cpu_min_pct:g} % de la máquina) por tramos de {u.tramo_s / 60:g} min, desde que empezó la medición (% del tramo): " +
+              ", ".join("—" if x is None else f"{x:.0f}" for x in r["cocina"]["activa_pct_tramos"]) + ".", ""]
     if r.get("desfase") and r["desfase"].get("serie_ms"):
         L += ["Desfase de audio y video a lo largo de la medición (ms, + = audio tarde): " +
               ", ".join(f"{x:+.0f}" for x in r["desfase"]["serie_ms"]) + ".", ""]
@@ -302,11 +399,13 @@ def a_markdown(r: dict, v: Veredicto, u: Umbrales) -> str:
     if r.get("advertencias_ffmpeg"):
         L += [f"FFmpeg dio {r['advertencias_ffmpeg']} advertencias (`docker logs`).", ""]
     L += ["## Cómo se midió", "",
+          *([f"- **Lo que cuenta empieza en el minuto {r['evaluar_desde_s'] / 60:g}**: ese calentamiento se declaró antes de medir (`--calentamiento-min`); "
+             "CPU, fotogramas, memoria, duración y cocina se evalúan desde ahí (reinicios y desfase, en toda la medición)."] if r.get("evaluar_desde_s") else []),
           f"- CPU: la que gasta el contenedor entero (cgroup), menos la de la propia medición; «sostenida» = la peor ventana de {u.cpu_ventana_s / 60:g} min, "
-          f"como porcentaje de {r['hilos_maquina']:g} hilos. Se salta el calentamiento ({u.cpu_calentamiento_s:g} s).",
+          f"como porcentaje de {r['hilos_maquina']:g} hilos. Se salta el calentamiento ({max(u.cpu_calentamiento_s, r.get('evaluar_desde_s') or 0):g} s).",
           f"- Fotogramas: duplicados + descartados que cuenta FFmpeg, entre los fotogramas totales, después del calentamiento.",
           f"- Memoria: memoria de trabajo del contenedor (como `docker stats`); la pendiente es de mínimos cuadrados, "
-          f"después de {u.memoria_calentamiento_s:g} s de calentamiento.",
+          f"después de {max(u.memoria_calentamiento_s, r.get('evaluar_desde_s') or 0):g} s de calentamiento.",
           "- Desfase: destello y pitido de la página de escena, leídos en el stream (ver `vtshow/pod/desfase.py`); resolución ±20 ms.",
           "- La página de escena de la prueba es mínima: un avatar de relleno y un audio en bucle. El avatar real puede gastar más.", ""]
     return "\n".join(L)
