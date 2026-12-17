@@ -30,7 +30,7 @@ revisa `VTSHOW_PERSONAJES_HOST` antes que nada. Para actualizar al personaje: `g
 ## Pasos
 
 1. **Datasets nuevos** (propios, no los del sistema actual): `<pool>/vtshow-v2/datos` y `<pool>/vtshow-v2/respaldos`.
-2. **Código**: clona `7r5/vtshow-v2` en el NAS y `cp despliegue/.env.ejemplo despliegue/.env`; pon las dos rutas (y los puertos si hace falta)
+2. **Código**: clona `7r5/vtshow-engine` en el NAS y `cp despliegue/.env.ejemplo despliegue/.env`; pon las dos rutas (y los puertos si hace falta)
    y `VTSHOW_PERSONAJES_HOST` con la carpeta `personajes/` del repo de tu personaje (ver arriba).
 3. **Levantar**: `docker compose -f despliegue/compose.yaml --env-file despliegue/.env up -d --build` (sin `--profile tunel`: solo `nucleo`, `mcp` y `respaldo`).
 4. **Alta y token** (el token se muestra una sola vez; guárdalo en tu gestor de secretos, nunca en el chat ni el repo):
