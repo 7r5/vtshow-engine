@@ -1,8 +1,15 @@
 name: ci
 
+# Un push a una rama con PR abierto dispararía lo mismo dos veces: aquí solo main corre por push y los PR corren por pull_request.
 on:
   push:
+    branches: [main]
   pull_request:
+
+# Una corrida por rama: si llega otro commit al PR, la anterior se cancela. En main nunca se cancela (cada mezcla tiene su veredicto).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   pruebas:
