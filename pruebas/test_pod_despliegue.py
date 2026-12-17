@@ -183,6 +183,14 @@ def verificar_el_compose_de_las_escenas_no_pone_limites_que_falseen_la_medicion(
     assert not {"cpus", "mem_limit", "cpu_quota", "memswap_limit", "cpu_shares", "mem_reservation"} & set(ESCENAS["services"]["pod"])
 
 
+def test_la_espera_de_arranque_por_defecto_es_la_del_pod():
+    """Subirla es la salida si el arte tarda en verificarse; pero sin tocarla no debe cambiar el comportamiento del pod."""
+    from vtshow.pod.config import Config
+    entorno = ESCENAS["services"]["pod"]["environment"]
+    por_defecto = re.fullmatch(r"\$\{VTSHOW_POD_ESPERA_ARRANQUE_S:-(\d+)\}", entorno["VTSHOW_POD_ESPERA_ARRANQUE_S"]).group(1)
+    assert float(por_defecto) == Config().espera_arranque_s
+
+
 def test_el_compose_de_las_escenas_no_pone_limites_que_falseen_la_medicion():
     verificar_el_compose_de_las_escenas_no_pone_limites_que_falseen_la_medicion()
     verificar_el_pod_no_tiene_limites_que_falseen_la_medicion()
