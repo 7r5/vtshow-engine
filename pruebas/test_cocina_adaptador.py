@@ -598,3 +598,78 @@ def test_el_cliente_http_distingue_la_red_caida_de_una_regla_rota():
         responde(409, {"codigo": "trabajo_no_en_curso", "detalle": "x"}).latido(1, "pc")
     assert e.value.codigo == "trabajo_no_en_curso"
     assert responde(200, None).tomar("pc") == {}
+
+
+# ── el contrato de «tomar» por la API real ───────────────────────────
+
+def test_tomar_por_http_trae_la_cancion_en_el_cuerpo(nucleo, p):
+    """El adaptador necesita título, artista y link para cocinar. Pasa por la ruta HTTP de verdad, sin simular el bloque."""
+    from fastapi.testclient import TestClient
+    from vtshow.api.app import crear_app
+    from vtshow.api.auth import Tokens
+    tokens = Tokens()
+    web = TestClient(crear_app(nucleo, tokens, programar_cada_s=None))
+    pedir(p, titulo="Por el cable", artista="Alguien", url=None)
+    r = web.post("/v1/cocina/tomar", json={"dueno": "pc"}, headers={"Authorization": f"Bearer {tokens.nuevo('cocina', ['pixela'])}"})
+    assert r.status_code == 200
+    cuerpo = r.json()
+    assert cuerpo["cancion"] == {"titulo": "Por el cable", "artista": "Alguien", "fuente_url": None, "genero": None}
+    assert cuerpo["personaje_slug"] == "pixela" and cuerpo["estado"] == "cocinando"
+
+
+def test_un_nucleo_de_una_version_anterior_no_quema_los_pedidos(nucleo, p, raiz, monkeypatch):
+    """Lo que pasó en el NAS (2026-12-16): un Núcleo anterior a la cocina contestaba `tomar` con la fila cruda, y el adaptador
+    cerró los 14 pedidos como fallidos en un segundo. Ahora se detiene sin cerrar nada."""
+    from fastapi.testclient import TestClient
+    from vtshow.api.app import crear_app
+    from vtshow.api.auth import Tokens
+    from vtshow.cocina.cliente import ClienteHttp
+    monkeypatch.setattr(type(nucleo), "cocina_tomar", lambda self, dueno: self.anfitrion.cocina_tomar(dueno))   # el Núcleo viejo
+    tokens = Tokens()
+    web = TestClient(crear_app(nucleo, tokens, programar_cada_s=None))
+    http = ClienteHttp("http://nucleo.test", tokens.nuevo("cocina", ["pixela"]), cliente=web)
+    cids = [pedir(p, titulo=f"Canción {n}", artista="Alguien") for n in range(3)]
+
+    with pytest.raises(SystemExit, match="versión anterior"):
+        adaptador(raiz, http).servir()
+
+    assert [trabajo_de(nucleo, c)["estado"] for c in cids].count("cocinando") == 1, "tomó uno y se detuvo"
+    assert [trabajo_de(nucleo, c)["estado"] for c in cids].count("pendiente") == 2, "no siguió con los demás"
+    assert not any(trabajo_de(nucleo, c)["estado"] == "fallida" for c in cids)
+    assert all(cancion(p, c)["estado"] == "en_cocina" for c in cids), "ningún pedido quedó fallido"
+    assert not list((raiz / "canciones").glob("*")) and not (raiz / "estado" / "trabajo-en-curso.json").exists()
+
+
+def test_el_trabajo_que_quedo_tomado_se_repone_con_destrabar_cuando_el_nucleo_ya_es_el_bueno(nucleo, p, raiz, reloj, monkeypatch):
+    from fastapi.testclient import TestClient
+    from vtshow.api.app import crear_app
+    from vtshow.api.auth import Tokens
+    from vtshow.cocina.cliente import ClienteHttp
+    bueno = type(nucleo).cocina_tomar
+    monkeypatch.setattr(type(nucleo), "cocina_tomar", lambda self, dueno: self.anfitrion.cocina_tomar(dueno))
+    tokens = Tokens()
+    http = ClienteHttp("http://nucleo.test", tokens.nuevo("cocina", ["pixela"]),
+                       cliente=TestClient(crear_app(nucleo, tokens, programar_cada_s=None)))
+    cid = pedir(p, titulo="La que quedó tomada", artista="Alguien")
+    with pytest.raises(SystemExit):
+        adaptador(raiz, http).servir()
+    tid = trabajo_de(nucleo, cid)["id"]
+
+    atorar(nucleo, reloj)                                              # el lease vence: queda atorada, con alarma
+    assert trabajo_de(nucleo, cid)["estado"] == "atorada"
+    nucleo.anfitrion.cocina_destrabar(tid, "reintentar")               # lo que hace Muse con «destrabar_cocina»
+    assert trabajo_de(nucleo, cid)["estado"] == "pendiente"
+
+    monkeypatch.setattr(type(nucleo), "cocina_tomar", bueno)                # el Núcleo ya se actualizó
+    adaptador(raiz, ClienteLocal(nucleo)).servir(una_vez=True)
+    assert cancion(p, cid)["estado"] == "lista" and trabajo_de(nucleo, cid)["estado"] == "lista"
+
+
+def test_una_cancion_que_el_nucleo_no_encuentra_sigue_siendo_una_falla_del_pedido_no_un_nucleo_viejo(nucleo, raiz):
+    """`cancion: null` (el Núcleo sí sabe pedirla pero no la tiene) no es lo mismo que un Núcleo sin ese bloque."""
+    a = adaptador(raiz, ClienteLocal(nucleo))
+    sin_datos = a._trabajo({"id": 7, "personaje_slug": "pixela", "cancion_ref": 3, "cancion": None})
+    assert (sin_datos.id, sin_datos.titulo, sin_datos.artista) == (7, "", None)
+    from vtshow.cocina.adaptador import NucleoDesactualizado
+    with pytest.raises(NucleoDesactualizado):
+        a._trabajo({"id": 7, "personaje_slug": "pixela", "cancion_ref": 3})
