@@ -84,6 +84,35 @@ jobs:
           cat /tmp/twitch.txt
           test "$code" = 3
           ! grep -q live_123456 /tmp/twitch.txt
+      - name: Una escena en español SIN la meta notranslate (como la del avatar web) no abre la burbuja de traducir
+        run: |
+          $COMPOSE stop pod
+          mkdir -p tmp-escena
+          cat > tmp-escena/index.html <<'HTML'
+          <!doctype html>
+          <html lang="es"><head><meta charset="utf-8"><title>escena en español</title>
+          <style>html,body{margin:0;height:100%;background:#101018;color:#9a9ab0;font:28px sans-serif}</style></head>
+          <body><p style="margin:200px 0 0 40px;width:600px">Esta página está en español y no trae ninguna marca para que el navegador
+          no la traduzca. Aquí va más texto en español para que la detección de idioma no tenga dudas: la escena de prueba de la
+          tarde, la música de la noche, los saludos del chat y las canciones que pide la gente.</p></body></html>
+          HTML
+          docker run -d --name pod-es --shm-size 1g --network vtshow-pod_default -v "$PWD/tmp-escena:/escena:ro" \
+            -e VTSHOW_POD_ESCENA_DIR=/escena -e VTSHOW_POD_DESTINO=rtmp://mediamtx:1935/escena vtshow-pod:2.0.0a1
+          for i in $(seq 1 40); do
+            docker exec pod-es vtshow pod salud && break
+            sleep 5
+          done
+          docker exec pod-es vtshow pod salud
+          sleep 12
+          docker exec pod-es ffmpeg -v error -y -f x11grab -draw_mouse 0 -video_size 1280x720 -i :99.0 -frames:v 1 /tmp/es.jpg
+          docker cp pod-es:/tmp/es.jpg despliegue/pod/medicion/pagina-en-espanol.jpg
+          python - <<'PY'
+          from vtshow.pod.medir import esquinas_con_navegador
+          sucias = esquinas_con_navegador("despliegue/pod/medicion/pagina-en-espanol.jpg")
+          print("esquinas con algo del navegador:", sucias)
+          raise SystemExit(1 if sucias else 0)
+          PY
+          docker rm -f pod-es
       - name: Si FFmpeg muere, el pod entero cae con código 1
         run: |
           $COMPOSE stop pod
@@ -112,5 +141,5 @@ jobs:
       - name: Apagar
         if: always()
         run: |
-          docker rm -f pod-neg || true
+          docker rm -f pod-neg pod-es || true
           $COMPOSE down -v || true

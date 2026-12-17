@@ -6,6 +6,7 @@ mutación sobrevive, la prueba no cuidaba nada. Corre aparte: `pytest -m mutacio
 """
 import dataclasses
 import os
+from pathlib import Path
 import shutil
 import signal
 import time
@@ -226,6 +227,30 @@ def test_se_nota_que_un_fallo_al_arrancar_deje_lo_arrancado_vivo(tmp_path):
             return arranque.SALIDA_NO_ARRANCO
         return arranque.SALIDA_OK
     detecta_en_carpetas(lambda mp: mp.setattr(Pod, "correr", correr_sin_apagar), arr.verificar_una_falla_al_arrancar_apaga_lo_arrancado, tmp_path)
+
+
+@posix
+def test_se_nota_que_chromium_ofrezca_traducir_la_pagina(tmp_path):
+    original = cmd.preferencias_chromium
+    detecta_en_carpetas(lambda mp: mp.setattr(cmd, "preferencias_chromium", lambda c: {**original(c), "translate": {"enabled": True}}),
+                        arr.verificar_chromium_arranca_sin_traduccion, tmp_path)
+
+
+@posix
+def test_se_nota_que_el_perfil_no_se_escriba_antes_de_abrir_chromium(tmp_path):
+    detecta_en_carpetas(lambda mp: mp.setattr(arranque, "escribir_perfil_chromium", lambda c: None),
+                        arr.verificar_chromium_arranca_sin_traduccion, tmp_path)
+
+
+@posix
+def test_se_nota_que_un_candado_viejo_de_chromium_se_quede(tmp_path):
+    original = arranque.escribir_perfil_chromium
+
+    def sin_candados(c):
+        original(c)
+        (Path(c.ejecucion) / "chromium" / "SingletonLock").write_text("x")
+    detecta_en_carpetas(lambda mp: mp.setattr(arranque, "escribir_perfil_chromium", sin_candados),
+                        arr.verificar_chromium_arranca_sin_traduccion, tmp_path)
 
 
 @posix

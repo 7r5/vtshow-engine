@@ -70,6 +70,19 @@ def argv_chromium(c: Config) -> list[str]:
     ]
 
 
+def preferencias_chromium(c: Config) -> dict:
+    """El perfil de Chromium con el que arranca el pod (se escribe en `<user-data-dir>/Default/Preferences`).
+
+    Las banderas no bastan: con una página en español y la interfaz del navegador en inglés, Chromium abre su burbuja
+    «Spanish | English · Choose Language to Translate to» aunque se pase `--disable-features=Translate` (se vio con la
+    página del avatar web, que no trae `<meta name="google" content="notranslate">`). La preferencia sí la apaga, y por
+    si acaso el español queda como idioma que nunca se ofrece traducir.
+    """
+    return {"translate": {"enabled": False}, "translate_blocked_languages": ["es"],
+            "intl": {"accept_languages": "es-MX,es"}, "profile": {"exit_type": "Normal", "exited_cleanly": True},
+            "browser": {"has_seen_welcome_page": True}}
+
+
 def argv_captura_pantalla(c: Config, *, destino: str | None = None) -> list[str]:
     """Un solo fotograma de la pantalla virtual: a un archivo (JPEG) o, sin destino, gris crudo a la salida estándar."""
     base = [c.ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-f", "x11grab", "-draw_mouse", "0",

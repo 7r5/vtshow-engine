@@ -142,3 +142,35 @@ def test_un_destino_que_no_es_local_ni_arranca(tmp_path):
     assert r.returncode == 3
     assert "live_123" not in r.stdout + r.stderr, "la clave de transmisión se escribió en un registro"
     assert "twitch" in (r.stdout + r.stderr).lower() or "no es local" in r.stdout + r.stderr
+
+
+PAGINA_EN_ESPANOL_SIN_LA_META = """<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><title>escena en español</title>
+<style>html,body{margin:0;height:100%;background:#101018;color:#9a9ab0;font:28px sans-serif}</style></head>
+<body><p style="margin:200px 0 0 40px;width:600px">Esta página está en español y no trae ninguna marca para que el navegador no la traduzca,
+igual que la del avatar web. Chromium con la interfaz en inglés ofrece traducirla: no debe salir nada encima.
+Aquí va un poco más de texto en español para que la detección de idioma no tenga dudas: la escena de prueba de la
+tarde, la música de la noche, los saludos del chat y las canciones que pide la gente.</p></body></html>
+"""
+
+
+def test_una_pagina_en_espanol_sin_la_meta_no_abre_la_burbuja_de_traducir(tmp_path, mediamtx):
+    """Regresión: con la página del avatar web (sin la meta) salió «Spanish | English · Choose Language to Translate to»
+    en el stream aunque Chromium llevaba --disable-features=Translate. Lo apaga el perfil que escribe el pod."""
+    escena = tmp_path / "escena"
+    escena.mkdir()
+    (escena / "index.html").write_text(PAGINA_EN_ESPANOL_SIN_LA_META, "utf-8")
+    pod, cfg, env = lanzar_pod(tmp_path, mediamtx["rtmp"], VTSHOW_POD_ESCENA_DIR=str(escena))
+    try:
+        assert esperar(lambda: (medir.leer_estado_pod(cfg.ruta_estado) or {}).get("estado") == "transmitiendo", 90), \
+            (tmp_path / "pod.log").read_text()[-2000:]
+        time.sleep(10)                                          # la burbuja sale unos segundos después de cargar
+        captura = tmp_path / "c.jpg"
+        assert medir.capturar(cfg, captura)
+        assert medir.esquinas_con_navegador(captura) == [], "algo claro del navegador en una esquina: ¿la burbuja de traducir?"
+    finally:
+        pod.send_signal(signal.SIGTERM)
+        try:
+            pod.wait(30)
+        except subprocess.TimeoutExpired:
+            pod.kill()

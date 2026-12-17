@@ -352,6 +352,24 @@ def pantalla_pinta(c: Config, minimo_desviacion: float = 4.0) -> bool:
     return float(np.frombuffer(r.stdout, dtype=np.uint8).std()) >= minimo_desviacion
 
 
+def escribir_perfil_chromium(c: Config) -> None:
+    """Deja el perfil de Chromium como debe estar ANTES de abrirlo (sin traducción, sin avisos de sesión cerrada).
+
+    Se reescribe en cada arranque: un perfil que Chromium modificó en otra vida del pod no tiene por qué seguir valiendo.
+    """
+    carpeta = Path(c.ejecucion) / "chromium"
+    for resto in ("SingletonLock", "SingletonSocket", "SingletonCookie"):      # de un Chromium que murió a la fuerza
+        try:
+            (carpeta / resto).unlink()
+        except OSError:
+            pass
+    (carpeta / "Default").mkdir(parents=True, exist_ok=True)
+    destino = carpeta / "Default" / "Preferences"
+    tmp = destino.with_suffix(".tmp")
+    tmp.write_text(json.dumps(cmd.preferencias_chromium(c)), "utf-8")
+    os.replace(tmp, destino)
+
+
 def esperar_destino(c: Config, dormir: Callable[[float], None] = time.sleep, ahora: Callable[[], float] = time.monotonic) -> None:
     """Que el destino RTMP ya acepte conexiones: con `docker compose up`, MediaMTX y el pod arrancan a la vez."""
     partes = urlsplit(c.destino)
@@ -402,7 +420,7 @@ def construir_servicios(c: Config, estado: EstadoPod) -> list[Servicio]:
                  listo=lambda: http_listo(c.escena_url), espera_s=espera, log=logs / "escena.log"),
         Servicio("chromium", cmd.argv_chromium(c), entorno=ambiente, listo=lambda: pantalla_pinta(c),
                  espera_s=espera, log=logs / "chromium.log", gracia_s=8.0,
-                 reposo_s=c.reposo_s),
+                 reposo_s=c.reposo_s, antes=lambda: escribir_perfil_chromium(c)),
         Servicio("ffmpeg", cmd.argv_ffmpeg(c), entorno=ambiente, listo=ffmpeg_listo(estado), espera_s=espera,
                  senal_de_cierre=signal.SIGINT, gracia_s=10.0, log=logs / "ffmpeg.log",
                  al_stdout=estado.linea_progreso, al_stderr=lambda l: (estado.linea_advertencia(l), _registrar(f"ffmpeg: {l.rstrip()}")),

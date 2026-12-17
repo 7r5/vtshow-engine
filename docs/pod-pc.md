@@ -93,11 +93,11 @@ figura que respira, un audio en bucle) y la del avatar la reemplaza sin tocar el
 | Qué | Cómo |
 |---|---|
 | Qué página | `VTSHOW_POD_ESCENA_URL` (por defecto la de prueba, servida en el puerto 8780 del propio contenedor) |
-| Quién la sirve | Si la página la sirve otro programa (p. ej. `vtshow avatar --personaje pixela --puerto 8772`), `VTSHOW_POD_ESCENA_CMD="vtshow avatar …"` lo lanza dentro del pod y lo vigila; si muere, el pod cae |
+| Quién la sirve | Si la página la sirve otro programa (p. ej. `vtshow avatar --personaje pixela --puerto 8772`, con `VTSHOW_POD_ESCENA_URL=http://127.0.0.1:8772/`), `VTSHOW_POD_ESCENA_CMD="vtshow avatar …"` lo lanza dentro del pod y lo vigila; si muere, el pod cae. **La imagen de hoy no trae ni `personajes/` ni el arte extraído** (`VTSHOW_PERSONAJES`, `VTSHOW_DATOS`): llevar el avatar dentro del pod, con el arte montado, es el hito 3 |
 | Que suene sola | El pod lanza Chromium con `--autoplay-policy=no-user-gesture-required`. La página igual debe intentar reanudar su `AudioContext` |
-| Sin avisos del navegador | `<html lang="es">` y `<meta name="google" content="notranslate">`: sin ellos Chromium abre «¿Traducir esta página?» y sale en el stream |
+| Sin avisos del navegador | Lo apaga el pod: antes de abrir Chromium escribe su perfil con la traducción desactivada. Las banderas solas no bastaban: con la página del avatar web (español, sin `notranslate`) salió «Spanish \| English · Choose Language to Translate to» sobre el stream. `<html lang="es">` y `<meta name="google" content="notranslate">` en la página siguen siendo buena práctica |
 | Sin internet | La escena no puede pedir nada de fuera (fuentes, scripts): el pod no depende de la red |
-| Tamaño | Llenar 1280×720 sin barras ni cursor |
+| Tamaño | Llenar 1280×720 sin barras ni cursor. Con el modelo sintético del avatar web (que no tiene fondo) la página se ve como un rectángulo de color sobre blanco: el fondo de la escena es del hito 3/4 |
 | Opcional: medir el desfase | Un destello blanco de 64×64 en la esquina superior izquierda y un pitido de 1 kHz de 60 ms **a la vez** cada 2 s (ver `escena.js`). Sin esto `vtshow pod medir` no puede medir el desfase y el veredicto queda no concluyente; una escena real puede activarlo con un parámetro de la URL durante la medición |
 
 ## Ajustes (variables de entorno del contenedor)
@@ -125,6 +125,8 @@ figura que respira, un audio en bucle) y la del avatar la reemplaza sin tocar el
   (`docker compose … exec pod tail -n 50 /run/vtshow/logs/ffmpeg.log`).
 
 ## Qué se probó y qué no
+
+Se corrió también el pod entero con la **página real del avatar web** (`vtshow avatar`, modelo sintético de 40 estados) como escena: arranca, transmite 1280×720 y la burbuja de traducir ya no sale (era un fallo real, ahora con prueba). No se midió CPU con esa página.
 
 Probado (CI en `.github/workflows/pod.yml` y pruebas en `pruebas/test_pod_*.py`): la regla de destino local (con la
 clave de Twitch que no se filtra), la línea exacta de cada programa, el supervisor con programas de mentira (orden,

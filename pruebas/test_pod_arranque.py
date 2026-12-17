@@ -470,6 +470,25 @@ def test_ffmpeg_no_arranca_si_el_destino_no_responde(tmp_path):
     verificar_ffmpeg_no_arranca_si_el_destino_no_responde(tmp_path)
 
 
-def test_el_destino_se_espera_solo_antes_de_ffmpeg(tmp_path):
+def test_antes_de_lanzar_solo_ffmpeg_espera_al_destino_y_solo_chromium_prepara_su_perfil(tmp_path):
     por = {x.nombre: x for x in arranque.construir_servicios(cfg(tmp_path), EstadoPod())}
-    assert por["ffmpeg"].antes is not None and all(por[n].antes is None for n in ("xvfb", "pulseaudio", "escena", "chromium"))
+    assert [n for n, s in por.items() if s.antes] == ["chromium", "ffmpeg"]
+
+
+def verificar_chromium_arranca_sin_traduccion(tmp_path):
+    """El perfil se escribe ANTES de abrir Chromium, aunque haya uno viejo (de otra vida del pod) que dice otra cosa."""
+    c = cfg(tmp_path)
+    perfil = Path(c.ejecucion) / "chromium"
+    (perfil / "Default").mkdir(parents=True)
+    (perfil / "Default" / "Preferences").write_text('{"translate": {"enabled": true}}')
+    (perfil / "SingletonLock").write_text("de un Chromium que murió")
+    por = {x.nombre: x for x in arranque.construir_servicios(c, EstadoPod())}
+    por["chromium"].antes()
+    p = json.loads((perfil / "Default" / "Preferences").read_text())
+    assert p["translate"]["enabled"] is False, "Chromium ofrecería traducir la página (la burbuja sale en el stream)"
+    assert "es" in p["translate_blocked_languages"] and p["profile"]["exit_type"] == "Normal"
+    assert not (perfil / "SingletonLock").exists(), "un candado viejo hace que Chromium se pase la ventana a otro proceso y salga"
+
+
+def test_chromium_arranca_sin_traduccion_y_sin_candados_viejos(tmp_path):
+    verificar_chromium_arranca_sin_traduccion(tmp_path)
