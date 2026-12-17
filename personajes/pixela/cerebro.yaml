@@ -55,6 +55,20 @@ corta_circuito:                 # si OpenAI falla seguido, se deja de insistir
   pausa_s: 60
   pausa_maxima_s: 900
 
+# Precalentar la voz: cada línea que el Núcleo acepta, el Cerebro le pide a la voz su audio por adelantado
+# (voz/precalentar), para que ya esté en la caché cuando el Conductor llegue a ella. Nunca bloquea al Cerebro ni
+# le cuesta una línea: si falla, la línea suena igual (se sintetiza al decirla). Los topes son por hora (ventana
+# corrida) y cuentan lo que se pidió; el Núcleo tiene además su tope duro (`voz.precalentar_max_caracteres_hora`
+# de personaje.yaml). Un token del Cerebro anterior al alcance voz_precalentar da 403: se avisa y se deja de intentar.
+voz:
+  activo: true                  # false apaga el precalentado sin tocar nada más
+  lineas_por_hora: 120
+  caracteres_por_hora: 7500     # Rika gasta ~6 000 créditos/h: un poco más que lo que dice de verdad
+  cola_max: 8                   # lo que espera su turno; si la voz tarda, lo que sobra se descarta
+  fallas_seguidas: 3            # tras 3 fallas de la voz seguidas se deja de pedir un rato
+  pausa_s: 120
+  pausa_maxima_s: 1800
+
 # Memoria de streams y de fans (MEMORIA-STREAMS.md se importa desde fuera del repo:
 # `vtshow memoria importar`). Solo se importa lo narrado de cada stream; la bitácora
 # técnica y el canon (que ya vive en la Biblia) no.

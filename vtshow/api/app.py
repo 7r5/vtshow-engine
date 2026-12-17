@@ -265,6 +265,15 @@ def crear_app(nucleo: Nucleo, tokens: Tokens, *, programar_cada_s: float | None 
             return nucleo.personaje(slug)
         return dependencia
 
+    def personaje_con_alguno(*alcances: str):
+        """El personaje y quién pide, si el token tiene al menos uno de esos alcances sobre él."""
+        def dependencia(slug: str, cred: Credencial = Depends(credencial)) -> tuple[NucleoPersonaje, Credencial]:
+            if not any(cred.puede(a, slug) for a in alcances):
+                pedidos = "» ni «".join(alcances)
+                raise SinPermiso("sin_permiso", f"«{cred.cliente}» no tiene «{pedidos}» sobre «{slug}»")
+            return nucleo.personaje(slug), cred
+        return dependencia
+
     def anfitrion_con(alcance: str):
         def dependencia(cred: Credencial = Depends(credencial)) -> Credencial:
             if alcance not in cred.alcances:
@@ -527,5 +536,5 @@ def crear_app(nucleo: Nucleo, tokens: Tokens, *, programar_cada_s: float | None 
     def alarmas_anfitrion(cred: Credencial = Depends(anfitrion_con("anfitrion"))):
         return nucleo.anfitrion.salud.alarmas_abiertas()
 
-    registrar_voz(app, nucleo, personaje_con("voz"))
+    registrar_voz(app, nucleo, personaje_con("voz"), personaje_con_alguno("voz", "voz_precalentar"))
     return app
