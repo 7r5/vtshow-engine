@@ -229,6 +229,7 @@ como su documentación (se verifica en vivo con `vtshow cocina revisar --buscar 
 - El resto de la Biblia de Pixela: personalidad pública, canon de stream, módulos, tarjetas, ejemplos y gustos (ver `personajes/pixela/biblia/LEEME.md`).
 - Los *scopes* exactos de EventSub para canjes de puntos y mensajes retenidos por AutoMod (hito 5).
 - Que OpenAI responda como supone el falso (ver «Cerebro con OpenAI»): `vtshow cerebro probar --completo` con la key real.
+- Que Meta responda como supone el falso (ver «Meta (Muse Ember) como segundo proveedor»): `vtshow cerebro probar --perfil ember --completo` con su key real.
 
 ## Servidor MCP para Muse (2026-12-16)
 
@@ -273,6 +274,49 @@ que antes.
 nombres exactos de campos de salida y de uso (`cached_tokens`), qué parámetros acepta `gpt-6-luna` (`temperature`
 se manda solo si el YAML la pide), el esquema estricto con nulos y los precios. Los confirma
 `vtshow cerebro probar --completo` con la key real, antes del primer stream.
+
+## Meta (Muse Ember) como segundo proveedor del Cerebro (2026-12-16)
+
+Pedido del manager: poder cambiar entre GPT y Muse Ember y probar los dos. Se hizo con **perfiles** en `cerebro.yaml`
+(`perfil: gpt` / `perfil: ember`), no con un segundo Cerebro: el prompt, el presupuesto, el corta-circuito, el libro del
+gasto, la memoria y las reglas del Núcleo son los mismos; solo cambia el cliente HTTP (`cliente_openai.py` /
+`cliente_meta.py`, los dos con `armar()` e `intentar()`) y la key. Fuente: documentación oficial de Meta
+(`dev.meta.ai`, páginas de estructurado, caché, errores, precios y autenticación; precios vigentes al 2026-12-16).
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| Cambiar de LLM | `perfil:` en `cerebro.yaml` y reiniciar; los campos del perfil pasan por encima de los de arriba. Todos los perfiles se validan al cargar el paquete | El día del cambio no debe ser el día que se descubre que el perfil está roto. Un nombre mal escrito dentro de un perfil es un error (con Meta, un `razonamiento` perdido sería el máximo) |
+| Probar el otro | `vtshow cerebro probar --perfil ember` y `--todos` (cada perfil, salta el que no tenga key) | Comparar texto, costo y caché sin tocar el que está en uso |
+| Topes | Los mismos y compartidos: lo gastado con OpenAI cuenta para Meta y al revés | Cambiar de proveedor no puede reiniciar el tope del día |
+| API de Meta | Chat Completions (`POST https://api.meta.ai/v1/chat/completions`), la mejor documentada. `response_format` json_schema estricto, `max_completion_tokens`, `reasoning_effort`, `prompt_cache_key` | Meta también ofrece Responses y Messages; no se usan |
+| Diferencias que dan 400 | `max_completion_tokens` (no `max_output_tokens`), sin `store`, sin `stop`/`n`/`frequency_penalty`/`text`/`input`, `reasoning_effort` nunca `none` | El servidor falso de Meta las exige igual que la API |
+| Razonamiento | Siempre explícito (`low`); `none` y null no pasan la validación con Meta | Sin mandarlo Ember piensa al `max`: lento, caro y puede dar 504 |
+| Tope de salida de Ember | 1 200 tokens (500 en gpt) y 30 s de espera | El razonamiento cuenta dentro del tope: con 500 se podría acabar pensando. Cuesta menos de $0.0005 por llamada en el peor caso |
+| Nulos del esquema | `anyOf: [{type, ...}, {type: null}]` en la petición a Meta; OpenAI conserva la unión de tipos | Meta documenta `anyOf` bajo la raíz y no menciona la unión con null |
+| Errores | 401, 402 (sin saldo o facturación), 403 y 404 (modelo) abren el circuito de golpe 15 min; 429 respeta `Retry-After`; 500, 503 y 504 cuentan y a la cuarta se corta | Mismo criterio que con OpenAI. El texto del error nunca se copia, solo `estado:código` |
+| Keys | `datos/secretos/meta.yaml` (0600) o `META_API_KEY_FILE`; la de un proveedor jamás se manda al otro. Se tacha lo que parezca `LLM_<n>_…` además de `sk-…` | Mismas razones que la de OpenAI |
+| Compose | `cerebro` (OpenAI) y `cerebro-meta`, cada uno con su perfil de compose y montando solo su key; el que no coincide con el `perfil:` sale con 2 y no llama a nadie | Montar las dos keys en un contenedor no hace falta y una faltante rompería el arranque |
+| Precios | `muse-ember-1.1` $0.07 / $0.002 / $0.35 y `muse-ember-1.0` $0.10 / $0.004 / $0.50 por millón | Página de precios de Meta, modo Standard (el contenido no se usa para entrenar) |
+| Al aire | `limites.yaml` bloquea los nombres internos del proveedor y del modelo, y el prompt le prohíbe al modelo decir qué modelo es | Ni el proveedor ni el modelo se nombran al aire |
+
+**Costo de la palabra suelta:** «Ember» y «Muse» sin acompañante bloquean también a un fan que se llame así (el
+Cerebro reescribe sin el nombre o ignora ese mensaje). «Meta» sola NO se bloquea (es una palabra normal: «mi meta»);
+«Meta AI» y «Meta Muse» sí. Si el manager prefiere lo contrario, es una línea de `limites.yaml`.
+
+**Sin verificar contra la API real** (el falso solo comprueba que mi código cumple el contrato como lo entendí; lo
+confirma `vtshow cerebro probar --perfil ember --completo` con la key de Meta, que imprime los campos de uso):
+
+- Si `completion_tokens` incluye los tokens de razonamiento. Meta no documenta el detalle del razonamiento. Si no los
+  incluyera, el libro subestimaría el costo de Ember (la cota previa y `max_completion_tokens` siguen acotando el
+  gasto real); se compara con el panel de uso de Meta tras el primer stream.
+- Si `prompt_tokens` incluye lo cacheado (se asume que sí, como en OpenAI; el código no deja que lo cacheado pase de la
+  entrada).
+- Los valores de `finish_reason` fuera de `stop`/`length` y cómo responde un rechazo (`message.refusal` o
+  `content_filter` están contemplados; cualquier otro valor se anota como `json_invalido`).
+- Que el esquema estricto con `anyOf` para los nulos y `enum` dentro de la rama sea aceptado: si da 400,
+  `probar` lo mostrará como `400:invalid_request…` en la primera llamada.
+- Que el formato de la key (`LLM_<número>_…`) sea siempre ese: lo conocido sale de un ejemplo de su documentación.
+  Aunque no lo fuera, la key exacta se tacha por su valor.
 
 ## Voz (2026-12-16)
 

@@ -1,4 +1,4 @@
-"""El Cerebro: lee lo que el Núcleo le arma, le pregunta a OpenAI y propone. Nada más.
+"""El Cerebro: lee lo que el Núcleo le arma, le pregunta al LLM (OpenAI o Meta) y propone. Nada más.
 
 Un turno es: ¿hay algo que decidir? → ¿cabe en el presupuesto? → una llamada → el Núcleo revisa la línea
 (filtro, formato, largo, que no se repita, frecuencias). Si el Núcleo la rechaza por algo corregible se vuelve
@@ -27,7 +27,8 @@ from ..errores import ErrorVtshow, Rechazado
 from ..reloj import HORA, MINUTO, Reloj
 from . import prompt
 from .backend import Backend
-from .cliente_openai import ClienteOpenAI, Respuesta
+from .guardia import Cliente
+from .respuesta import Respuesta
 from .esquema import NOMBRE_REDACCION, NOMBRE_TURNO, esquema_redaccion, esquema_turno
 from .guardia import Llamador
 from .secretos import Llave, ocultar
@@ -41,7 +42,7 @@ CORREGIBLES = frozenset({"repetida", "larga", "formato", "emocion_invalida", "fr
 
 
 class Cerebro:
-    def __init__(self, backend: Backend, cliente: ClienteOpenAI, reloj: Reloj, *, llave: Llave | None = None,
+    def __init__(self, backend: Backend, cliente: Cliente, reloj: Reloj, *, llave: Llave | None = None,
                  slug: str = "personaje"):
         self.backend = backend
         self.reloj = reloj
@@ -103,7 +104,7 @@ class Cerebro:
                 self._hechas[firma] = self.reloj.ahora()
                 self.backend.alarma("aviso", "El prompt del Cerebro no cabe en el tope de tokens de entrada aun "
                                     "recortado: no se llama. Sube tokens_entrada_max o acorta la Biblia.",
-                                    clave="openai-prompt-grande")
+                                    clave="cerebro-prompt-grande")
                 return self._contar("descartado")
             r = self.llamador.llamar(proposito="turno", fijo=fijo, variable=variable,
                                      nombre_esquema=NOMBRE_TURNO, esquema=esquema)

@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 PROPOSITOS = ("turno", "redaccion", "prueba")
 RESULTADOS = ("ok", "incompleto", "rechazo_del_modelo", "json_invalido", "error_http", "error_red")
 MICRO = 1_000_000
-LLAVE = re.compile(r"sk-[A-Za-z0-9_\-]{8,}")     # la forma de una API key de OpenAI: nunca se guarda ni se muestra
+LLAVE = re.compile(r"(?:sk-|LLM_\d+_)[A-Za-z0-9_\-]{8,}")   # la forma de una API key (OpenAI: sk-..., Meta: LLM_<n>_...): nunca se guarda ni se muestra
 
 
 def usd_a_micro(usd: float) -> int:

@@ -17,6 +17,7 @@ Nunca entran al paquete: secretos, datos vivos ni binarios (solo su SHA-256).
 """
 from __future__ import annotations
 
+import copy
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
@@ -25,7 +26,8 @@ from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
-from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
+from pydantic import (BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, ValidationInfo, field_validator,
+                      model_validator)
 
 from ..errores import Rechazado
 from ..recetas import Receta, RecetaInvalida, cargar as cargar_receta, validar as validar_receta, variables_de
@@ -242,6 +244,10 @@ class CantoYaml(BaseModel):
 
 
 RAZONAMIENTOS = {"none", "low", "medium", "high", "xhigh", "max"}
+# Meta: sin `reasoning_effort` el valor por defecto es «max» (lento y caro) y «none» da 400 en un modelo que razona.
+# Por eso con Meta siempre va uno explícito, y «none» o null no pasan.
+RAZONAMIENTOS_META = {"minimal", "low", "medium", "high", "xhigh", "max"}
+PROVEEDORES = ("openai", "meta")
 
 
 class Precio(BaseModel):
@@ -322,40 +328,113 @@ class MemoriaYaml(BaseModel):
         return v
 
 
+class PerfilYaml(BaseModel):
+    """Una forma de armar el Cerebro: con qué proveedor, qué modelo y cuánto razona. Lo que no pone, lo hereda de
+    arriba. Un nombre mal escrito es un error (con Meta, un `razonamiento` perdido sería el máximo, el más caro)."""
+    model_config = ConfigDict(extra="forbid")
+    proveedor: Literal["openai", "meta"]
+    modelo: str
+    razonamiento: str | None = None
+    temperatura: float | None = Field(None, ge=0, le=2)
+    max_salida_tokens: int | None = Field(None, ge=50, le=4000)
+    espera_max_s: float | None = Field(None, gt=0, le=120)
+
+
 class CerebroYaml(BaseModel):
-    """El LLM del personaje. Sin precio para el modelo no arranca: nunca se gasta a ciegas."""
+    """El LLM del personaje. Sin precio para el modelo no arranca: nunca se gasta a ciegas.
+
+    `perfil` elige entre las formas de `perfiles` (p. ej. «gpt» u «ember»): sus campos pasan por encima de los de
+    arriba, y lo que se lee en todo el sistema (`modelo`, `proveedor`, `razonamiento`...) ya es lo elegido.
+    Cambiar de LLM es cambiar esa palabra y reiniciar el Cerebro; probar el otro sin tocar nada es
+    `vtshow cerebro probar --perfil ember`."""
+    proveedor: Literal["openai", "meta"] = "openai"
     modelo: str = "gpt-6-luna"
-    razonamiento: str | None = "low"          # reasoning.effort; null = no se manda
+    razonamiento: str | None = "low"          # reasoning.effort; null = no se manda (con Meta siempre va uno)
     temperatura: float | None = Field(None, ge=0, le=2)   # null = no se manda (hay modelos que no la aceptan)
     max_salida_tokens: int = Field(500, ge=50, le=4000)
     espera_max_s: float = Field(20, gt=0, le=120)
     intentos_por_mensaje: int = Field(2, ge=1, le=4)  # llamadas al LLM por el mismo grupo de mensajes
     tema_cada_min: int = Field(10, ge=1)              # con el mismo tema del manager y sin chat
     poll_s: float = Field(3, ge=0.5, le=60)
+    perfil: str | None = None                         # cuál de `perfiles` está en uso (null = los campos de arriba)
+    perfiles: dict[str, PerfilYaml] = {}
     precios_al: str = "2026-12-16"
     precios: dict[str, Precio] = {
         "gpt-6-luna": Precio(entrada=0.10, cacheada=0.01, salida=0.50),
         "gpt-4o-mini": Precio(entrada=0.15, cacheada=0.075, salida=0.60),
+        "muse-ember-1.1": Precio(entrada=0.07, cacheada=0.002, salida=0.35),
+        "muse-ember-1.0": Precio(entrada=0.10, cacheada=0.004, salida=0.50),
     }
     presupuesto: PresupuestoYaml = PresupuestoYaml()
     corta_circuito: CortaCircuitoYaml = CortaCircuitoYaml()
     memoria: MemoriaYaml = MemoriaYaml()
 
+    _crudo: dict = PrivateAttr(default_factory=dict)  # lo que había en el archivo, antes de elegir perfil
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _elegir_perfil(cls, datos, handler):
+        """Pone encima de los campos de arriba los del perfil elegido, y guarda el original para `con_perfil`."""
+        if not isinstance(datos, dict):
+            return handler(datos)
+        crudo = copy.deepcopy(datos)
+        nombre = datos.get("perfil")
+        efectivo = dict(datos)
+        if nombre is not None:
+            perfiles = datos.get("perfiles") or {}
+            if nombre not in perfiles:
+                raise ValueError(f"cerebro.yaml: el perfil «{nombre}» no existe; hay {sorted(perfiles) or 'ninguno'}")
+            perfil = perfiles[nombre]
+            if isinstance(perfil, BaseModel):
+                perfil = perfil.model_dump(exclude_unset=True)
+            efectivo.update(perfil if isinstance(perfil, dict) else {})
+        obj = handler(efectivo)
+        obj._crudo = crudo
+        return obj
+
     @field_validator("razonamiento")
     @classmethod
     def _razonamiento(cls, v: str | None) -> str | None:
-        if v is not None and v not in RAZONAMIENTOS:
-            raise ValueError(f"razonamiento «{v}» desconocido; usa {sorted(RAZONAMIENTOS)} o null")
+        if v is not None and v not in RAZONAMIENTOS | RAZONAMIENTOS_META:
+            raise ValueError(f"razonamiento «{v}» desconocido; usa {sorted(RAZONAMIENTOS | RAZONAMIENTOS_META)} o null")
         return v
 
     @model_validator(mode="after")
-    def _con_precio(self):
+    def _con_precio(self, info: ValidationInfo):
         if self.modelo not in self.precios:
             raise ValueError(f"cerebro.yaml: el modelo «{self.modelo}» no tiene precio en «precios»; "
                              "sin precio no se puede llevar el gasto")
         if self.corta_circuito.pausa_maxima_s < self.corta_circuito.pausa_s:
             raise ValueError("cerebro.yaml: la pausa máxima del corta-circuito no puede ser menor que la inicial")
+        if self.proveedor == "meta" and self.razonamiento not in RAZONAMIENTOS_META:
+            raise ValueError("cerebro.yaml: con Meta el razonamiento tiene que ser uno de "
+                             f"{sorted(RAZONAMIENTOS_META)}: sin mandarlo piensa al máximo y «none» da error 400")
+        if self.proveedor == "openai" and self.razonamiento == "minimal":
+            raise ValueError("cerebro.yaml: «minimal» es de Meta; con OpenAI usa none, low, medium, high, xhigh, max o null")
+        if not (info.context or {}).get("sin_perfiles"):
+            for nombre in self.perfiles:                  # cada perfil tiene que servir ANTES de necesitarlo
+                try:
+                    self.con_perfil(nombre)
+                except ValueError as e:
+                    raise ValueError(f"cerebro.yaml, perfil «{nombre}»: {e}") from None
         return self
+
+    def con_perfil(self, nombre: str | None) -> "CerebroYaml":
+        """El mismo archivo, pero con otro perfil elegido (`None` = los campos de arriba, sin perfil)."""
+        if nombre is not None and nombre not in self.perfiles:
+            raise ValueError(f"no hay un perfil «{nombre}»; hay {sorted(self.perfiles) or 'ninguno'}")
+        crudo = {**copy.deepcopy(self._crudo), "perfil": nombre}
+        return CerebroYaml.model_validate(crudo, context={"sin_perfiles": True})
+
+    def para(self, proveedor: str) -> "CerebroYaml":
+        """Esta configuración, pero con el primer perfil de ese proveedor si el que está en uso es de otro. Es lo que
+        usa la simulación para correr contra un OpenAI o un Meta de mentiras sin importar cuál esté en uso."""
+        if self.proveedor == proveedor:
+            return self
+        for nombre, perfil in self.perfiles.items():
+            if perfil.proveedor == proveedor:
+                return self.con_perfil(nombre)
+        raise ValueError(f"cerebro.yaml no tiene ningún perfil de {proveedor}")
 
     @property
     def precio(self) -> Precio:
@@ -484,6 +563,13 @@ def _cargar_sin_validar(ruta: Path) -> Paquete:
         canto=CantoYaml(**_yaml(ruta / "canto.yaml")) if (ruta / "canto.yaml").is_file() else CantoYaml(),
         cerebro=CerebroYaml(**_yaml(ruta / "cerebro.yaml")) if (ruta / "cerebro.yaml").is_file() else CerebroYaml(),
     )
+
+
+def cargar_cerebro(ruta: Path) -> CerebroYaml:
+    """Solo el cerebro.yaml de un paquete (con su perfil ya elegido), sin abrir nada más: sirve para saber con qué
+    proveedor se va a hablar antes de arrancar el Núcleo."""
+    archivo = Path(ruta) / "cerebro.yaml"
+    return CerebroYaml(**_yaml(archivo)) if archivo.is_file() else CerebroYaml()
 
 
 def validar(ruta: Path) -> list[str]:

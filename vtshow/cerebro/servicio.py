@@ -1,11 +1,12 @@
 """El Cerebro como servicio (un contenedor aparte) y su prueba con la key real.
 
     vtshow cerebro --api http://nucleo:8770 --personaje <slug>  # el servicio; token en VTSHOW_TOKEN_CEREBRO
-    vtshow cerebro llave                                         # guarda la key en los secretos, sin pasar por el chat
-    vtshow cerebro probar --personaje <slug> [--completo]       # una llamada real de centavos, con su costo
+    vtshow cerebro llave [--proveedor meta]                      # guarda la key en los secretos, sin pasar por el chat
+    vtshow cerebro probar --personaje <slug> [--completo] [--perfil ember | --todos]   # llamadas reales de centavos
 
-El servicio solo habla con la API del Núcleo (token del cliente «cerebro») y con OpenAI (la key de
-datos/secretos/openai.yaml). No abre ninguna base.
+El servicio solo habla con la API del Núcleo (token del cliente «cerebro») y con el proveedor que le toca según
+el perfil de cerebro.yaml (la key de datos/secretos/openai.yaml o meta.yaml; nunca la de uno con el otro). No abre
+ninguna base.
 """
 from __future__ import annotations
 
@@ -18,15 +19,22 @@ import threading
 from pathlib import Path
 from typing import Callable, Mapping
 
+import httpx
+
+from ..errores import ErrorVtshow
 from ..nucleo import cerebro as nucleo_cerebro, consumo
+from ..personajes.paquete import cargar_cerebro
 from ..reloj import Reloj, RelojReal
 from .backend import BackendHttp, BackendLocal
+from .cliente_meta import ClienteMeta
 from .cliente_openai import ClienteOpenAI
 from .esquema import NOMBRE_TURNO, esquema_turno
 from .guardia import Llamador
 from .prompt import Trabajo, parte_fija, parte_variable_turno
-from .secretos import FiltroDeLog, Llave, SinLlave, cargar_llave, guardar_llave, ocultar
+from .secretos import PROVEEDORES, FiltroDeLog, Llave, SinLlave, cargar_llave, guardar_llave, ocultar
 from .trabajador import Cerebro
+
+CLIENTES = {"openai": ClienteOpenAI, "meta": ClienteMeta}
 
 
 def _token(entorno: Mapping[str, str], archivo: str | None) -> str:
@@ -47,57 +55,86 @@ def _logs(llave: Llave | None) -> None:
 
 
 def servir(*, datos: Path, api: str, slug: str, token_archivo: str | None = None,
-           entorno: Mapping[str, str] | None = None) -> int:
+           entorno: Mapping[str, str] | None = None, backend: BackendHttp | None = None) -> int:
     entorno = os.environ if entorno is None else entorno
     try:
-        llave = cargar_llave(datos, entorno)
         token = _token(entorno, token_archivo)
     except SinLlave as e:
         print(f"✗ {e}", file=sys.stderr)
         return 2
+    backend = backend or BackendHttp(api, slug, token)
+    try:
+        config = backend.config()                  # de ahí sale a quién se le llama: el perfil de cerebro.yaml
+    except (httpx.HTTPError, ErrorVtshow) as e:
+        print(f"✗ no pude pedirle al Núcleo la configuración del Cerebro en {api} ({type(e).__name__})", file=sys.stderr)
+        return 2
+    proveedor = config["proveedor"]
+    try:
+        llave = cargar_llave(datos, entorno, proveedor)
+    except SinLlave as e:
+        print(f"✗ {e} (el perfil «{config.get('perfil')}» de cerebro.yaml usa {PROVEEDORES[proveedor]['nombre']})",
+              file=sys.stderr)
+        return 2
     _logs(llave)
-    backend = BackendHttp(api, slug, token)
-    cerebro = Cerebro(backend, ClienteOpenAI(llave, espera_max_s=backend.config()["espera_max_s"]), RelojReal(),
-                      llave=llave, slug=slug)
+    cliente = CLIENTES[proveedor](llave, espera_max_s=config["espera_max_s"])
+    cerebro = Cerebro(backend, cliente, RelojReal(), llave=llave, slug=slug)
     parar = threading.Event()
     for senal in (signal.SIGTERM, signal.SIGINT):
         signal.signal(senal, lambda *_: parar.set())
-    logging.getLogger("vtshow.cerebro").info("Cerebro de %s con %s; presupuesto %s", slug, cerebro.config["modelo"],
+    logging.getLogger("vtshow.cerebro").info("Cerebro de %s con %s (%s, perfil %s); presupuesto %s", slug,
+                                              cerebro.config["modelo"], proveedor, cerebro.config.get("perfil"),
                                               cerebro.config["presupuesto"])
     cerebro.correr(parar)
     return 0
 
 
-def guardar(datos: Path, entrada=None, salida: Callable[[str], None] = print) -> int:
+def guardar(datos: Path, entrada=None, salida: Callable[[str], None] = print, proveedor: str = "openai") -> int:
     """La key entra por la terminal del NAS (sin eco) o por stdin: nunca como argumento ni por el chat."""
-    valor = entrada() if entrada else (getpass.getpass("API key de OpenAI (no se ve al escribir): ")
+    nombre = PROVEEDORES[proveedor]["nombre"]
+    valor = entrada() if entrada else (getpass.getpass(f"API key de {nombre} (no se ve al escribir): ")
                                        if sys.stdin.isatty() else sys.stdin.readline())
     try:
-        ruta = guardar_llave(datos, valor)
+        ruta = guardar_llave(datos, valor, proveedor)
     except SinLlave as e:
         salida(f"✗ {e}")
         return 2
-    salida(f"✓ guardada en {ruta} (solo lectura para su dueño). Pruébala con `vtshow cerebro probar`.")
+    prueba = "vtshow cerebro probar" if proveedor == "openai" else "vtshow cerebro probar --personaje <slug> --todos"
+    salida(f"✓ guardada en {ruta} (solo lectura para su dueño). Pruébala con `{prueba}`.")
     return 0
 
 
 def probar(*, datos: Path, personajes_dir: Path, slug: str, completo: bool = False, reloj: Reloj | None = None,
-           cliente: ClienteOpenAI | None = None, salida: Callable[[str], None] = print,
-           entorno: Mapping[str, str] | None = None) -> int:
-    """Una llamada de verdad (o dos, con --completo). Pasa por el presupuesto y deja su fila en el libro."""
+           cliente=None, salida: Callable[[str], None] = print, entorno: Mapping[str, str] | None = None,
+           perfil: str | None = None) -> int:
+    """Una llamada de verdad (o dos, con --completo). Pasa por el presupuesto y deja su fila en el libro.
+
+    Con `perfil` prueba ese perfil de cerebro.yaml sin cambiar el que está en uso: así se comparan los dos LLM
+    sin tocar nada. Códigos: 0 bien, 1 la llamada falló o no se hizo, 2 no hay key o el perfil no existe."""
     from ..nucleo.app import Nucleo
     reloj = reloj or RelojReal()
+    try:                                    # el proveedor sale del archivo: sin key no hace falta ni abrir el Núcleo
+        base = cargar_cerebro(Path(personajes_dir) / slug)
+        cfg = base.con_perfil(perfil) if perfil is not None else base
+    except ValueError as e:
+        salida(f"✗ {e}")
+        return 2
+    proveedor = cfg.proveedor
     llave = None
     if cliente is None:
         try:
-            llave = cargar_llave(datos, entorno)
+            llave = cargar_llave(datos, entorno, proveedor)
         except SinLlave as e:
             salida(f"✗ {e}")
             return 2
-        cliente = ClienteOpenAI(llave)
-    nucleo = Nucleo(datos=datos, personajes_dir=personajes_dir, reloj=reloj)
-    p = nucleo.personaje(slug)
-    backend = BackendLocal(p)
+        cliente = CLIENTES[proveedor](llave, espera_max_s=cfg.espera_max_s)
+    elif cliente.proveedor != proveedor:
+        salida(f"✗ el perfil «{cfg.perfil}» es de {PROVEEDORES[proveedor]['nombre']} pero el cliente es de "
+               f"{cliente.nombre}: no se manda nada")
+        return 2
+    p = Nucleo(datos=datos, personajes_dir=personajes_dir, reloj=reloj).personaje(slug)
+    salida(f"{PROVEEDORES[proveedor]['nombre']} · {cfg.modelo} · razonamiento {cfg.razonamiento or 'sin mandar'} · "
+           f"tope de salida {cfg.max_salida_tokens} tokens" + (f" · perfil {cfg.perfil}" if cfg.perfil else ""))
+    backend = BackendLocal(p, cerebro=cfg)
     llamador = Llamador(backend, cliente, backend.config(), reloj, llave=llave, clave_cache=f"vtshow-{slug}")
     ctx = nucleo_cerebro.contexto(p)
     ctx["sesion"] = {"estado": "en_vivo", "minutos": 1}
@@ -113,13 +150,15 @@ def probar(*, datos: Path, personajes_dir: Path, slug: str, completo: bool = Fal
         if r.resultado == "bloqueado":
             salida(f"✗ llamada {n}: no se hizo ({r.motivo}); mira `vtshow cerebro` y el presupuesto")
             return 1
-        costo = consumo.costo_microusd(p.paquete.cerebro.precio, entrada=r.entrada, cacheados=r.cacheados, salida=r.salida)
+        costo = consumo.costo_microusd(cfg.precio, entrada=r.entrada, cacheados=r.cacheados, salida=r.salida)
         resumen = (f"llamada {n}: {r.resultado}"
                    f"{' http ' + str(r.http_estado) if r.http_estado else ''}; entrada {r.entrada} tokens "
                    f"({r.cacheados} de caché), salida {r.salida}; costo ${consumo.micro_a_usd(costo):.6f}")
         if r.ok:
             salida(f"✓ {resumen}")
             salida(f"  acción: {r.datos.get('accion')}; texto: {ocultar(str(r.datos.get('texto')), llave)}")
+            if n == 1:      # lo que no se pudo verificar sin la key real: que estos nombres sean los que se esperan
+                salida(f"  campos de uso que devolvió la API: {', '.join(r.extra.get('campos_de_uso') or ['(ninguno)'])}")
         else:
             salida(f"✗ {resumen}; {ocultar(r.detalle or '', llave)}")
             codigo = 1
@@ -129,3 +168,28 @@ def probar(*, datos: Path, personajes_dir: Path, slug: str, completo: bool = Fal
     gasto = consumo.resumen(p)
     salida(f"  gastado hoy ${gasto['gastado_hoy_usd']:.4f} de ${p.paquete.cerebro.presupuesto.diario_usd:.2f}")
     return codigo
+
+
+def probar_todos(*, datos: Path, personajes_dir: Path, slug: str, completo: bool = False, reloj: Reloj | None = None,
+                 salida: Callable[[str], None] = print, entorno: Mapping[str, str] | None = None,
+                 clientes: Mapping[str, object] | None = None) -> int:
+    """La misma prueba con cada perfil de cerebro.yaml, uno tras otro, para comparar texto, costo y caché. Un perfil
+    sin key se salta (se dice cuál falta); el resultado es 1 si algún perfil que sí corrió falló, 2 si ninguno corrió."""
+    reloj = reloj or RelojReal()
+    base = cargar_cerebro(Path(personajes_dir) / slug)
+    corrieron, falla = 0, False
+    for nombre in list(base.perfiles) or [None]:
+        salida(f"── {nombre or 'cerebro.yaml'} ──")
+        cfg = base.con_perfil(nombre) if nombre else base
+        codigo = probar(datos=datos, personajes_dir=personajes_dir, slug=slug, completo=completo, reloj=reloj,
+                        salida=salida, entorno=entorno, perfil=nombre,
+                        cliente=(clientes or {}).get(cfg.proveedor))
+        if codigo == 2:
+            salida("  (se salta: sin key)")
+            continue
+        corrieron += 1
+        falla = falla or codigo != 0
+    if not corrieron:
+        salida("✗ ningún perfil tiene su key puesta")
+        return 2
+    return 1 if falla else 0

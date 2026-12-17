@@ -32,11 +32,12 @@ class Backend(Protocol):
 class BackendLocal:
     """El Núcleo en el mismo proceso: así corre la simulación con las mismas reglas que en producción."""
 
-    def __init__(self, p: NucleoPersonaje):
+    def __init__(self, p: NucleoPersonaje, cerebro=None):
         self.p = p
+        self.cerebro = cerebro                  # un perfil distinto al que está en uso (para probar el otro LLM)
 
     def config(self) -> dict:
-        return self.p.paquete.cerebro.model_dump(mode="json")
+        return (self.cerebro or self.p.paquete.cerebro).model_dump(mode="json")
 
     def contexto(self) -> dict:
         return cerebro.contexto(self.p)

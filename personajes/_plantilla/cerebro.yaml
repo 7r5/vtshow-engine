@@ -1,9 +1,27 @@
 # El Cerebro de __NOMBRE__: qué LLM la escribe, cuánto puede gastar y cómo recuerda.
-# Todo esto es configuración, no secreto: la API key vive en datos/secretos/openai.yaml
-# del NAS y nunca en el repo.
+# Todo esto es configuración, no secreto: las API keys viven en datos/secretos/ del NAS
+# (openai.yaml, meta.yaml) y nunca en el repo.
 
-# Aviso (página de bajas de OpenAI, 2026-12-16): gpt-4o-mini se apaga el 2027-01-14 y
-# gpt-5-mini ya se apagó el 2026-12-11. El reemplazo oficial barato es gpt-6-luna.
+# Qué LLM usa: `perfil` elige uno de `perfiles` y sus campos pasan por encima de los de abajo.
+# Cambiar de LLM es cambiar esta palabra (gpt ↔ ember) y reiniciar el Cerebro. Probar el otro sin
+# tocar nada: `vtshow cerebro probar --perfil ember` (o `--todos`, que corre cada perfil).
+# Cada proveedor tiene su key en el NAS (nunca en el repo): openai.yaml o meta.yaml.
+# El gasto cuenta junto: los topes de abajo son del personaje, no del proveedor.
+perfil: gpt
+perfiles:
+  gpt:                          # OpenAI, API de Respuestas (gpt-4o-mini se apaga el 2027-01-14, gpt-5-mini ya
+                                # se apagó el 2026-12-11: el reemplazo barato oficial es gpt-6-luna; docs de OpenAI, 2026-12-16)
+    proveedor: openai
+    modelo: gpt-6-luna
+    razonamiento: low
+  ember:                        # Meta, Model API (Chat Completions): Muse Ember
+    proveedor: meta
+    modelo: muse-ember-1.1
+    razonamiento: low           # SIEMPRE explícito: sin él Meta piensa al máximo y «none» da error 400
+    max_salida_tokens: 1200     # el razonamiento cuenta dentro del tope: un 500 se acabaría pensando
+    espera_max_s: 30
+
+# Valores por defecto (los de un perfil los reemplazan):
 modelo: gpt-6-luna
 razonamiento: low               # reasoning.effort: «none» para la menor latencia; null = no se manda
 temperatura: null               # null = no se manda; no todos los modelos la aceptan
@@ -18,6 +36,9 @@ precios_al: "2026-12-16"
 precios:                        # USD por millón de tokens
   gpt-6-luna:  {entrada: 0.10, cacheada: 0.01,  salida: 0.50}
   gpt-4o-mini: {entrada: 0.15, cacheada: 0.075, salida: 0.60}
+  # Meta, https://dev.meta.ai/docs/pricing-rate-limits (modo Standard: no se usa para entrenar).
+  muse-ember-1.1: {entrada: 0.07, cacheada: 0.002, salida: 0.35}
+  muse-ember-1.0: {entrada: 0.10, cacheada: 0.004, salida: 0.50}   # sobre 200K de entrada cobra más; aquí el tope es 16 000
 
 # Topes duros. Se cuentan en la base: reiniciar el Cerebro no los borra.
 # (2026-12-14: llamó a OpenAI en vacío 8,515 veces; estos topes lo habrían cortado en minutos.)

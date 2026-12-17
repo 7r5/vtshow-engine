@@ -54,6 +54,12 @@ class OpenAIFalso:
     # ── el servidor ───────────────────────────────────────────────
 
     @staticmethod
+    def partes(cuerpo: dict) -> tuple[str, str]:
+        """(la parte fija, la parte variable) de una petición: las pruebas y la simulación no necesitan saber
+        cómo la arma cada proveedor."""
+        return cuerpo["input"][0]["content"], cuerpo["input"][1]["content"]
+
+    @staticmethod
     def _error(estado: int, codigo: str, mensaje: str, **cab) -> httpx.Response:
         return httpx.Response(estado, headers=cab, json={"error": {"message": mensaje, "type": codigo, "code": codigo}})
 
@@ -111,7 +117,7 @@ class OpenAIFalso:
         return p
 
     def _contestar(self, c: dict, falla: str | None) -> httpx.Response:
-        fijo, variable = c["input"][0]["content"], c["input"][1]["content"]
+        fijo, variable = self.partes(c)
         salida = json.dumps(self._decidir(variable, formato=c["text"]["format"]), ensure_ascii=False)
         if falla == "json_malo":
             salida = salida[:-3]
