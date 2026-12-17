@@ -30,6 +30,7 @@ APROBADO, NO_APROBADO, NO_CONCLUYENTE = "aprobado", "no_aprobado", "no_concluyen
 @dataclass(frozen=True)
 class Umbrales:
     duracion_min_s: float = 7200.0
+    duracion_tolerancia_s: float = 60.0       # `medir --horas 2` queda unos milisegundos abajo de 7200 s: sin esto fallaría por nada
     cpu_max_pct: float = 25.0                 # de la máquina entera
     cpu_ventana_s: float = 300.0              # «sostenida» = la peor ventana de este largo
     perdidos_max_pct: float = 0.5
@@ -42,6 +43,7 @@ class Umbrales:
     fps_tolerancia: float = 1.5
     cocina_cpu_min_pct: float = 5.0           # la cocina «activa» usa al menos esto de la máquina…
     cocina_tiempo_min_pct: float = 50.0       # …durante al menos esta parte de la medición
+    tramo_s: float = 900.0                    # el informe resume la memoria y la cocina en tramos de este largo (no decide nada)
 
 
 @dataclass
@@ -74,11 +76,13 @@ def evaluar(r: dict[str, Any], u: Umbrales = Umbrales()) -> Veredicto:
 
     # ── condiciones ──
     dur = r.get("duracion_s")
-    pruebas.append(Prueba("duracion", OK if dur is not None and dur >= u.duracion_min_s else FALLA,
-                          None if dur is None else f"{dur / 60:.0f} min",
-                          f"≥ {u.duracion_min_s / 3600:g} h",
-                          "medición completa" if dur is not None and dur >= u.duracion_min_s else
-                          f"solo se midieron {(dur or 0) / 60:.0f} min: es una prueba corta, no la medición del hito",
+    minimo = u.duracion_min_s - u.duracion_tolerancia_s
+    completa = dur is not None and dur >= minimo
+    pruebas.append(Prueba("duracion", OK if completa else FALLA,
+                          None if dur is None else f"{dur / 60:.1f} min",
+                          f"≥ {u.duracion_min_s / 3600:g} h (con {u.duracion_tolerancia_s:g} s de tolerancia)",
+                          "medición completa" if completa else
+                          f"solo se midieron {(dur or 0) / 60:.1f} min: es una prueba corta, no la medición del hito",
                           "condicion"))
     rein = r.get("reinicios")
     pruebas.append(_sin("sin_reinicios", "0", "no hay estado del pod", "condicion") if rein is None else

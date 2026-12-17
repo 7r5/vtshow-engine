@@ -242,3 +242,73 @@ def test_si_se_midio_menos_que_una_ventana_vale_todo_lo_medido():
     hilos, largo = informe.peor_ventana(intervalos([2.0] * 10), 300.0)
     assert hilos == pytest.approx(2.0) and largo == pytest.approx(100.0)
     assert informe.peor_ventana([], 300.0) is None
+
+
+# ── la forma de la memoria: ¿fuga o calentamiento? (informativo: el veredicto no cambia) ──
+
+import math  # noqa: E402
+
+
+def test_un_calentamiento_lento_se_ve_en_las_mitades_pero_el_veredicto_sigue_la_regla(tmp_path):
+    """Sube rápido y se asienta (constante de 30 min): la primera mitad crece mucho y la segunda casi nada."""
+    r, v = evaluar(tmp_path, mem_mb=lambda t: 800 + 400 * (1 - math.exp(-t / 1800)))
+    primera, segunda = r["memoria"]["crecimiento_pct_h_mitades"]
+    assert primera > 20 and segunda < 5
+    assert v.resultado == NO_APROBADO and prueba(v, "memoria_estable").estado == "falla"      # la regla no se ablanda sola
+    md = (tmp_path / "informe.md").read_text()
+    assert "ya crece dentro del límite" in md and "sigue creciendo por encima" not in md
+    tramos = r["memoria"]["tramos_mb"]
+    assert len(tramos) == 9 and tramos[0] < tramos[4] < tramos[8] and tramos[8] - tramos[7] < 10
+
+
+def test_una_fuga_constante_crece_igual_en_las_dos_mitades(tmp_path):
+    r, _ = evaluar(tmp_path, mem_mb=lambda t: 600 + 84 * t / 3600)
+    primera, segunda = r["memoria"]["crecimiento_pct_h_mitades"]
+    assert primera == pytest.approx(13.6, abs=0.5) and segunda == pytest.approx(12.1, abs=0.5)
+    md = (tmp_path / "informe.md").read_text()
+    assert "sigue creciendo por encima" in md and "ya crece dentro del límite" not in md
+
+
+def test_el_informe_dice_que_programa_y_que_componente_crecen(tmp_path):
+    r, _ = evaluar(tmp_path, mem_mb=lambda t: 600 + 84 * t / 3600,
+                   rss_mb=lambda g, t: {"chromium": 900 + 60 * t / 3600, "ffmpeg": 250.0}[g],
+                   detalle_mb=lambda t: {"anon": 400 + 80 * t / 3600, "archivo": 100.0, "compartida": 50.0})
+    assert r["por_programa"]["chromium"].get("rss_pendiente_mb_h") == pytest.approx(60.0, abs=0.5)
+    assert r["por_programa"]["ffmpeg"].get("rss_pendiente_mb_h") == pytest.approx(0.0, abs=0.5)
+    assert r["memoria"]["componentes_mb_h"].get("anon") == pytest.approx(80.0, abs=0.5)
+    assert r["memoria"]["componentes_mb_h"].get("archivo") == pytest.approx(0.0, abs=0.5)
+    md = (tmp_path / "informe.md").read_text()
+    assert "| chromium | 12 | 2.00 | 1020 | +60 |" in md and "| ffmpeg | 1 | 1.00 | 250 | +0 |" in md
+    assert "memoria de los programas (anon) | +80 |" in md
+
+
+def test_una_medicion_vieja_sin_desglose_no_se_rompe(tmp_path):
+    r, _ = evaluar(tmp_path)                                              # sin `detalle` en el cgroup
+    assert r["memoria"]["componentes_mb_h"] == {}
+    assert "no trae el desglose de la memoria" in (tmp_path / "informe.md").read_text()
+
+
+def test_el_informe_muestra_cuando_estuvo_activa_la_cocina_y_cuando_no(tmp_path):
+    """El caso real del 16 dic: el loop de canciones terminó a la hora y la segunda hora corrió sin cocina."""
+    r, v = evaluar(tmp_path, cocina=lambda t: 40.0 if t < 3300 else 0.5)
+    tramos = r["cocina"]["activa_pct_tramos"]
+    assert tramos[:3] == [100.0, 100.0, 100.0] and tramos[4:] == [0.0] * 5 and 60 < tramos[3] < 70
+    assert r["cocina"]["activa_pct_tiempo"] == pytest.approx(45.8, abs=0.5)
+    assert prueba(v, "cocina_activa").estado == "falla" and v.resultado == NO_CONCLUYENTE
+    assert "por tramos de 15 min" in (tmp_path / "informe.md").read_text()
+
+
+def test_una_medicion_de_dos_horas_con_la_primera_muestra_unos_milisegundos_tarde_cuenta_como_completa(tmp_path):
+    """El caso real del 16 dic: `medir --horas 2` dejó la medición apenas por debajo de las 2 h y el informe decía «prueba corta» con «120 min»."""
+    import shutil
+    evaluar(tmp_path / "base")
+    muestras = informe.cargar_jsonl(tmp_path / "base" / "muestras.jsonl")
+    inicio = muestras[0]["epoch_ms"]
+    muestras[0]["epoch_ms"] = inicio + 30                              # la primera muestra, 30 ms después de arrancar
+    muestras[-1]["epoch_ms"] = inicio + 7_200_000 - 10                 # la última, 10 ms antes de las 2 h exactas
+    carpeta = tmp_path / "justo"
+    shutil.copytree(tmp_path / "base", carpeta)
+    (carpeta / "muestras.jsonl").write_text("".join(json.dumps(m) + "\n" for m in muestras))
+    r, v = informe.generar(carpeta)
+    assert 7199.9 < r["duracion_s"] < 7200.0, "el caso tiene que quedar justo por debajo de las 2 h"
+    assert prueba(v, "duracion").estado == "ok"
