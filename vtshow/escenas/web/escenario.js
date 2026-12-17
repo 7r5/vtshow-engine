@@ -472,7 +472,7 @@ function foto() {
 }
 
 let enVuelo = false;
-let ultimo = 0;
+let ultimo = -Infinity; // aún no hay reporte: el primer «ya» no se frena, por rápido que haya cargado la página
 async function reportar(ya = false) {
   if (FIJA || !listo) return;
   const t = performance.now();
