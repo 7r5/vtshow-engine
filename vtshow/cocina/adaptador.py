@@ -18,6 +18,7 @@ from ..errores import ErrorVtshow, InvarianteRota, NoAutenticado, NoEncontrado, 
 from . import entrega, envolvente, fuente, genero, letra, letra_internet
 from .cliente import ClienteCocina, ErrorRed
 from .pc import Candado, ConfigPC, Diario, DiarioDanado, Proceso, Pulso, cocinas_vivas, lanzar, leer_cola, ultimo_json
+from .sinventana import sin_ventana
 
 log = logging.getLogger("vtshow.cocina")
 BPM_MIN, BPM_MAX = 40, 250          # lo que acepta la base
@@ -95,9 +96,10 @@ class Adaptador:
                  tiempos: Tiempos = Tiempos(), candado: Candado | None = None,
                  duracion: Callable[[Path], float | None] | None = None,
                  procesos_vivos: Callable | None = None, generos: genero.Generos | None = None,
-                 diario: Diario | None = None, letras: letra_internet.Letras | None = None):
+                 diario: Diario | None = None, letras: letra_internet.Letras | None = None,
+                 letras_activas: Callable[[], bool] | None = None):
         self.cfg, self.cliente, self.metadatos, self.t = cfg, cliente, metadatos, tiempos
-        self.generos, self.letras = generos, letras
+        self.generos, self.letras, self.letras_activas = generos, letras, letras_activas
         self.candado = candado or Candado(cfg.estado / "cocina.lock", cfg.mutex)
         self.diario = diario or Diario(cfg.estado / "trabajo-en-curso.json")
         self.duracion = duracion or self._ffprobe
@@ -357,6 +359,8 @@ class Adaptador:
         transcribió la cocina. Que falle o no encuentre NUNCA estorba la entrega."""
         if self.letras is None or not tr.artista:
             return None
+        if self.letras_activas is not None and not self.letras_activas():      # apagado en la config, sin reiniciar
+            return None
         if not datos.get("boca"):
             avisos.append("letra de internet sin buscar: sin envolvente de la voz no hay con qué validarla")
             return None
@@ -450,7 +454,7 @@ class Adaptador:
         import subprocess
         try:
             r = subprocess.run([self.cfg.ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "json", str(ruta)],
-                               capture_output=True, text=True, timeout=60)
+                               capture_output=True, text=True, timeout=60, **sin_ventana())
             return float(json.loads(r.stdout)["format"]["duration"])
         except Exception:
             return None

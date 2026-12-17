@@ -9,6 +9,7 @@ from pathlib import Path
 from . import fuente, genero, letra_internet
 from .cliente import ClienteHttp, ErrorRed
 from .pc import Candado, ConfigPC, sondear
+from .sinventana import sin_ventana
 
 Linea = tuple[bool, str]
 
@@ -39,7 +40,7 @@ def revisar(cfg: ConfigPC, cliente: ClienteHttp | None, metadatos: fuente.Metada
             continue
         try:
             sal = subprocess.run([exe, "--version" if nombre == "yt-dlp" else "-version"], capture_output=True, text=True,
-                                 timeout=30)
+                                 timeout=30, **sin_ventana())
             ok(sal.returncode == 0, f"{nombre} responde: {(sal.stdout or '').splitlines()[0][:60]}", f"{nombre} falló")
         except (OSError, subprocess.SubprocessError, IndexError) as e:
             ok(False, "", f"no puedo correr {nombre} ({exe}): {e}")

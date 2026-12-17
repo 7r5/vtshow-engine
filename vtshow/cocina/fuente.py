@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from typing import Callable, Protocol
 from urllib.parse import parse_qs, urlsplit
 
+from .sinventana import sin_ventana
+
 HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}
 _ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 DURACION_MIN_S = 45
@@ -168,7 +170,7 @@ class MetadatosYtDlp:
         try:
             r = self._correr([self.yt_dlp, "--no-warnings", "--skip-download", "--dump-single-json", *args],
                              capture_output=True, text=True, encoding="utf-8", errors="replace",
-                             timeout=self.timeout_s)
+                             timeout=self.timeout_s, **sin_ventana())
         except (OSError, subprocess.SubprocessError) as e:
             raise FuenteNoDisponible(f"no pude correr yt-dlp: {e}") from e
         if r.returncode != 0:

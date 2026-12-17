@@ -112,6 +112,11 @@ canción), **no se usa**. Si no hay letra utilizable, o internet falla, se cae a
 - **La letra no se guarda en el repo ni en los registros**: va en la base del personaje, como siempre.
 - **Derechos**: LRCLIB no declara una licencia para las letras (las aporta su comunidad). Es una decisión del
   manager usarla; se apaga con `letra_por_internet: false` y todo vuelve a la transcripción de la cocina.
+- **Apagarla o encenderla sin reiniciar**: el adaptador vuelve a leer la línea `letra_por_internet` de
+  `cocina-pc.yaml` antes de cada canción. Quien edite el archivo (tú, o Muse por SSH) cambia lo que pasa desde la
+  **siguiente** canción que se cocine; las ya entregadas conservan su letra. Un archivo a medio escribir, roto o
+  con un valor que no es `true`/`false` no cambia nada (vale el último valor bueno); si se borra la línea, vale
+  `true`. El cambio queda en `adaptador.log` («letra_por_internet: ahora está apagado»).
 - Con `--buscar` y un artista, `vtshow cocina revisar` dice si LRCLIB tiene la canción con tiempos.
 - Cortesía con el servicio: un `User-Agent` con el nombre y versión (y el `contacto` opcional), 0.5 s entre
   peticiones, se respeta `Retry-After` y no se insiste más de 30 s.
@@ -124,6 +129,14 @@ segmento por frase y VAD) una canción de 6:49 salió en 6 bloques de hasta 47 s
 voz (Silero) casi no reconoce el canto. Por eso la letra de internet va primero; mejorar la transcripción de
 respaldo (regiones por energía de la voz, líneas de ≤7 s) queda como mejora aparte, y después de ~4:15 la
 transcripción de esa canción no era fiable (`small` y `medium` casi no coinciden).
+
+## Sin ventanas
+
+Todo programa que el adaptador lanza en Windows (la cocina, yt-dlp, ffprobe) va con `CREATE_NO_WINDOW`: no abre ni
+parpadea una consola, y lo que ellos lancen la hereda sin ventana. Una prueba recorre todo `vtshow/cocina/` y falla
+si aparece un `subprocess` nuevo sin decidir lo de la ventana. Lo que no depende del adaptador (tu propio lanzador, la
+ventana del `vtshow cocina servir` si lo abres en una terminal) sigue siendo tuyo: para que `servir` no tenga
+ventana, ponlo como tarea programada «ejecutar tanto si el usuario inició sesión como si no» o con `pythonw`.
 
 ## La boca y el reloj
 

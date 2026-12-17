@@ -499,3 +499,17 @@ def test_la_letra_de_internet_tambien_pasa_por_los_avisos_de_calidad_de_la_letra
     corta = letra_de(cantada()[:20])                                                    # solo hasta 1:58 de 3:00
     entregar(raiz, cliente, nucleo, monkeypatch, LetrasFalsas(corta))
     assert len(lineas_de(p, cid)) == 20 and any("termina en 1:58" in a for a in alarmas(p)), alarmas(p)
+
+
+def test_apagar_la_letra_de_internet_vale_desde_la_siguiente_cancion_sin_reiniciar(nucleo, p, raiz, cliente, monkeypatch):
+    letras = LetrasFalsas(letras_de_la_guia_cantada())
+    encendido = {"si": False}
+    cid1 = pedir(p, titulo="Una", artista="Alguien")
+    entregar(raiz, cliente, nucleo, monkeypatch, letras, letras_activas=lambda: encendido["si"])
+    assert letras.pedidos == [] and lineas_de(p, cid1)[0]["texto"] == "primer verso"
+    assert not any("letra de internet" in a for a in alarmas(p)), "apagada a propósito no es un aviso"
+    encendido["si"] = True
+    cid2 = pedir(p, titulo="Otra", artista="Alguien")
+    entregar(raiz, cliente, nucleo, monkeypatch, letras, letras_activas=lambda: encendido["si"])
+    assert len(letras.pedidos) == 1 and lineas_de(p, cid2)[0]["texto"] == verso(0)
+    assert lineas_de(p, cid1)[0]["texto"] == "primer verso", "la que ya se entregó no cambia"

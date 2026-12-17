@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -24,8 +25,34 @@ import psutil
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+log = logging.getLogger("vtshow.cocina")
+
 PROCESOS_DE_COCINA = ("cocina_completa.py", "producir_pc.py", "producir_cancion.py")
 CPU_MINIMO_S = 0.5     # cuánta CPU nueva cuenta como «avanzó»
+
+
+class Interruptor:
+    """Una casilla sí/no del YAML de la configuración que se vuelve a leer cada vez que se pregunta: quien edite el
+    archivo (el manager, o Muse por SSH) cambia el comportamiento desde la siguiente canción, sin reiniciar el
+    adaptador. Un archivo ilegible, a medio escribir o con un valor que no es sí/no NO cambia nada: vale el último
+    valor bueno. Si la línea no está, vale `defecto`."""
+
+    def __init__(self, ruta: Path, clave: str, defecto: bool, valor: bool | None = None):
+        self.ruta, self.clave, self.defecto = Path(ruta), clave, defecto
+        self.valor = defecto if valor is None else valor
+
+    def __call__(self) -> bool:
+        try:
+            datos = yaml.safe_load(self.ruta.read_text(encoding="utf-8")) or {}
+        except (OSError, ValueError, yaml.YAMLError):
+            return self.valor
+        if not isinstance(datos, dict):
+            return self.valor
+        nuevo = datos.get(self.clave, self.defecto)
+        if isinstance(nuevo, bool) and nuevo != self.valor:
+            log.info("%s: ahora está %s", self.clave, "encendido" if nuevo else "apagado")
+            self.valor = nuevo
+        return self.valor
 
 
 class ConfigPC(BaseModel):
