@@ -10,6 +10,7 @@ from pathlib import Path
 DURACION_S = 180.0
 TASA = 8000
 RAFAGAS_S = [(2.0, 3.5), (10.0, 10.6), (60.0, 62.0)]     # (desde, hasta) en segundos de la MEZCLA: ahí canta la voz
+RAFAGAS_CANTADAS_S = [(20.0 + 5 * k, 23.5 + 5 * k) for k in range(30)]    # una línea de 3.5 s cada 5 s, de 0:20 a 2:48
 
 
 def escribir_guia(ruta: Path, *, duracion_s: float = DURACION_S, rafagas=RAFAGAS_S, silencio: bool = False,

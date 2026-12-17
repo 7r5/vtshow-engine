@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import fuente, genero
+from . import fuente, genero, letra_internet
 from .cliente import ClienteHttp, ErrorRed
 from .pc import Candado, ConfigPC, sondear
 
@@ -14,7 +14,8 @@ Linea = tuple[bool, str]
 
 
 def revisar(cfg: ConfigPC, cliente: ClienteHttp | None, metadatos: fuente.Metadatos | None,
-            buscar: tuple[str, str | None] | None = None, generos: genero.Generos | None = None) -> list[Linea]:
+            buscar: tuple[str, str | None] | None = None, generos: genero.Generos | None = None,
+            letras: letra_internet.Letras | None = None) -> list[Linea]:
     r: list[Linea] = []
 
     def ok(cond: bool, bien: str, mal: str) -> bool:
@@ -67,10 +68,12 @@ def revisar(cfg: ConfigPC, cliente: ClienteHttp | None, metadatos: fuente.Metada
             ok(False, "", f"no llego a la API: {e}")
         except Exception as e:
             ok(False, "", f"la API no aceptó el token: {e}")
+    dura_video: float | None = None
     if buscar and metadatos is not None:
         titulo, artista = buscar
         try:
             c = fuente.resolver(titulo, artista, None, metadatos)
+            dura_video = c.duracion_s
             ok(True, f"búsqueda de prueba «{artista} {titulo}» → {c.url} «{c.titulo}» ({c.canal}, {c.duracion_s:.0f} s)", "")
         except fuente.NoEncontrada as e:
             ok(False, "", f"búsqueda de prueba «{artista} {titulo}»: no hay versión clara ({e})")
@@ -87,4 +90,17 @@ def revisar(cfg: ConfigPC, cliente: ClienteHttp | None, metadatos: fuente.Metada
             ok(False, "", f"género por internet: no pude consultar MusicBrainz ({e})")
     elif not cfg.genero_por_internet:
         r.append((True, "género por internet apagado en la configuración: el manager lo pone con genero_cancion"))
+    if buscar and buscar[1] and letras is not None and dura_video:
+        titulo, artista = buscar
+        try:
+            h = letras.buscar(titulo, artista, dura_video)
+            ok(h is not None, "letra por internet «{} {}»: {} tiene {} líneas con tiempos (dura {:.0f} s; el video, {:.0f} s)".format(
+                artista, titulo, h.fuente if h else "", sum(1 for e in h.entradas if e.texto) if h else 0,
+                h.duracion_s if h else 0, dura_video),
+               f"letra por internet: LRCLIB no tiene una letra con tiempos de «{artista} {titulo}» que dure lo del video "
+               "(se usará la que transcriba la cocina)")
+        except letra_internet.LetraNoDisponible as e:
+            ok(False, "", f"letra por internet: no pude consultar LRCLIB ({e})")
+    elif not cfg.letra_por_internet:
+        r.append((True, "letra por internet apagada en la configuración: se usa la que transcribe la cocina"))
     return r

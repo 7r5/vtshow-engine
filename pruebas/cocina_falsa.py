@@ -3,7 +3,9 @@
     python cocina_falsa.py <id> <url>      → una última línea JSON {"ok": …}
     COCINA_FALSA_RAIZ   carpeta con trabajo/, canciones/ y canciones-con-nombre/
     COCINA_FALSA        ok | falla | muere | espera | sin-guia | sin-letra | bpm-raro | letra-enorme | copia-suelta
-                        | guia-corta | guia-ilegible | guia-silenciosa
+                        | guia-corta | guia-ilegible | guia-silenciosa | guia-cantada
+                        «guia-cantada» (o COCINA_FALSA_GUIA=cantada con cualquier modo): la voz canta
+                        cocina_datos.RAFAGAS_CANTADAS_S (una línea cada 5 s)
                         «espera»: no avanza (ni CPU ni salida) hasta que exista RAIZ/seguir; se cuelga si nunca existe
 """
 import json
@@ -42,12 +44,14 @@ mezcla = azar.randbytes(60_000)
 copia1 = raiz / "canciones" / f"cancion-{cid}-completa.mp3"
 copia1.write_bytes(mezcla)
 guia = trabajo / "completa" / "guia-seca.wav"
+cantada = modo == "guia-cantada" or os.environ.get("COCINA_FALSA_GUIA") == "cantada"
 if modo == "guia-ilegible":
     guia.write_bytes(azar.randbytes(90_000))
 elif modo != "sin-guia":                    # un WAV de verdad: tonos donde «canta» (cocina_datos.RAFAGAS_S)
     import cocina_datos
     cocina_datos.escribir_guia(guia, duracion_s=60.0 if modo == "guia-corta" else cocina_datos.DURACION_S,
-                               silencio=modo == "guia-silenciosa")
+                               silencio=modo == "guia-silenciosa",
+                               rafagas=cocina_datos.RAFAGAS_CANTADAS_S if cantada else cocina_datos.RAFAGAS_S)
 if modo == "letra-enorme":
     lineas = [{"inicio": i * 0.3, "fin": i * 0.3 + 0.25, "texto": f"verso {i}"} for i in range(500)]
 else:
