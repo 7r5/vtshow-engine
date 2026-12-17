@@ -20,50 +20,13 @@ puede traer partes del prompt): solo su código corto.
 from __future__ import annotations
 
 import json
-import re
-from dataclasses import dataclass, field
 
 import httpx
 
+from .respuesta import Respuesta, campos_de_uso, error_de_http, limpiar
 from .secretos import Llave, ocultar
 
 BASE = "https://api.openai.com/v1"
-_CODIGO = re.compile(r"[^a-z0-9_.-]")
-
-
-@dataclass
-class Respuesta:
-    """Lo que pasó con un intento. `resultado` usa los nombres del libro del gasto, más «bloqueado» (no se llamó)."""
-    resultado: str
-    datos: dict | None = None
-    http_estado: int | None = None
-    entrada: int = 0
-    cacheados: int = 0
-    salida: int = 0
-    detalle: str | None = None
-    fatal: bool = False                # la key o el modelo no sirven: insistir no arregla nada
-    reintentar_en_s: float | None = None
-    motivo: str | None = None          # solo para «bloqueado»: por qué no se llamó
-    extra: dict = field(default_factory=dict)
-
-    @property
-    def ok(self) -> bool:
-        return self.resultado == "ok"
-
-    @property
-    def costo_tokens(self) -> int:
-        return self.entrada + self.salida
-
-
-def _codigo_corto(cuerpo: object) -> str:
-    """`insufficient_quota`, `invalid_api_key`, `rate_limit_exceeded`...: el código, nunca el mensaje."""
-    error = cuerpo.get("error") if isinstance(cuerpo, dict) else None
-    if isinstance(error, dict):
-        for campo in ("code", "type"):
-            valor = error.get(campo)
-            if isinstance(valor, str) and valor:
-                return _CODIGO.sub("", valor.lower())[:60] or "error"
-    return "error"
 
 
 def armar_peticion(*, modelo: str, fijo: str, variable: str, nombre_esquema: str, esquema: dict, max_salida: int,
@@ -84,10 +47,16 @@ def armar_peticion(*, modelo: str, fijo: str, variable: str, nombre_esquema: str
 
 
 class ClienteOpenAI:
+    proveedor = "openai"
+    nombre = "OpenAI"
+
     def __init__(self, llave: Llave, *, http: httpx.Client | None = None, base_url: str = BASE,
                  espera_max_s: float = 20.0):
         self._llave = llave
         self.http = http or httpx.Client(base_url=base_url, timeout=httpx.Timeout(espera_max_s, connect=5.0))
+
+    def armar(self, **datos) -> dict:
+        return armar_peticion(**datos)
 
     def intentar(self, peticion: dict) -> Respuesta:
         try:
@@ -107,33 +76,23 @@ class ClienteOpenAI:
         return self._entender(cuerpo, r.status_code)
 
     def _error(self, r: httpx.Response) -> Respuesta:
-        try:
-            codigo = _codigo_corto(r.json())
-        except ValueError:
-            codigo = "error"
-        estado = r.status_code
-        espera = None
-        if estado == 429 and codigo != "insufficient_quota":
-            try:
-                espera = min(float(r.headers.get("retry-after", "")), 60.0)
-            except ValueError:
-                espera = None
         # 401/403: key mala; 404: el modelo no existe (para esta cuenta); 429 sin cuota: no hay saldo.
-        fatal = estado in (401, 403, 404) or (estado == 429 and codigo == "insufficient_quota")
-        return Respuesta("error_http", http_estado=estado, detalle=f"{estado}:{codigo}", fatal=fatal,
-                         reintentar_en_s=espera)
+        return error_de_http(r, lambda estado, codigo: estado in (401, 403, 404)
+                             or (estado == 429 and codigo == "insufficient_quota"))
 
     def _entender(self, cuerpo: dict, estado_http: int) -> Respuesta:
+        if not isinstance(cuerpo, dict):
+            return Respuesta("json_invalido", http_estado=estado_http, detalle="respuesta_no_es_objeto")
         uso = cuerpo.get("usage") or {}
         base = dict(http_estado=estado_http, entrada=int(uso.get("input_tokens") or 0),
                     cacheados=int((uso.get("input_tokens_details") or {}).get("cached_tokens") or 0),
-                    salida=int(uso.get("output_tokens") or 0))
+                    salida=int(uso.get("output_tokens") or 0), extra={"campos_de_uso": campos_de_uso(uso)})
         base["cacheados"] = min(base["cacheados"], base["entrada"])
         if cuerpo.get("status") == "incomplete":
             razon = (cuerpo.get("incomplete_details") or {}).get("reason")
-            return Respuesta("incompleto", detalle=f"incompleto:{_CODIGO.sub('', str(razon or '?').lower())[:40]}", **base)
+            return Respuesta("incompleto", detalle=f"incompleto:{limpiar(razon or '?')}", **base)
         if cuerpo.get("status") not in (None, "completed"):
-            return Respuesta("json_invalido", detalle=f"status:{_CODIGO.sub('', str(cuerpo.get('status')).lower())[:30]}",
+            return Respuesta("json_invalido", detalle=f"status:{limpiar(cuerpo.get('status'), 30)}",
                              **base)
         texto = None
         for item in cuerpo.get("output") or []:

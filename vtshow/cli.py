@@ -18,8 +18,8 @@
     vtshow avatar --personaje <slug> [--puerto 8772]
     vtshow memoria importar <MEMORIA-STREAMS.md> --personaje <slug> [--revisar]
     vtshow cerebro --api http://nucleo:8770 --personaje <slug>
-    vtshow cerebro llave
-    vtshow cerebro probar --personaje <slug> [--completo]
+    vtshow cerebro llave [--proveedor meta]
+    vtshow cerebro probar --personaje <slug> [--completo] [--perfil <nombre> | --todos]
     vtshow voz estado | decir "<texto>" | probar
 
 Las rutas por defecto salen de VTSHOW_DATOS (./datos) y VTSHOW_PERSONAJES (./personajes).
@@ -346,10 +346,13 @@ def cmd_memoria_importar(args) -> int:
 def cmd_cerebro(args) -> int:
     from .cerebro import servicio
     if args.sub == "llave":
-        return servicio.guardar(_datos(args))
+        return servicio.guardar(_datos(args), proveedor=args.proveedor)
     if args.sub == "probar":
+        if args.todos:
+            return servicio.probar_todos(datos=_datos(args), personajes_dir=_personajes(args), slug=args.personaje,
+                                         completo=args.completo)
         return servicio.probar(datos=_datos(args), personajes_dir=_personajes(args), slug=args.personaje,
-                               completo=args.completo)
+                               completo=args.completo, perfil=args.perfil)
     return servicio.servir(datos=_datos(args), api=args.api, slug=args.personaje, token_archivo=args.token_archivo)
 
 
@@ -435,8 +438,9 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--slug", default=None)
     s.add_argument("--horas", type=float, default=2.0)
     s.add_argument("--semilla", type=int, default=7)
-    s.add_argument("--cerebro", choices=["falso", "openai-falso"], default="falso",
-                   help="«openai-falso» corre el Cerebro real (prompt, presupuesto, guardias) contra un OpenAI de mentiras")
+    s.add_argument("--cerebro", choices=["falso", "openai-falso", "meta-falso"], default="falso",
+                   help="«openai-falso» / «meta-falso» corren el Cerebro real (prompt, presupuesto, guardias) "
+                        "contra un OpenAI o un Meta de mentiras")
     s.add_argument("--voz", choices=["falsa", "local"], default="falsa",
                    help="«local»: cada línea pasa por la capa de voz real (voz de pruebas, filtros y caché)")
     s.set_defaults(f=cmd_simular)
@@ -458,13 +462,16 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--revisar", action="store_true", help="solo cuenta y revisa; no guarda nada")
     s.set_defaults(f=cmd_memoria_importar)
 
-    cer = sub.add_parser("cerebro", help="el Cerebro con OpenAI: servicio, key y prueba")
+    cer = sub.add_parser("cerebro", help="el Cerebro (OpenAI o Meta): servicio, key y prueba")
     cer.add_argument("sub", nargs="?", choices=["servir", "llave", "probar"], default="servir")
     cer.add_argument("--api", default=os.environ.get("VTSHOW_API", "http://127.0.0.1:8770"),
                      help="URL de la API del Núcleo (privada)")
     cer.add_argument("--personaje", help="el personaje del Cerebro")
     cer.add_argument("--token-archivo", help="archivo con el token del cliente «cerebro» (si no, VTSHOW_TOKEN_CEREBRO)")
     cer.add_argument("--completo", action="store_true", help="con `probar`: dos llamadas con la Biblia, para ver la caché")
+    cer.add_argument("--perfil", help="con `probar`: prueba ese perfil de cerebro.yaml (p. ej. ember) sin cambiar el que está en uso")
+    cer.add_argument("--todos", action="store_true", help="con `probar`: cada perfil de cerebro.yaml, uno tras otro; el que no tenga key se salta")
+    cer.add_argument("--proveedor", choices=["openai", "meta"], default="openai", help="con `llave`: de cuál proveedor es la key")
     cer.set_defaults(f=cmd_cerebro)
 
     from .voz.cli import registrar as registrar_voz
@@ -473,6 +480,9 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if args.cmd == "cerebro" and args.sub != "llave" and not args.personaje:
         print("falta --personaje")
+        return 2
+    if args.cmd == "cerebro" and args.perfil and args.todos:
+        print("--perfil y --todos no van juntos")
         return 2
     if args.cmd == "simular" and args.slug is None:
         candidatos = sorted(d.name for d in _personajes(args).iterdir() if d.is_dir() and not d.name.startswith("_"))

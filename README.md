@@ -60,10 +60,11 @@ falsos. No toca el sistema que hoy transmite.
 | Cada ruta que Muse alcanza en la API tiene su herramienta MCP, y ninguna más | — | `test_mcp.py` |
 | Un comando de riesgo alto pedido por MCP espera confirmación; solo `confirmar_comando` lo ejecuta | tabla `comandos` + herramienta destructiva | `test_mcp.py`, cliente oficial de punta a punta |
 | Lo que el MCP le dice a Muse de cada comando son los argumentos que el código lee | `comandos.ARGUMENTOS` | `test_mcp.py` |
-| El Cerebro no gasta de más: tope diario y mensual, ritmo por minuto y por hora, y se pregunta con lo máximo que costaría ANTES de cada llamada; avisos al 80 % y al tope | `consumo.py` + `guardia.py` | `test_cerebro_openai.py`, simulación |
+| El Cerebro no gasta de más: tope diario y mensual, ritmo por minuto y por hora, y se pregunta con lo máximo que costaría ANTES de cada llamada; avisos al 80 % y al tope. Los topes son del personaje: al cambiar de OpenAI a Meta el gasto sigue contando junto | `consumo.py` + `guardia.py` | `test_cerebro_openai.py`, `test_cerebro_meta.py`, simulación |
 | El Cerebro nunca llama en vacío: sin mensajes, tema ni línea que seguir (o en pausa, o con una línea suya en camino) no hay llamada; el mismo trabajo no se pide dos veces; un tema, a lo más cada 10 min | `prompt.detectar_trabajo` + firmas en `trabajador.py` | `test_cerebro_openai.py`, simulación |
-| Si OpenAI cae no se insiste: 4 fallas seguidas abren un corta-circuito con alarma (key mala o sin saldo: 15 min); el show sigue con las frases de respaldo | `guardia.py` | `test_cerebro_openai.py`, simulación con caídas |
-| La API key vive solo en `datos/secretos/openai.yaml`: no se imprime ni sale en logs, alarmas, libro del gasto, chat, repo ni variables de entorno | `cerebro/secretos.py` | `test_cerebro_openai.py` |
+| Si OpenAI o Meta caen no se insiste: 4 fallas seguidas abren un corta-circuito con alarma (key mala o sin saldo: 15 min); el show sigue con las frases de respaldo | `guardia.py` | `test_cerebro_openai.py`, `test_cerebro_meta.py`, simulación con caídas |
+| Cada API key (`datos/secretos/openai.yaml`, `meta.yaml`) vive solo en su archivo y solo se manda a su proveedor: no se imprime ni sale en logs, alarmas, libro del gasto, chat, repo ni variables de entorno | `cerebro/secretos.py` | `test_cerebro_openai.py`, `test_cerebro_meta.py` |
+| Al aire nunca se dice qué mueve a la VTuber: ni el proveedor ni el modelo; el prompt se lo prohíbe al modelo y el filtro de salida lo rechaza | `limites.yaml` + `filtro.py` + `prompt.py` | `test_cerebro_meta.py` |
 | El prompt lleva lo fijo primero (la Biblia por capas) y no cambia con el reloj, para que aplique la caché de OpenAI | `cerebro/prompt.py` | `test_cerebro_openai.py`, simulación |
 | El libro del gasto solo se agrega, y el costo lo calcula el Núcleo (nunca de menos) | triggers + `consumo.py` | `test_cerebro_openai.py`, `test_cerebro_servicios.py` |
 | La memoria de streams no lleva el nombre real del creador (sale «el manager»), ni DMs, ni claves; solo fragmentos con fuente | `memoria.py` | `test_memoria.py`, `test_cerebro_openai.py` |
@@ -86,17 +87,17 @@ vtshow/            el motor (genérico, sin nombres de personaje)
                    cocina), Programador, salud
   recetas/         intérprete de recetas Markdown → pasos (lo improvisado, con su respaldo)
   conductor/       consumidor de referencia + clientes local y HTTP
-  adaptadores/     falsos (OBS, voz, avatar, LLM y un OpenAI que exige el contrato de la API); los reales llegan en hitos 2–5
+  adaptadores/     falsos (OBS, voz, avatar, LLM y un OpenAI y un Meta que exigen el contrato de su API); los reales llegan en hitos 2–5
   avatar/          el avatar web: web/ (motor.js puro, avatar.js, index.html), servidor FastAPI,
                    AvatarWeb (adaptador del puerto Escena/Avatar) y la revisión del arte
-  cerebro/         el servicio del Cerebro con OpenAI: prompt, cliente, presupuesto, corta-circuito, secretos.
-                   Habla solo con la API del Núcleo (token «cerebro») y con OpenAI; no abre ninguna base
+  cerebro/         el servicio del Cerebro (OpenAI o Meta): prompt, un cliente por proveedor, presupuesto, corta-circuito,
+                   secretos. Habla solo con la API del Núcleo (token «cerebro») y con su proveedor; no abre ninguna base
   arte/            lee modelos de PNGTuber Remix y saca sus capas (sin binarios en el repo)
   api/             FastAPI con tokens por cliente y personaje
   mcp/             servidor MCP para Muse: capa delgada sobre la API, mismos tokens
   cocina/          adaptador de la cocina en la PC: toma trabajos, la envuelve, verifica y reporta
   voz/             la voz: ElevenLabs, voz local de pruebas, filtros (sonidera…), caché, cliente
-  simulacion.py    shows completos sobre un reloj falso (con el Cerebro real contra un OpenAI de mentiras: `--cerebro openai-falso`)
+  simulacion.py    shows completos sobre un reloj falso (con el Cerebro real contra un OpenAI o un Meta de mentiras: `--cerebro openai-falso` / `meta-falso`)
 personajes/
   _plantilla/      base para una VTuber nueva
   pixela/            personaje.yaml, biblia/, frases, límites, escenas, avatar, chat, recetas/
@@ -186,26 +187,43 @@ herramienta es una ruta de la API llamada con ese mismo token:
 Un error de la API llega como resultado con `isError` y `{"codigo", "detalle",
 "estado_http"}`. Sin token o con uno falso: HTTP 401. `GET /salud` no pide token.
 
-## El Cerebro con OpenAI
+## El Cerebro (OpenAI o Meta)
 
-`vtshow cerebro` es un servicio aparte (contenedor `cerebro` en el compose). Lee `GET /contexto`, llama a la API de
-Respuestas de OpenAI con salida JSON estricta y deja sus propuestas en la API; el Núcleo valida cada línea igual que
-antes. La personalidad sale de la Biblia por capas (en orden de autoridad, lo fijo primero) y la memoria de streams
-se busca con SQLite FTS5, sin vectores. Todo el gasto pasa por el libro `consumo_llm` y por los topes de
-`personajes/<slug>/cerebro.yaml` (modelo, precios, presupuesto, corta-circuito, memoria).
+`vtshow cerebro` es un servicio aparte (contenedor `cerebro` o `cerebro-meta` en el compose). Lee `GET /contexto`,
+llama al LLM con salida JSON estricta y deja sus propuestas en la API; el Núcleo valida cada línea igual que antes.
+La personalidad sale de la Biblia por capas (en orden de autoridad, lo fijo primero) y la memoria de streams se
+busca con SQLite FTS5, sin vectores. Todo el gasto pasa por el libro `consumo_llm` y por los topes de
+`personajes/<slug>/cerebro.yaml` (perfiles, precios, presupuesto, corta-circuito, memoria).
 
-- Sin key el Cerebro no arranca y el show sigue con las frases de respaldo.
-- El modelo predeterminado es `gpt-6-luna`: `gpt-4o-mini` se apaga el 2027-01-14 y `gpt-5-mini` ya se apagó
-  (documentación de OpenAI, 2026-12-16). Los precios del YAML llevan su fecha en `precios_al`.
+**Dos LLM, un solo Cerebro.** `cerebro.yaml` trae dos perfiles y `perfil:` dice cuál está en uso:
+
+| Perfil | Proveedor | Modelo | API | Key | USD por millón (entrada / caché / salida) |
+|---|---|---|---|---|---|
+| `gpt` | OpenAI | `gpt-6-luna` | Respuestas | `datos/secretos/openai.yaml` | 0.10 / 0.01 / 0.50 |
+| `ember` | Meta | `muse-ember-1.1` | Chat Completions | `datos/secretos/meta.yaml` | 0.07 / 0.002 / 0.35 |
+
+- Cambiar de uno a otro es cambiar `perfil: gpt` por `perfil: ember`, reiniciar el Núcleo y arrancar el servicio
+  de ese proveedor (`--profile cerebro` u `--profile cerebro-meta`). Los topes y el libro del gasto son los mismos:
+  lo gastado con uno cuenta para el otro.
+- Probar el otro sin tocar nada: `vtshow cerebro probar --personaje <slug> --perfil ember`, o `--todos` para correr cada
+  perfil uno tras otro (el que no tenga key se salta) y comparar texto, costo y caché.
+- Sin la key de su perfil el Cerebro no arranca y el show sigue con las frases de respaldo. La key de un proveedor
+  nunca se manda al otro.
+- Con Meta el razonamiento va siempre explícito (`low`): sin él Meta piensa al máximo y `none` da error 400.
+- Al aire nunca se dice qué modelo mueve a la VTuber: ni el proveedor ni el modelo (`limites.yaml`).
+- `gpt-4o-mini` se apaga el 2027-01-14 y `gpt-5-mini` ya se apagó (documentación de OpenAI, 2026-12-16). Los precios
+  del YAML llevan su fecha en `precios_al`.
 - `pytest -m mutacion` rompe cada regla a propósito y comprueba que su prueba falla (corre aparte en el CI).
 
-**Primer test con la key real** (tres comandos; cuesta centavos):
+**Primer test con la key real** (tres comandos por proveedor; cuesta centavos):
 
-1. `vtshow cerebro llave`: pega la key en la terminal del NAS (no se ve). Queda en `datos/secretos/openai.yaml`, modo 0600.
+1. `vtshow cerebro llave` (OpenAI) o `vtshow cerebro llave --proveedor meta`: pega la key en la terminal del NAS (no
+   se ve). Queda en `datos/secretos/openai.yaml` o `meta.yaml`, modo 0600.
 2. `vtshow token nuevo --cliente cerebro --personaje <slug>`: el token va en `despliegue/.env` como `VTSHOW_TOKEN_CEREBRO`.
-3. `vtshow cerebro probar --personaje <slug>`: una llamada de verdad, con su costo y su fila en el libro.
-   Con `--completo` hace dos y se ve que la segunda viene casi toda de la caché. Si OpenAI responde distinto a lo
-   que el falso supone, aquí es donde se ve; la prueba no gasta más que un turno.
+3. `vtshow cerebro probar --personaje <slug> [--perfil ember]`: una llamada de verdad, con su costo, su fila en el
+   libro y los nombres de los campos de uso que devolvió la API. Con `--completo` hace dos y se ve que la segunda
+   viene casi toda de la caché. Si el proveedor responde distinto a lo que el falso supone, aquí es donde se ve; la
+   prueba no gasta más que un turno.
 
 La memoria se importa con `vtshow memoria importar <MEMORIA-STREAMS.md> --personaje <slug>` (primero con
 `--revisar`, que no guarda nada). Ese archivo vive en el NAS, nunca en el repo.
@@ -283,7 +301,7 @@ cómo se hace la primera prueba: [`docs/cocina-pc.md`](docs/cocina-pc.md); confi
 - **Hito 2:** pod de stream en contenedor (Chromium + FFmpeg + PulseAudio) contra RTMP local; decide si el video vive en Docker en la PC.
 - **Hito 3:** avatar web: hecho y probado con un modelo sintético (ver «El avatar web»); falta calibrarlo contra el modelo real. La voz de ElevenLabs con caché ya está (ver «La voz»).
 - **Hito 4:** escenas como rutas web y canción completa en el pod.
-- **Hito 5:** ingesta real de Twitch/YouTube e importar `fans.json`. (El Cerebro con OpenAI ya está; falta su primer test con la key real.)
+- **Hito 5:** ingesta real de Twitch/YouTube e importar `fans.json`. (El Cerebro con OpenAI o Meta ya está; falta su primer test con la key real.)
 - **Hito 6:** asistente de setup y segundo personaje. **Hito 7:** primer stream real.
 
 ## La Biblia
