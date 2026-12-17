@@ -25,3 +25,7 @@ __pycache__/
 .venv/
 build/
 dist/
+
+# Datos crudos de las mediciones del pod (capturas, muestras): nunca al repo.
+despliegue/pod/medicion/
+medicion/

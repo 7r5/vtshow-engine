@@ -1,0 +1,190 @@
+"""El veredicto del hito 2: los umbrales del documento al filo, cada condición que falta y que nunca se aprueba sin datos."""
+import copy
+from dataclasses import replace
+
+import pytest
+
+from vtshow.pod.criterio import (APROBADO, FALLA, NO_APROBADO, NO_CONCLUYENTE, OK, SIN_DATOS, Umbrales, evaluar)
+
+
+def sano():
+    """El resumen de una medición completa y buena (lo que arma `informe.resumir`)."""
+    return {
+        "duracion_s": 7200.0, "reinicios": 0, "motivos_reinicio": [],
+        "cocina": {"activa_pct_tiempo": 100.0, "cpu_media_pct": 40.0, "muestras": 720},
+        "perfil_stream": {"problemas": [], "resumen": "1280×720 · 30 fps · clave cada 2.00 s", "esperado": "1280×720 · 30 fps · clave cada 2 s"},
+        "cpu": {"peor_ventana_pct": 18.0, "peor_ventana_hilos": 2.9, "hilos_maquina": 16.0, "ventana_s": 300.0, "ventana_completa": True,
+                "media_pct": 17.0},
+        "fotogramas": {"total": 200000, "duplicados": 100, "descartados": 50, "perdidos_pct": 0.075},
+        "desfase": {"final_ms": -20.0, "inicial_ms": -15.0, "maximo_abs_ms": 30.0, "motivo": ""},
+        "memoria": {"crecimiento_pct_h": 0.5, "pendiente_mb_h": 5.0, "inicio_mb": 1500.0, "fin_mb": 1510.0, "max_mb": 1520.0},
+    }
+
+
+def con(**cambios):
+    r = sano()
+    for clave, valor in cambios.items():
+        if isinstance(valor, dict) and isinstance(r.get(clave), dict):
+            r[clave].update(valor)
+        else:
+            r[clave] = valor
+    return r
+
+
+def prueba(v, nombre):
+    return next(p for p in v.pruebas if p.nombre == nombre)
+
+
+def test_una_medicion_completa_y_buena_se_aprueba():
+    v = evaluar(sano())
+    assert v.resultado == APROBADO
+    assert all(p.estado == OK for p in v.pruebas), [(p.nombre, p.estado) for p in v.pruebas]
+    assert {p.nombre for p in v.pruebas if p.clase == "medida"} == {"cpu_sostenida", "fotogramas_perdidos", "desfase_audio_video", "memoria_estable"}
+
+
+# ── los cuatro umbrales del documento, al filo ───────────────────────
+
+AL_FILO = [
+    ({"cpu": {"peor_ventana_pct": 25.0}}, "cpu_sostenida", True),
+    ({"cpu": {"peor_ventana_pct": 25.01}}, "cpu_sostenida", False),
+    ({"fotogramas": {"perdidos_pct": 0.499}}, "fotogramas_perdidos", True),
+    ({"fotogramas": {"perdidos_pct": 0.5}}, "fotogramas_perdidos", False),
+    ({"desfase": {"final_ms": 99.0}}, "desfase_audio_video", True),
+    ({"desfase": {"final_ms": 100.0}}, "desfase_audio_video", False),
+    ({"desfase": {"final_ms": -99.0}}, "desfase_audio_video", True),
+    ({"desfase": {"final_ms": -100.0}}, "desfase_audio_video", False),
+    ({"memoria": {"crecimiento_pct_h": 5.0}}, "memoria_estable", True),
+    ({"memoria": {"crecimiento_pct_h": 5.01}}, "memoria_estable", False),
+    ({"memoria": {"crecimiento_pct_h": -30.0}}, "memoria_estable", True),             # que baje no es una fuga
+]
+
+
+def verificar_los_umbrales_al_filo():
+    for cambios, nombre, pasa in AL_FILO:
+        v = evaluar(con(**cambios))
+        assert prueba(v, nombre).estado == (OK if pasa else FALLA), (cambios, nombre)
+        assert v.resultado == (APROBADO if pasa else NO_APROBADO), (cambios, nombre)
+
+
+@pytest.mark.parametrize("cambios, nombre, pasa", AL_FILO)
+def test_los_umbrales_al_filo(cambios, nombre, pasa):
+    v = evaluar(con(**cambios))
+    assert prueba(v, nombre).estado == (OK if pasa else FALLA)
+    assert v.resultado == (APROBADO if pasa else NO_APROBADO)
+
+
+def test_los_umbrales_al_filo_todos_juntos():
+    verificar_los_umbrales_al_filo()
+
+
+def test_el_desfase_que_vale_es_el_del_final_aunque_antes_se_pasara():
+    v = evaluar(con(desfase={"final_ms": 20.0, "maximo_abs_ms": 400.0}))
+    assert v.resultado == APROBADO
+    assert "400" in prueba(v, "desfase_audio_video").detalle                 # pero se dice
+
+
+def test_los_umbrales_se_pueden_ajustar_sin_tocar_los_datos():
+    r = con(cpu={"peor_ventana_pct": 30.0})
+    assert evaluar(r).resultado == NO_APROBADO
+    assert evaluar(r, replace(Umbrales(), cpu_max_pct=35.0)).resultado == APROBADO
+
+
+# ── una medida que falla manda sobre todo lo demás ───────────────────
+
+def verificar_una_medida_que_falla_manda():
+    v = evaluar(con(cpu={"peor_ventana_pct": 40.0}, duracion_s=600.0, cocina=None, reinicios=3))
+    assert v.resultado == NO_APROBADO
+    assert any("cpu_sostenida" in r for r in v.razones)
+
+
+def test_una_medida_que_falla_es_no_aprobado_aunque_falte_lo_demas():
+    verificar_una_medida_que_falla_manda()
+
+
+def test_cada_medida_que_falla_se_nombra_en_las_razones():
+    v = evaluar(con(cpu={"peor_ventana_pct": 40.0}, fotogramas={"perdidos_pct": 2.0}, desfase={"final_ms": 300.0},
+                    memoria={"crecimiento_pct_h": 20.0}))
+    assert v.resultado == NO_APROBADO and len(v.razones) == 4
+
+
+# ── las condiciones: sin ellas, ningún número vale ───────────────────
+
+CONDICIONES = [
+    ({"duracion_s": 3600.0}, "duracion"),
+    ({"duracion_s": 7199.0}, "duracion"),
+    ({"duracion_s": None}, "duracion"),
+    ({"reinicios": 1}, "sin_reinicios"),
+    ({"reinicios": None}, "sin_reinicios"),
+    ({"cocina": None}, "cocina_activa"),
+    ({"cocina": {"activa_pct_tiempo": 20.0}}, "cocina_activa"),
+    ({"cocina": {"activa_pct_tiempo": 49.9}}, "cocina_activa"),
+    ({"perfil_stream": None}, "perfil_del_stream"),
+    ({"perfil_stream": {"problemas": ["el tamaño no es 1280×720"]}}, "perfil_del_stream"),
+]
+
+
+def verificar_cada_condicion_que_falta_bloquea():
+    for cambios, condicion in CONDICIONES:
+        v = evaluar(con(**cambios))
+        assert v.resultado == NO_CONCLUYENTE, (cambios, v.resultado, v.razones)
+        assert prueba(v, condicion).estado in (FALLA, SIN_DATOS)
+        assert prueba(v, condicion).clase == "condicion"
+
+
+@pytest.mark.parametrize("cambios, condicion", CONDICIONES)
+def test_si_falta_una_condicion_no_se_aprueba(cambios, condicion):
+    v = evaluar(con(**cambios))
+    assert v.resultado == NO_CONCLUYENTE, (v.resultado, v.razones)
+    assert prueba(v, condicion).estado in (FALLA, SIN_DATOS)
+    assert prueba(v, condicion).clase == "condicion"
+
+
+def test_la_cocina_apenas_activa_basta():
+    assert evaluar(con(cocina={"activa_pct_tiempo": 50.0})).resultado == APROBADO
+
+
+def test_un_reinicio_dice_por_que():
+    v = evaluar(con(reinicios=2, motivos_reinicio=["FFmpeg arrancó 3 veces"]))
+    assert "FFmpeg arrancó 3 veces" in prueba(v, "sin_reinicios").detalle
+
+
+# ── nunca se aprueba por falta de datos ──────────────────────────────
+
+def verificar_una_medida_sin_datos_no_se_aprueba():
+    for campo in ("cpu", "fotogramas", "desfase", "memoria"):
+        v = evaluar(con(**{campo: None}))
+        assert v.resultado == NO_CONCLUYENTE, campo
+        assert SIN_DATOS in [p.estado for p in v.pruebas], campo
+
+
+@pytest.mark.parametrize("campo", ["cpu", "fotogramas", "desfase", "memoria"])
+def test_una_medida_sin_datos_no_se_aprueba(campo):
+    v = evaluar(con(**{campo: None}))
+    assert v.resultado == NO_CONCLUYENTE
+    assert SIN_DATOS in [p.estado for p in v.pruebas]
+
+
+def test_un_desfase_que_no_se_pudo_medir_al_final_no_se_aprueba():
+    v = evaluar(con(desfase={"final_ms": None, "motivo": "no se oyó ningún pitido en el audio"}))
+    assert v.resultado == NO_CONCLUYENTE
+    assert "pitido" in prueba(v, "desfase_audio_video").detalle
+
+
+def test_sin_nada_no_se_aprueba():
+    v = evaluar({})
+    assert v.resultado == NO_CONCLUYENTE
+    assert not any(p.estado == OK and p.nombre in ("cpu_sostenida", "memoria_estable", "desfase_audio_video", "fotogramas_perdidos")
+                   for p in v.pruebas)
+
+
+def test_el_veredicto_se_puede_guardar_como_json():
+    import json
+    d = evaluar(sano()).a_dict()
+    assert json.loads(json.dumps(d))["resultado"] == APROBADO
+
+
+def test_el_resumen_de_entrada_no_se_modifica():
+    r = sano()
+    copia = copy.deepcopy(r)
+    evaluar(r)
+    assert r == copia

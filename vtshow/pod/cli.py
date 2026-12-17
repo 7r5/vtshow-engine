@@ -1,0 +1,151 @@
+"""`vtshow pod`: el pod de stream y su medición.
+
+    vtshow pod servir                 el pod (lo que corre el contenedor): Xvfb + PulseAudio + escena + Chromium + FFmpeg
+    vtshow pod salud                  ¿transmite y avanza? (el HEALTHCHECK del contenedor)
+    vtshow pod medir --horas 2        mide el pod en marcha: CPU, memoria, fotogramas, sondas, capturas, desfase
+    vtshow pod informe <carpeta>      evalúa lo medido contra los umbrales y escribe el informe
+    vtshow pod anfitrion              (en la PC, fuera de Docker) registra la CPU para probar que la cocina corría
+"""
+from __future__ import annotations
+
+import sys
+
+
+def cmd_servir(args) -> int:
+    from .arranque import servir
+    from .config import Config, ConfigPodInvalida
+    try:
+        c = Config.desde_entorno()
+    except ConfigPodInvalida as e:
+        print(f"[pod] configuración inválida: {e.detalle or e}", file=sys.stderr)
+        return 3
+    return servir(c)
+
+
+def cmd_salud(args) -> int:
+    from .arranque import salud
+    ok, detalle = salud()
+    print(("sano: " if ok else "NO sano: ") + detalle)
+    return 0 if ok else 1
+
+
+def _hilos_maquina() -> float:
+    import os
+    return float(os.environ.get("VTSHOW_POD_HILOS_MAQUINA") or 16)
+
+
+def _umbrales(args):
+    from dataclasses import replace
+    from .criterio import Umbrales
+    cambios = {}
+    for flag, campo in (("cpu_max", "cpu_max_pct"), ("perdidos_max", "perdidos_max_pct"), ("desfase_max", "desfase_max_ms"),
+                        ("memoria_max_pct_h", "memoria_crecimiento_max_pct_h"), ("duracion_min_s", "duracion_min_s"),
+                        ("calentamiento_s", "cpu_calentamiento_s"), ("memoria_calentamiento_s", "memoria_calentamiento_s")):
+        v = getattr(args, flag, None)
+        if v is not None:
+            cambios[campo] = v
+    return replace(Umbrales(), **cambios)
+
+
+def _mostrar(r, v, carpeta) -> int:
+    from .criterio import APROBADO, NO_APROBADO
+    print(f"\nVEREDICTO: {v.resultado.upper().replace('_', ' ')}")
+    for x in v.razones:
+        print(f"  · {x}")
+    for p in v.pruebas:
+        print(f"  {({'ok': '✓', 'falla': '✗', 'sin_datos': '?'})[p.estado]} {p.nombre}: {p.detalle}")
+    print(f"\nInforme: {carpeta}/informe.md")
+    return 0 if v.resultado == APROBADO else 1 if v.resultado == NO_APROBADO else 2
+
+
+def cmd_medir(args) -> int:
+    import signal
+    from datetime import datetime
+    from pathlib import Path
+    from urllib.parse import urlsplit
+    from ..reloj import MINUTO, SEGUNDO
+    from . import informe, medir
+    from .config import Config
+    cfg = Config.desde_entorno()
+    duracion = (args.horas * 60 * MINUTO if args.horas is not None else args.minutos * MINUTO if args.minutos is not None
+                else args.segundos * SEGUNDO if args.segundos is not None else 120 * MINUTO)
+    destino = urlsplit(cfg.destino)
+    url = args.url or cfg.destino
+    api = args.api_mediamtx or f"http://{destino.hostname}:9997"
+    ruta = args.ruta or destino.path.strip("/").split("/")[0]
+    base = Path(args.carpeta) if args.carpeta else Path("/medicion" if Path("/medicion").is_dir() else "medicion") / datetime.now().strftime("%Y-%m-%d_%H%M")
+    op = medir.Opciones(carpeta=base, duracion_ms=int(duracion), muestra_ms=int(args.muestra_s * SEGUNDO),
+                        sonda_ms=int(args.sonda_min * MINUTO), captura_ms=int(args.captura_s * SEGUNDO),
+                        desfase_ms=int(args.desfase_min * MINUTO))
+    parar = {"si": False}
+    for s in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(s, lambda *_: parar.__setitem__("si", True))
+    medir.medir(op, cfg, url=url, api_mediamtx=api, ruta_mediamtx=ruta, detener=lambda: parar["si"])
+    r, v = informe.generar(base, hilos_maquina=args.hilos_maquina or _hilos_maquina(), umbrales=_umbrales(args),
+                           cocina_csv=Path(args.cocina) if args.cocina else None)
+    return _mostrar(r, v, base)
+
+
+def cmd_informe(args) -> int:
+    from pathlib import Path
+    from . import informe
+    r, v = informe.generar(Path(args.carpeta), hilos_maquina=args.hilos_maquina or _hilos_maquina(), umbrales=_umbrales(args),
+                           cocina_csv=Path(args.cocina) if args.cocina else None)
+    return _mostrar(r, v, args.carpeta)
+
+
+def cmd_anfitrion(args) -> int:
+    import signal
+    from pathlib import Path
+    from . import anfitrion
+    parar = {"si": False}
+    for s in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(s, lambda *_: parar.__setitem__("si", True))
+    print(f"[anfitrion] registrando en {args.salida} cada {args.cada_s:g} s (Ctrl+C para terminar)", flush=True)
+    n = anfitrion.registrar(Path(args.salida), args.cocina_patron, args.wsl_patron, args.cada_s, detener=lambda: parar["si"])
+    print(f"[anfitrion] {n} filas")
+    return 0
+
+
+def _umbral_args(s) -> None:
+    s.add_argument("--hilos-maquina", type=float, help="hilos de la PC (por defecto $VTSHOW_POD_HILOS_MAQUINA o 16)")
+    s.add_argument("--cocina", help="registro de la PC (vtshow pod anfitrion) para probar que la cocina corría")
+    for flag, tipo in (("cpu-max", float), ("perdidos-max", float), ("desfase-max", float), ("memoria-max-pct-h", float),
+                       ("duracion-min-s", float), ("calentamiento-s", float), ("memoria-calentamiento-s", float)):
+        s.add_argument(f"--{flag}", type=tipo, help="umbral (ver criterio.py)")
+
+
+def registrar(sub) -> None:
+    pod = sub.add_parser("pod", help="el pod de stream (hito 2) y su medición").add_subparsers(dest="sub", required=True)
+    s = pod.add_parser("servir", help="levanta el pod: Xvfb, PulseAudio, escena, Chromium y FFmpeg")
+    s.set_defaults(f=cmd_servir)
+    s = pod.add_parser("salud", help="sano = transmitiendo y con FFmpeg avanzando")
+    s.set_defaults(f=cmd_salud)
+
+    s = pod.add_parser("medir", help="mide el pod en marcha (dentro del contenedor) y escribe el informe")
+    g = s.add_mutually_exclusive_group()
+    g.add_argument("--horas", type=float)
+    g.add_argument("--minutos", type=float)
+    g.add_argument("--segundos", type=float)
+    s.add_argument("--carpeta", help="dónde dejar los datos (por defecto /medicion/<fecha>)")
+    s.add_argument("--url", help="el stream que se lee (por defecto, el destino del pod)")
+    s.add_argument("--api-mediamtx", help="API de MediaMTX (por defecto http://<host del destino>:9997)")
+    s.add_argument("--ruta", help="nombre de la transmisión en MediaMTX (por defecto, el del destino)")
+    s.add_argument("--muestra-s", type=float, default=10)
+    s.add_argument("--sonda-min", type=float, default=5)
+    s.add_argument("--captura-s", type=float, default=60)
+    s.add_argument("--desfase-min", type=float, default=30)
+    _umbral_args(s)
+    s.set_defaults(f=cmd_medir)
+
+    s = pod.add_parser("informe", help="evalúa una carpeta de mediciones contra los umbrales")
+    s.add_argument("carpeta")
+    _umbral_args(s)
+    s.set_defaults(f=cmd_informe)
+
+    s = pod.add_parser("anfitrion", help="(en la PC, fuera de Docker) registra la CPU para probar que la cocina corría")
+    s.add_argument("--salida", default="anfitrion.csv")
+    s.add_argument("--cada-s", type=float, default=10)
+    s.add_argument("--cocina-patron", default="cocina_completa", help="texto del nombre o la línea de comando de la cocina")
+    s.add_argument("--wsl-patron", default="vmmem")
+    s.set_defaults(f=cmd_anfitrion)

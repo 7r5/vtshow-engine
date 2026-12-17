@@ -30,6 +30,7 @@ include = ["vtshow*"]
 
 [tool.setuptools.package-data]
 "vtshow.db" = ["migraciones/*/*.sql"]
+"vtshow.pod" = ["escena/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["pruebas"]

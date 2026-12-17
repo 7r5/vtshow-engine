@@ -1,0 +1,36 @@
+# MediaMTX como destino RTMP local del pod (hito 2). Solo recibe y reparte RTMP; no transcodifica nada, así que
+# no le quita CPU a la medición. Nunca es Twitch: es el servidor al que FFmpeg le manda el video para medirlo.
+logLevel: info
+
+# Solo RTMP. Sin HLS, WebRTC, SRT, MoQ ni RTSP: cada uno que se prende, aunque nadie lo use, es un puerto y un hilo
+# más; y HLS vuelve a empaquetar el video cuando alguien lo mira, lo que ensuciaría la medición.
+rtmp: yes
+rtmpAddress: :1935
+rtmpEncryption: "no"
+rtsp: no
+hls: no
+webrtc: no
+srt: no
+moq: no
+
+# La API de control (solo dentro de la red de Docker): el medidor le pregunta cuántos bytes llevan y desde
+# cuándo está lista la transmisión; si se reconectó, eso cambia.
+api: yes
+apiAddress: :9997
+
+# Por defecto MediaMTX solo deja usar la API desde 127.0.0.1: el medidor corre en OTRO contenedor y la recibiría con
+# 401. Aquí se abre a cualquiera de la red de Docker, porque ese puerto (9997) nunca se publica fuera de ella
+# (ver compose.yaml: solo el RTMP sale, y solo a 127.0.0.1).
+authInternalUsers:
+  - user: any
+    pass:
+    ips: []
+    permissions:
+      - action: publish
+      - action: read
+      - action: playback
+      - action: api
+
+paths:
+  escena:
+    source: publisher

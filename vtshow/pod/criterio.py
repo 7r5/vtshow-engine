@@ -1,0 +1,155 @@
+"""El criterio de decisión del hito 2: los umbrales del documento de diseño y el veredicto.
+
+Medidas (con la cocina activa, en 2 h):
+
+    CPU sostenida del pod      ≤ 25 % de la máquina (unos 4 de 16 hilos)
+    fotogramas perdidos        < 0.5 %
+    desfase de audio y video   < 100 ms al final
+    memoria del pod            estable, sin crecer hora tras hora
+
+Además, las condiciones sin las cuales ningún número vale: que se haya medido 2 horas, que el pod no se haya
+reiniciado, que la cocina de verdad estuviera corriendo y que el stream tenga el perfil pedido (1280×720 a 30 fps,
+fotograma clave cada 2 s). Un veredicto tiene tres resultados:
+
+    aprobado        todo se midió y todo pasa
+    no_aprobado     alguna medida no pasa (da igual lo demás): el plan B del documento entra en la conversación
+    no_concluyente  nada falló, pero falta algo para poder aprobar (medición corta, sin prueba de la cocina…)
+
+Nunca se aprueba por falta de datos. Los umbrales son los «propuestos, ajustables tras la primera medición»
+del documento; las definiciones de «sostenida» y «estable» son de la implementación (ver docs/decisiones.md).
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from typing import Any
+
+OK, FALLA, SIN_DATOS = "ok", "falla", "sin_datos"
+APROBADO, NO_APROBADO, NO_CONCLUYENTE = "aprobado", "no_aprobado", "no_concluyente"
+
+
+@dataclass(frozen=True)
+class Umbrales:
+    duracion_min_s: float = 7200.0
+    cpu_max_pct: float = 25.0                 # de la máquina entera
+    cpu_ventana_s: float = 300.0              # «sostenida» = la peor ventana de este largo
+    perdidos_max_pct: float = 0.5
+    desfase_max_ms: float = 100.0
+    memoria_crecimiento_max_pct_h: float = 5.0
+    memoria_calentamiento_s: float = 600.0    # lo que Chromium crece al abrir la escena no cuenta
+    memoria_min_span_s: float = 180.0         # con menos que esto no hay pendiente que valga
+    cpu_calentamiento_s: float = 120.0
+    clave_tolerancia_s: float = 0.15
+    fps_tolerancia: float = 1.5
+    cocina_cpu_min_pct: float = 5.0           # la cocina «activa» usa al menos esto de la máquina…
+    cocina_tiempo_min_pct: float = 50.0       # …durante al menos esta parte de la medición
+
+
+@dataclass
+class Prueba:
+    nombre: str
+    estado: str                    # ok | falla | sin_datos
+    valor: Any
+    limite: str
+    detalle: str
+    clase: str = "medida"          # medida (umbral del documento) | condicion (para que la medida valga)
+
+
+@dataclass
+class Veredicto:
+    resultado: str
+    pruebas: list[Prueba] = field(default_factory=list)
+    razones: list[str] = field(default_factory=list)
+
+    def a_dict(self) -> dict:
+        return {"resultado": self.resultado, "razones": self.razones, "pruebas": [asdict(p) for p in self.pruebas]}
+
+
+def _sin(nombre: str, limite: str, que: str, clase: str = "medida") -> Prueba:
+    return Prueba(nombre, SIN_DATOS, None, limite, f"no hay datos: {que}", clase)
+
+
+def evaluar(r: dict[str, Any], u: Umbrales = Umbrales()) -> Veredicto:
+    """`r` es el resumen que arma `informe.resumir`; aquí solo se compara con los umbrales."""
+    pruebas: list[Prueba] = []
+
+    # ── condiciones ──
+    dur = r.get("duracion_s")
+    pruebas.append(Prueba("duracion", OK if dur is not None and dur >= u.duracion_min_s else FALLA,
+                          None if dur is None else f"{dur / 60:.0f} min",
+                          f"≥ {u.duracion_min_s / 3600:g} h",
+                          "medición completa" if dur is not None and dur >= u.duracion_min_s else
+                          f"solo se midieron {(dur or 0) / 60:.0f} min: es una prueba corta, no la medición del hito",
+                          "condicion"))
+    rein = r.get("reinicios")
+    pruebas.append(_sin("sin_reinicios", "0", "no hay estado del pod", "condicion") if rein is None else
+                   Prueba("sin_reinicios", OK if rein == 0 else FALLA, rein, "0",
+                          "el pod no se reinició" if rein == 0 else
+                          f"el pod o el stream se reiniciaron {rein} vez/veces durante la medición: " + "; ".join(r.get("motivos_reinicio", [])),
+                          "condicion"))
+    cocina = r.get("cocina")
+    if cocina is None:
+        pruebas.append(_sin("cocina_activa", f"≥ {u.cocina_cpu_min_pct:g} % de la máquina, ≥ {u.cocina_tiempo_min_pct:g} % del tiempo",
+                            "falta el registro de la PC (vtshow pod anfitrion): sin él no se sabe si la cocina corría", "condicion"))
+    else:
+        activa = cocina["activa_pct_tiempo"]
+        pruebas.append(Prueba("cocina_activa", OK if activa >= u.cocina_tiempo_min_pct else FALLA, round(activa, 1),
+                              f"≥ {u.cocina_tiempo_min_pct:g} % del tiempo con ≥ {u.cocina_cpu_min_pct:g} % de CPU",
+                              f"la cocina estuvo activa el {activa:.0f} % del tiempo (CPU media {cocina['cpu_media_pct']:.1f} %)",
+                              "condicion"))
+    perfil = r.get("perfil_stream")
+    if perfil is None:
+        pruebas.append(_sin("perfil_del_stream", "1280×720 · 30 fps · clave cada 2 s", "ninguna sonda de ffprobe salió bien", "condicion"))
+    else:
+        pruebas.append(Prueba("perfil_del_stream", OK if not perfil["problemas"] else FALLA, perfil["resumen"],
+                              perfil["esperado"], "el stream tiene el perfil pedido" if not perfil["problemas"] else
+                              "; ".join(perfil["problemas"]), "condicion"))
+
+    # ── medidas ──
+    cpu = r.get("cpu")
+    pruebas.append(_sin("cpu_sostenida", f"≤ {u.cpu_max_pct:g} %", "sin muestras de CPU") if cpu is None else
+                   Prueba("cpu_sostenida", OK if cpu["peor_ventana_pct"] <= u.cpu_max_pct else FALLA, round(cpu["peor_ventana_pct"], 2),
+                          f"≤ {u.cpu_max_pct:g} % de la máquina",
+                          (f"peor ventana de {u.cpu_ventana_s / 60:g} min" if cpu["ventana_completa"] else
+                           f"se midió menos que una ventana de {u.cpu_ventana_s / 60:g} min: vale todo lo medido ({cpu['ventana_s'] / 60:.1f} min)") +
+                          f": {cpu['peor_ventana_pct']:.1f} % ({cpu['peor_ventana_hilos']:.2f} de {cpu['hilos_maquina']:g} hilos); "
+                          f"media {cpu['media_pct']:.1f} %"))
+    fot = r.get("fotogramas")
+    pruebas.append(_sin("fotogramas_perdidos", f"< {u.perdidos_max_pct:g} %", "FFmpeg no entregó su progreso") if fot is None else
+                   Prueba("fotogramas_perdidos", OK if fot["perdidos_pct"] < u.perdidos_max_pct else FALLA, round(fot["perdidos_pct"], 3),
+                          f"< {u.perdidos_max_pct:g} %",
+                          f"{fot['duplicados']} duplicados + {fot['descartados']} descartados de {fot['total']} fotogramas"))
+    des = r.get("desfase")
+    if des is None or des.get("final_ms") is None:
+        pruebas.append(_sin("desfase_audio_video", f"< {u.desfase_max_ms:g} ms",
+                            "no se pudo medir el desfase al final" + (f" ({des['motivo']})" if des and des.get("motivo") else "")))
+    else:
+        inicial = f"al principio {des['inicial_ms']:+.0f} ms" if des.get("inicial_ms") is not None else "sin medida inicial"
+        pruebas.append(Prueba("desfase_audio_video", OK if abs(des["final_ms"]) < u.desfase_max_ms else FALLA, des["final_ms"],
+                              f"< {u.desfase_max_ms:g} ms",
+                              f"al final {des['final_ms']:+.0f} ms ({inicial}; el mayor en toda la medición "
+                              f"{des['maximo_abs_ms']:.0f} ms; resolución ±20 ms)"))
+    mem = r.get("memoria")
+    pruebas.append(_sin("memoria_estable", f"crece ≤ {u.memoria_crecimiento_max_pct_h:g} % por hora", "muestras insuficientes después del calentamiento")
+                   if mem is None else
+                   Prueba("memoria_estable", OK if mem["crecimiento_pct_h"] <= u.memoria_crecimiento_max_pct_h else FALLA,
+                          round(mem["crecimiento_pct_h"], 2), f"≤ {u.memoria_crecimiento_max_pct_h:g} % por hora",
+                          f"{mem['pendiente_mb_h']:+.1f} MB por hora ({mem['crecimiento_pct_h']:+.1f} %); de {mem['inicio_mb']:.0f} a "
+                          f"{mem['fin_mb']:.0f} MB, máximo {mem['max_mb']:.0f} MB"))
+
+    fallas = [p for p in pruebas if p.estado == FALLA and p.clase == "medida"]
+    fallas_cond = [p for p in pruebas if p.estado == FALLA and p.clase == "condicion" and p.nombre not in ("duracion", "cocina_activa")]
+    faltas = [p for p in pruebas if p.estado == SIN_DATOS or (p.estado == FALLA and p.nombre in ("duracion", "cocina_activa"))]
+    v = Veredicto(NO_CONCLUYENTE, pruebas)
+    if fallas:
+        v.resultado = NO_APROBADO
+        v.razones = [f"{p.nombre}: {p.detalle}" for p in fallas]
+    elif fallas_cond:
+        v.resultado = NO_CONCLUYENTE
+        v.razones = [f"{p.nombre}: {p.detalle}" for p in fallas_cond]
+    elif faltas:
+        v.resultado = NO_CONCLUYENTE
+        v.razones = [f"{p.nombre}: {p.detalle}" for p in faltas]
+    else:
+        v.resultado = APROBADO
+        v.razones = ["todas las medidas pasan en una medición completa, con la cocina activa"]
+    return v

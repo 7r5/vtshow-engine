@@ -1,0 +1,47 @@
+# vtshow · pod de stream del hito 2, en la PC (Docker Desktop con WSL 2).
+#
+#   docker compose -f despliegue/pod/compose.yaml up -d --build
+#   docker compose -f despliegue/pod/compose.yaml ps            # el pod tiene que quedar «healthy»
+#   ffplay rtmp://127.0.0.1:1935/escena                         # para verlo (opcional)
+#
+# La medición de 2 horas y los pasos completos están en docs/pod-pc.md.
+#
+# Aquí NO se transmite a Twitch: el pod se niega a arrancar si el destino no es local (VTSHOW_POD_DESTINO).
+# El pod no tiene límite de CPU a propósito: un tope falsearía la medición (se vería «bien» porque lo ahogaron).
+# Los límites de la máquina entera van en .wslconfig (ver wslconfig.ejemplo).
+name: vtshow-pod
+
+services:
+  mediamtx:
+    # Versión fija: es la que se probó. MEDIAMTX_IMAGE permite tomarla de un espejo.
+    image: ${MEDIAMTX_IMAGE:-bluenviron/mediamtx:1.22.1}
+    restart: unless-stopped
+    volumes:
+      - ./mediamtx.yml:/mediamtx.yml:ro
+    ports:
+      # Solo RTMP, solo desde la propia PC (para abrir el stream con ffplay o VLC). La API (9997) no sale de la red de Docker.
+      - "127.0.0.1:${VTSHOW_POD_RTMP_PUERTO:-1935}:1935"
+
+  pod:
+    build:
+      context: ../..
+      dockerfile: despliegue/pod/Dockerfile
+      args:
+        BASE: ${VTSHOW_PYTHON_BASE:-python:3.12-slim-bookworm}
+    image: vtshow-pod:2.0.0a1
+    restart: unless-stopped
+    depends_on:
+      - mediamtx
+    shm_size: "1gb"          # Chromium usa /dev/shm; con los 64 MB de Docker se cae al pintar escenas pesadas
+    environment:
+      VTSHOW_POD_DESTINO: rtmp://mediamtx:1935/escena
+      # Hilos de la PC, para el porcentaje del informe (el criterio es «≤ 25 % de la máquina»). Ajústalo a tu CPU.
+      VTSHOW_POD_HILOS_MAQUINA: ${VTSHOW_POD_HILOS_MAQUINA:-16}
+      # Para sustituir la página de prueba por la del avatar (hito 3), ver docs/pod-pc.md:
+      # VTSHOW_POD_ESCENA_URL: http://127.0.0.1:8772/
+      # VTSHOW_POD_ESCENA_CMD: vtshow avatar --personaje pixela --puerto 8772
+      # Corrige un desfase CONSTANTE de audio medido (+ atrasa el audio, − lo adelanta). Por defecto 0.
+      # VTSHOW_POD_AUDIO_RETARDO_MS: "0"
+    volumes:
+      # Los datos crudos de cada medición (muestras, capturas, informe). Sobreviven al contenedor.
+      - ${VTSHOW_MEDICION_HOST:-./medicion}:/medicion

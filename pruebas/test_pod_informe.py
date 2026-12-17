@@ -1,0 +1,244 @@
+"""De los datos crudos al veredicto: dos horas de un pod falso (reloj falso) en cada situación que importa."""
+import json
+
+import pytest
+
+from pod_comun import FuentesFalsas, correr_simulacion, csv_de_la_pc
+from vtshow import cli
+from vtshow.pod import informe
+from vtshow.pod.criterio import APROBADO, NO_APROBADO, NO_CONCLUYENTE, Umbrales
+from vtshow.reloj import RelojFalso
+
+HORAS = 2.0
+
+
+def evaluar(tmp_path, *, horas=HORAS, cocina=40.0, hilos_maquina=16.0, umbrales=Umbrales(), **kw):
+    """Mide `horas` de un pod falso y evalúa; `cocina` = % de la máquina que usa la cocina (None = sin registro de la PC)."""
+    reloj = correr_simulacion(tmp_path, horas=horas, **kw)
+    t0 = json.loads((tmp_path / "meta.json").read_text())["inicio_epoch_ms"] / 1000
+    csv = None if cocina is None else csv_de_la_pc(tmp_path / "anfitrion.csv", t0, horas=horas, cocina_pct=cocina)
+    return informe.generar(tmp_path, hilos_maquina=hilos_maquina, umbrales=umbrales, cocina_csv=csv)
+
+
+def prueba(v, nombre):
+    return next(p for p in v.pruebas if p.nombre == nombre)
+
+
+def test_dos_horas_sanas_con_la_cocina_activa_se_aprueban(tmp_path):
+    r, v = evaluar(tmp_path)
+    assert v.resultado == APROBADO, v.razones
+    assert r["duracion_s"] == pytest.approx(7200, abs=20)
+    assert r["cpu"]["peor_ventana_hilos"] == pytest.approx(3.0, abs=0.05)             # lo que pusimos, sin la medición misma
+    assert r["fotogramas"]["perdidos_pct"] == 0.0 and r["reinicios"] == 0
+    assert r["desfase"]["final_ms"] == -20.0 and r["memoria"]["crecimiento_pct_h"] == pytest.approx(0.0, abs=0.01)
+    assert (tmp_path / "informe.json").exists() and "APROBADO" in (tmp_path / "informe.md").read_text()
+
+
+def test_un_pico_corto_no_es_cpu_sostenida_pero_uno_largo_si(tmp_path):
+    pico = lambda dur: (lambda t: 12.0 if 3000 <= t < 3000 + dur else 3.0)           # 12 hilos = 75 % de la máquina
+    _, v = evaluar(tmp_path / "corto", hilos=pico(20))
+    assert v.resultado == APROBADO, "20 s de pico en una ventana de 5 min promedian poco"
+    _, v = evaluar(tmp_path / "largo", hilos=pico(300))
+    assert v.resultado == NO_APROBADO and prueba(v, "cpu_sostenida").estado == "falla"
+
+
+def test_la_media_de_dos_horas_no_esconde_un_tramo_malo(tmp_path):
+    """Una hora a 7 hilos (44 %) y otra a 1 (6 %): la media es 25 % pero la peor ventana pasa."""
+    r, v = evaluar(tmp_path, hilos=lambda t: 7.0 if t < 3600 else 1.0)
+    assert r["cpu"]["media_pct"] < 26 and r["cpu"]["peor_ventana_pct"] > 40
+    assert v.resultado == NO_APROBADO
+
+
+def test_el_porcentaje_es_de_la_maquina_que_se_diga(tmp_path):
+    _, v = evaluar(tmp_path / "a", hilos=lambda t: 3.0, hilos_maquina=16.0)
+    assert prueba(v, "cpu_sostenida").valor == pytest.approx(18.75, abs=0.5)
+    _, v = evaluar(tmp_path / "b", hilos=lambda t: 3.0, hilos_maquina=8.0)
+    assert prueba(v, "cpu_sostenida").valor == pytest.approx(37.5, abs=0.5) and v.resultado == NO_APROBADO
+
+
+def test_la_cpu_de_la_propia_medicion_no_se_le_carga_al_pod(tmp_path):
+    r, _ = evaluar(tmp_path, hilos=lambda t: 0.0)
+    assert r["cpu"]["peor_ventana_hilos"] < 0.01
+
+
+def test_una_fuga_de_memoria_no_se_aprueba(tmp_path):
+    _, v = evaluar(tmp_path, mem_mb=lambda t: 1500 + 150 * t / 3600)                 # 10 % por hora
+    assert v.resultado == NO_APROBADO and prueba(v, "memoria_estable").estado == "falla"
+
+
+def test_lo_que_crece_al_calentar_no_es_una_fuga(tmp_path):
+    _, v = evaluar(tmp_path, mem_mb=lambda t: 800 + 700 * min(t / 500, 1.0))
+    assert v.resultado == APROBADO
+
+
+def test_una_subida_lenta_dentro_de_lo_aceptable_pasa(tmp_path):
+    _, v = evaluar(tmp_path, mem_mb=lambda t: 1500 + 45 * t / 3600)                  # 3 % por hora
+    assert v.resultado == APROBADO
+
+
+def test_los_fotogramas_perdidos_al_filo(tmp_path):
+    _, v = evaluar(tmp_path / "bien", dup_por_s=0.09, drop_por_s=0.0)                # 0.3 %
+    assert prueba(v, "fotogramas_perdidos").estado == "ok"
+    _, v = evaluar(tmp_path / "mal", dup_por_s=0.1, drop_por_s=0.1)                  # 0.67 %
+    assert v.resultado == NO_APROBADO and prueba(v, "fotogramas_perdidos").estado == "falla"
+
+
+def test_el_audio_que_se_va_atrasando_se_nota_al_final(tmp_path):
+    _, v = evaluar(tmp_path, desfase=lambda t: -20 + t * 0.05)                       # +340 ms a las 2 h
+    assert v.resultado == NO_APROBADO
+    d = prueba(v, "desfase_audio_video")
+    assert d.estado == "falla" and d.valor > 100
+
+
+def test_un_desfase_grande_que_se_corrige_solo_se_reporta_pero_vale_el_final(tmp_path):
+    r, v = evaluar(tmp_path, desfase=lambda t: 250.0 if t < 3600 else 10.0)
+    assert v.resultado == APROBADO and r["desfase"]["maximo_abs_ms"] == 250.0
+
+
+def test_un_reinicio_a_media_medicion_no_deja_aprobar(tmp_path):
+    r, v = evaluar(tmp_path, reinicios_en=(3600.0,))
+    assert r["reinicios"] >= 1 and v.resultado == NO_CONCLUYENTE
+    assert prueba(v, "sin_reinicios").estado == "falla"
+    assert r["fotogramas"]["perdidos_pct"] == 0.0, "el contador que vuelve a cero no es un fotograma perdido"
+
+
+def test_un_reinicio_mas_una_medida_mala_es_no_aprobado(tmp_path):
+    _, v = evaluar(tmp_path, reinicios_en=(3600.0,), hilos=lambda t: 6.0)
+    assert v.resultado == NO_APROBADO
+
+
+def test_una_prueba_corta_no_es_la_medicion_del_hito(tmp_path):
+    r, v = evaluar(tmp_path, horas=0.5)
+    assert v.resultado == NO_CONCLUYENTE and prueba(v, "duracion").estado == "falla"
+    assert all(prueba(v, n).estado == "ok" for n in ("cpu_sostenida", "fotogramas_perdidos", "desfase_audio_video", "memoria_estable"))
+
+
+def test_sin_el_registro_de_la_pc_no_se_sabe_si_la_cocina_corria(tmp_path):
+    _, v = evaluar(tmp_path, cocina=None)
+    assert v.resultado == NO_CONCLUYENTE and prueba(v, "cocina_activa").estado == "sin_datos"
+
+
+def test_la_cocina_parada_no_cuenta_como_cocina_activa(tmp_path):
+    _, v = evaluar(tmp_path, cocina=0.5)
+    assert v.resultado == NO_CONCLUYENTE and prueba(v, "cocina_activa").estado == "falla"
+
+
+def test_el_registro_de_la_pc_de_otra_hora_no_cuenta(tmp_path):
+    reloj = correr_simulacion(tmp_path, horas=HORAS)
+    csv = csv_de_la_pc(tmp_path / "otro.csv", 1_000_000.0, horas=HORAS)
+    _, v = informe.generar(tmp_path, cocina_csv=csv)
+    assert prueba(v, "cocina_activa").estado == "sin_datos"
+
+
+def test_un_stream_con_otro_perfil_no_se_aprueba(tmp_path):
+    malo = {"ok": True, "video": {"codec": "h264", "perfil": "High", "ancho": 1920, "alto": 1080, "fps": 30.0},
+            "audio": {"codec": "aac", "frecuencia": 48000, "canales": 2}, "claves_s": [2.0, 2.0]}
+    _, v = evaluar(tmp_path / "tam", sonda=lambda t: malo)
+    assert v.resultado == NO_CONCLUYENTE and "1280×720" in prueba(v, "perfil_del_stream").detalle
+    _, v = evaluar(tmp_path / "clave", sonda=lambda t: {**malo, "video": {**malo["video"], "ancho": 1280, "alto": 720}, "claves_s": [2.0, 4.0, 2.0]})
+    assert v.resultado == NO_CONCLUYENTE and "fotogramas clave" in prueba(v, "perfil_del_stream").detalle
+    _, v = evaluar(tmp_path / "fps", sonda=lambda t: {**malo, "video": {**malo["video"], "ancho": 1280, "alto": 720, "fps": 24.0}})
+    assert "fps" in prueba(v, "perfil_del_stream").detalle
+
+
+def test_una_sonda_que_falla_de_vez_en_cuando_se_nota(tmp_path):
+    bueno = FuentesFalsas(RelojFalso()).sonda()
+    _, v = evaluar(tmp_path, sonda=lambda t: {"ok": False, "error": "timeout"} if 3000 < t < 3400 else bueno)
+    assert v.resultado == NO_CONCLUYENTE and "fallaron" in prueba(v, "perfil_del_stream").detalle
+
+
+def test_todas_las_sondas_fallando_no_se_aprueba(tmp_path):
+    _, v = evaluar(tmp_path, sonda=lambda t: {"ok": False, "error": "x"})
+    assert v.resultado == NO_CONCLUYENTE and prueba(v, "perfil_del_stream").estado == "sin_datos"
+
+
+def test_sin_desfase_al_final_no_se_aprueba(tmp_path):
+    _, v = evaluar(tmp_path, desfase=lambda t: None if t > 7000 else -20.0)
+    assert v.resultado == NO_CONCLUYENTE and prueba(v, "desfase_audio_video").estado == "sin_datos"
+
+
+def test_una_escena_congelada_se_avisa_en_el_informe(tmp_path):
+    r, _ = evaluar(tmp_path, congelado=True)
+    assert r["capturas"]["identicas_seguidas"] >= 100
+    assert "pudo congelarse" in (tmp_path / "informe.md").read_text()
+
+
+def test_el_informe_dice_que_sigue_en_cada_caso(tmp_path):
+    _, v = evaluar(tmp_path / "ok")
+    assert "hito 3" in (tmp_path / "ok" / "informe.md").read_text()
+    _, v = evaluar(tmp_path / "mal", hilos=lambda t: 8.0)
+    md = (tmp_path / "mal" / "informe.md").read_text()
+    assert "plan B" in md and "obs_ws" in md
+    _, v = evaluar(tmp_path / "corto", horas=0.5)
+    assert "Todavía no" in (tmp_path / "corto" / "informe.md").read_text()
+
+
+def test_el_informe_reparte_la_cpu_por_programa(tmp_path):
+    r, _ = evaluar(tmp_path)
+    assert r["por_programa"]["chromium"]["cpu_hilos"] == pytest.approx(2.0, abs=0.05)
+    assert r["por_programa"]["ffmpeg"]["cpu_hilos"] == pytest.approx(1.0, abs=0.05)
+    assert "| chromium |" in (tmp_path / "informe.md").read_text()
+
+
+def test_el_informe_se_puede_recalcular_con_otros_umbrales_sin_volver_a_medir(tmp_path):
+    evaluar(tmp_path, hilos=lambda t: 5.0)                                            # 31 %: no pasa con 25
+    _, v = informe.generar(tmp_path, umbrales=Umbrales(cpu_max_pct=35.0),
+                           cocina_csv=tmp_path / "anfitrion.csv")
+    assert v.resultado == APROBADO
+
+
+def test_una_linea_cortada_por_un_apagon_no_invalida_lo_demas(tmp_path):
+    correr_simulacion(tmp_path, horas=HORAS)
+    with open(tmp_path / "muestras.jsonl", "a") as f:
+        f.write('{"epoch_ms": 17660000')
+    r = informe.resumir(tmp_path)
+    assert r["muestras"] >= 720 and r["duracion_s"] == pytest.approx(7200, abs=20)
+
+
+def test_una_carpeta_vacia_no_se_aprueba(tmp_path):
+    _, v = informe.generar(tmp_path)
+    assert v.resultado == NO_CONCLUYENTE
+
+
+# ── el comando ───────────────────────────────────────────────────────
+
+def test_el_comando_informe_sale_con_el_codigo_del_veredicto(tmp_path, capsys):
+    ok, mal, corto = tmp_path / "ok", tmp_path / "mal", tmp_path / "corto"
+    for carpeta, kw in ((ok, {}), (mal, {"hilos": lambda t: 8.0}), (corto, {"horas": 0.5})):
+        horas = kw.pop("horas", HORAS)
+        correr_simulacion(carpeta, horas=horas, **kw)
+        t0 = json.loads((carpeta / "meta.json").read_text())["inicio_epoch_ms"] / 1000
+        csv_de_la_pc(carpeta / "pc.csv", t0, horas=horas)
+    assert cli.main(["pod", "informe", str(ok), "--cocina", str(ok / "pc.csv")]) == 0
+    assert cli.main(["pod", "informe", str(mal), "--cocina", str(mal / "pc.csv")]) == 1
+    assert cli.main(["pod", "informe", str(corto), "--cocina", str(corto / "pc.csv")]) == 2
+    assert "VEREDICTO: NO APROBADO" in capsys.readouterr().out
+    # los umbrales se ajustan desde la línea de comandos
+    assert cli.main(["pod", "informe", str(mal), "--cocina", str(mal / "pc.csv"), "--cpu-max", "60"]) == 0
+
+
+# ── piezas de la estadística ────────────────────────────────────────
+
+def test_la_pendiente_es_de_minimos_cuadrados():
+    assert informe.pendiente([0, 1, 2, 3], [1, 3, 5, 7]) == pytest.approx(2.0)
+    assert informe.pendiente([1, 1, 1], [1, 2, 3]) == 0.0
+    assert informe.pendiente([0, 1, 2, 3, 4], [5, 5, 5, 5, 5]) == 0.0
+
+
+def intervalos(valores, paso=10.0):
+    """Hilos por intervalo de `paso` s → (inicio, fin, µs de CPU)."""
+    return [(i * paso, (i + 1) * paso, v * paso * 1e6) for i, v in enumerate(valores)]
+
+
+def test_la_peor_ventana_es_la_de_mas_cpu():
+    iv = intervalos([1.0] * 30 + [5.0] * 30 + [1.0] * 30)                       # 900 s, un tramo de 300 s a 5 hilos
+    hilos, largo = informe.peor_ventana(iv, 300.0)
+    assert hilos == pytest.approx(5.0, abs=0.01) and largo == 300.0
+    hilos, _ = informe.peor_ventana(intervalos([1.0] * 30 + [5.0] * 15 + [1.0] * 30), 300.0)
+    assert hilos == pytest.approx(3.0, abs=0.01)                                # 150 s a 5 y 150 s a 1
+
+
+def test_si_se_midio_menos_que_una_ventana_vale_todo_lo_medido():
+    hilos, largo = informe.peor_ventana(intervalos([2.0] * 10), 300.0)
+    assert hilos == pytest.approx(2.0) and largo == pytest.approx(100.0)
+    assert informe.peor_ventana([], 300.0) is None

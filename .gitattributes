@@ -1,0 +1,3 @@
+# Lo que corre dentro de un contenedor Linux no puede traer CRLF (Git en Windows lo agrega con autocrlf).
+despliegue/pod/** text eol=lf
+vtshow/pod/** text eol=lf
