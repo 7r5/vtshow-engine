@@ -43,6 +43,22 @@ revisa `VTSHOW_PERSONAJES_HOST` antes que nada. Para actualizar al personaje: `g
 6. **Publicar** con tu cloudflared actual (recomendado, ver abajo).
 7. **Probar por fuera**: `curl -i https://<host>/mcp` debe dar 401 (no 404 ni 502). Luego registra el conector en Muse con `https://<host>/mcp` y el token.
 
+## Actualizar el Núcleo: la PC y el NAS van juntos
+
+Para actualizar: `git pull` en el NAS y el mismo `up -d --build` del paso 3 (las migraciones de las bases corren al
+arrancar). El adaptador de la cocina (PC) y el Núcleo (NAS) se actualizan a la par. El Núcleo anterior al adaptador
+(antes del PR 4, 2026-12-16 17:27 hora de México) contestaba `cocina/tomar` con la fila cruda, **sin los datos de la
+canción**; el adaptador de hoy lo reconoce, **se detiene** con «el Núcleo es de una versión anterior…» y deja el trabajo
+tomado sin cerrarlo, así que ningún pedido queda fallido. (Con el adaptador anterior, cada trabajo se cerraba como
+fallido en un segundo: el 2026-12-16 se perdieron así 14 pedidos.)
+
+**Reponer lo que quedó tomado** (el adaptador se detuvo): actualiza el Núcleo. El trabajo vence solo y queda `atorada`
+(alarma crítica); en Muse, `destrabar_cocina` con `reintentar` lo regresa a la fila y la cocina lo toma.
+
+**Reponer lo que ya se cerró como fallido** (canción `fallida`, pedido todavía «en_produccion»): pide cada una otra vez
+con `pedir_cancion` (el mismo título, artista y link si lo había). Las filas viejas quedan sin uso; lo único visible es
+que salen como «seguía en la cocina» en el resumen del próximo cierre de stream.
+
 ## El Cerebro: OpenAI o Meta (opcional, después de probar el resto)
 
 No arranca con el `up` normal: cada uno lleva su propio perfil de compose, y sin key no hace nada (el show sigue con las
