@@ -4,9 +4,16 @@ name: pod
 # la imagen real, el pod entero con Chromium y FFmpeg de verdad contra MediaMTX, una medición corta de punta a punta
 # y las negativas (Twitch no arranca; si FFmpeg muere, el pod cae). La medición de 2 horas NO se hace aquí: es
 # de la PC del manager, con la cocina trabajando (docs/pod-pc.md).
+# Un push a una rama con PR abierto dispararía lo mismo dos veces: aquí solo main corre por push y los PR corren por pull_request.
 on:
   push:
+    branches: [main]
   pull_request:
+
+# Una corrida por rama: si llega otro commit al PR, la anterior se cancela. En main nunca se cancela (cada mezcla tiene su veredicto).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   pruebas:
