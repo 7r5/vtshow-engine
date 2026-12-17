@@ -27,14 +27,16 @@ class Backend(Protocol):
     def alarma(self, severidad: str, mensaje: str, clave: str | None = None) -> None: ...
     def resolver_alarma(self, clave: str) -> None: ...
     def latido(self, detalle: str) -> None: ...
+    def precalentar_voz(self, textos: list[str]) -> dict | None: ...
 
 
 class BackendLocal:
     """El Núcleo en el mismo proceso: así corre la simulación con las mismas reglas que en producción."""
 
-    def __init__(self, p: NucleoPersonaje, cerebro=None):
+    def __init__(self, p: NucleoPersonaje, cerebro=None, voz=None):
         self.p = p
         self.cerebro = cerebro                  # un perfil distinto al que está en uso (para probar el otro LLM)
+        self.voz = voz                          # el servicio de voz de este proceso, si lo hay (simulación con --voz)
 
     def config(self) -> dict:
         return (self.cerebro or self.p.paquete.cerebro).model_dump(mode="json")
@@ -69,6 +71,12 @@ class BackendLocal:
 
     def latido(self, detalle: str) -> None:
         self.p.salud.latido("cerebro", detalle)
+
+    def precalentar_voz(self, textos: list[str]) -> dict | None:
+        """None = aquí no hay voz que precalentar (la simulación sin `--voz`)."""
+        if self.voz is None:
+            return None
+        return {"sintetizadas": self.voz.precalentar([(t, None, None) for t in textos]), "omitidas": 0}
 
 
 class BackendHttp:
@@ -124,6 +132,11 @@ class BackendHttp:
 
     def latido(self, detalle: str) -> None:
         self._llamar("POST", "/latido", json={"componente": "cerebro", "detalle": detalle[:200]})
+
+    def precalentar_voz(self, textos: list[str]) -> dict | None:
+        """Le pide a la voz del Núcleo que deje listo el audio de estas líneas (sin filtro: lo que cuesta es la voz
+        limpia; el filtro se aplica después, gratis). Regresa {"sintetizadas": n, "omitidas": n}."""
+        return self._llamar("POST", "/voz/precalentar", json={"lineas": [{"texto": t} for t in textos]})
 
 
 __all__ = ["Backend", "BackendLocal", "BackendHttp", "Rechazado"]

@@ -136,7 +136,7 @@ def test_precalentar_deja_listas_las_lineas(api):
     app.state.voces["pixela"] = ServicioVoz(voz, app.state.nucleo.datos / "voz" / "pixela")
     r = cliente.post(f"{RUTA}/precalentar", headers=h(t["conductor"]), json={"lineas": [
         {"texto": "Hola a todos"}, {"texto": "Hola a todos", "filtro": "grave_eco", "filtro_parametros": SONIDERA}]})
-    assert r.json() == {"sintetizadas": 1}
+    assert r.json() == {"sintetizadas": 1, "omitidas": 0}
     assert pedir(cliente, t["conductor"], "Hola a todos").headers["x-vtshow-cache"] == "acierto"
     assert cliente.post(f"{RUTA}/precalentar", headers=h(t["conductor"]), json={"lineas": []}).status_code == 422
 

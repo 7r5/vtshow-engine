@@ -504,9 +504,34 @@ Hito 3, la voz: ElevenLabs con caché, y una voz local para probar sin keys. Có
 8. **Espacios dentro del nombre.** La tabla vieja aceptaba «7 r 5» y «nube canal» con cualquier separador; aquí solo
    cuentan las formas escritas en la tabla.
 
-**Falta (no es de este hito):** que el Cerebro llame a `voz/precalentar` al aceptar una redacción para que el audio
-ya esté cuando la voz llegue a la línea (hoy se sintetiza al reproducir, ~1 s con flash); la bocina del pod
-(PulseAudio) cuando exista el hito 2: `VozReal` ya le pide el audio al Núcleo con `ClienteVoz`; solo falta su `Reproductor`.
+**Falta (no es de este hito):** la bocina del pod (PulseAudio) cuando exista el hito 2: `VozReal` ya le pide el audio al
+Núcleo con `ClienteVoz`; solo falta su `Reproductor`. (Que el Cerebro precaliente la voz ya está hecho: ver «Precalentar
+la voz desde el Cerebro».)
+
+## Precalentar la voz desde el Cerebro (2026-12-17)
+
+Pedido: que el personaje conteste más rápido y gaste menos. Hoy el audio se sintetiza cuando el Conductor llega a la línea
+(ElevenLabs, medio segundo o más con la caché vacía). Ahora el Cerebro, al aceptarle el Núcleo una línea, le pide a la voz
+`voz/precalentar` y el audio ya está en la caché cuando se necesita. Código en `vtshow/cerebro/precalentar.py`,
+`vtshow/api/voz.py` y los ganchos de `trabajador.py`.
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| Qué se precalienta | Cada línea aceptada: la de un turno (`proponer`) y la de una redacción (`redactar`). Nunca lo rechazado, nunca un «callar», nunca la respuesta por texto mientras canta | Solo se adelanta lo que sí se va a decir; una rechazada o un mensaje al chat no llegan a la voz |
+| Con qué filtro | Ninguno: se pide el texto solo, que es la voz «limpia» (lo único que cuesta créditos). El filtro (sonidera, eco…) se aplica después en el Núcleo, gratis, y lo decide el Núcleo (puede degradarlo si hubo otro hace poco) | El Cerebro no puede saber el filtro exacto sin copiar reglas del Núcleo y, si se equivocara, se pagaría una voz que nadie usa. Probado: una línea con `grave_eco` llega «desde caché» sin llamar otra vez al proveedor |
+| El mismo texto | Se pide letra por letra el mismo texto que el Núcleo aceptó (con los espacios normalizados, como hace la voz). La clave de la caché sale de ese texto ya con pronunciaciones | Si el texto cambiara una coma se pagaría la voz dos veces. La simulación lo comprueba: una línea precalentada nunca se sintetiza otra vez al decirla |
+| No bloquea | En el servicio real, un hilo propio con una cola de 8: `pedir` solo encola. Si la voz tarda y la cola se llena, lo que sobra se descarta (esa línea se sintetiza al decirla, como antes) | Una redacción espera a la voz con una gracia de segundos (`improvisar.gracia_s`): precalentar no puede ser lo que la haga llegar tarde. En simulación y pruebas pide en el momento, para que sea determinista |
+| No tumba | Todo error (voz caída, Núcleo sin responder, error mío) se traduce a un resultado y se cuenta en las métricas (`voz_*`); nada sube al trabajador. Ni siquiera una alarma que no llega | La línea ya está entregada cuando se pide precalentarla: lo peor que puede pasar es el comportamiento de antes |
+| Topes propios | En `cerebro.yaml`, sección `voz`: 120 líneas y 7 500 letras por hora (ventana corrida), cola de 8. Cuentan lo que se pidió, aunque la petición falle (pudo gastar). Lo descartado por cola llena no cuenta | Una línea aceptada que nunca se dice es lo único que puede costar de más, y la simulación de 2 h (230 líneas/h, un estrés) los topa a mitad de camino sin una sola falla. Para el personaje (~6 075 créditos/h según el paquete de voz; unas 75 líneas/h si cada una ronda 80 letras) los topes dejan ~25 % de margen. **Son supuestos: confirmar con el consumo real** |
+| Corta-circuito | 3 fallas seguidas: se deja de pedir 2 min (hasta 30, creciendo), con alarma `aviso` «cerebro-voz-precalentar» al manager; al volver a salir bien se cierra. Lo que ya esperaba en la cola no se pide si el circuito se abrió mientras tanto. Una línea que la voz rechaza (sin letras) no cuenta como falla | Es el mismo patrón del corta-circuito del LLM; no insistir contra un ElevenLabs caído |
+| Tope duro en el Núcleo | `voz/precalentar` con el alcance nuevo `voz_precalentar` (no con `voz`) tiene un tope duro de letras por hora, `voz.precalentar_max_caracteres_hora` en `personaje.yaml` (15 000 por defecto, el doble del de arriba). Lo que pasa del tope no se sintetiza: la respuesta dice `omitidas` y hay una alarma `aviso` `voz_tope_precalentar`; esas líneas se sintetizan al decirlas. El Conductor no tiene tope | Los topes del lado del Cerebro protegen de un Cerebro con un error; este protege de un token del Cerebro comprometido o de dos Cerebros: el dinero se cuida donde se gasta. En memoria (reiniciar el Núcleo lo borra) |
+| Alcance mínimo | El cliente `cerebro` gana `voz_precalentar`: solo `POST voz/precalentar`. No pide audio (`voz/audio`) ni ve el estado de la voz. `voz` sigue siendo del Conductor | Precalentar no necesita leer audio; un token del Cerebro no debe poder hacerlo |
+| Tokens viejos | Los tokens guardan sus alcances al crearse: uno del Cerebro anterior a esto NO gana el alcance. Recibe 403; el Cerebro lo avisa una vez (alarma `info`), deja de intentar y todo sigue como antes. Se activa creando un token nuevo (`docs/despliegue-nas.md`) | No ampliar en silencio lo que un token puede hacer |
+| Apagarlo | `voz: {activo: false}` en `cerebro.yaml` | Un interruptor, sin tocar código |
+
+**No verificado (requiere el servicio real):** el tiempo que gana con ElevenLabs de verdad y cuánto del precalentado
+llega a decirse (`voz_hecha` contra lo dicho). Se mira en las métricas del Cerebro y en las alarmas del Núcleo tras el
+primer stream.
 
 ## Decisiones del manager del 2026-12-16 (respuestas a las preguntas abiertas)
 

@@ -73,11 +73,15 @@ frases de respaldo). No publica puertos: solo habla con el `nucleo` y con su pro
    docker compose -f despliegue/compose.yaml run --rm -it nucleo vtshow cerebro llave --proveedor meta    # Meta
    ```
    La de Meta se crea en dev.meta.ai → API keys (se muestra una sola vez; empieza con `LLM_`).
-2. **Su token** (alcance «cerebro» solamente; se muestra una vez). Ponlo en `despliegue/.env` como `VTSHOW_TOKEN_CEREBRO`, junto con `VTSHOW_PERSONAJE`:
+2. **Su token** (alcances «cerebro» y «voz_precalentar»: solo esa ruta de la voz; se muestra una vez). Ponlo en `despliegue/.env` como `VTSHOW_TOKEN_CEREBRO`, junto con `VTSHOW_PERSONAJE`:
    ```bash
    docker compose -f despliegue/compose.yaml exec nucleo vtshow token nuevo --cliente cerebro --personaje <slug>
    docker compose -f despliegue/compose.yaml restart nucleo
    ```
+   **Si ya tenías un token del Cerebro** de antes de que existiera «voz_precalentar»: sigue sirviendo para todo lo demás, pero
+   no precalienta la voz (recibe 403; el Cerebro lo dice con una alarma `info` «cerebro-voz-precalentar-permiso» y deja de
+   intentar, y la voz suena igual, sintetizada al decirla). Para activarlo, crea uno nuevo con el comando de arriba,
+   cámbialo en `.env` y reinicia el Cerebro (`up -d` del perfil que uses). El viejo se puede borrar de `tokens.yaml`.
 3. **La prueba con la key real** (centavos; una llamada, o dos con `--completo` para ver la caché). Prueba un perfil sin
    cambiar el que está en uso, o los dos y compara:
    ```bash
