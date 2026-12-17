@@ -90,6 +90,13 @@ class Muestreador:
                 "mem_total": ps.virtual_memory().percent}
 
 
+def hace_falta_encabezado(ruta: Path) -> bool:
+    """Un archivo que no existe, o que existe pero está vacío (alguien lo creó antes, p. ej. con `New-Item`), sin encabezado
+    no lo puede leer el informe: la primera fila de datos se tomaría por los nombres de las columnas."""
+    ruta = Path(ruta)
+    return not ruta.exists() or ruta.stat().st_size == 0
+
+
 def registrar(salida: Path, cocina_patron: str, wsl_patron: str = "vmmem", cada_s: float = 10.0,
               duracion_s: float | None = None, psutil=None, dormir: Callable[[float], None] = time.sleep,
               detener: Callable[[], bool] = lambda: False, ahora: Callable[[], float] = time.time) -> int:
@@ -99,7 +106,7 @@ def registrar(salida: Path, cocina_patron: str, wsl_patron: str = "vmmem", cada_
         except ImportError:
             raise SystemExit("falta psutil: pip install psutil") from None
     m = Muestreador(psutil, cocina_patron, wsl_patron, ahora)
-    nuevo = not Path(salida).exists()
+    nuevo = hace_falta_encabezado(salida)
     n, inicio = 0, ahora()
     with open(salida, "a", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=CAMPOS)
