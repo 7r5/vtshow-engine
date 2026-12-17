@@ -38,6 +38,14 @@ falsos. No toca el sistema que hoy transmite.
 | Canta con letra en pantalla, caras por género cada 14 s y balanceo al BPM; la voz guía nunca sale al aire; la canción nunca vuelve a empezar; cierra con la cara feliz verificada | `canto.py` + paso `cantar` del Conductor | `test_canto.py`, mutaciones, simulación |
 | Mientras canta, el chat se contesta por texto y no se repite en voz | `cerebro.responder_por_texto()` | `test_canto.py` |
 | Al avatar solo le llegan estados reales del modelo | `avatar.yaml` (`estado_de`) | `test_biblia.py`, `test_arte.py` |
+| El avatar web dibuja exactamente las capas del modelo (`avatar_capas.json`), con la boca cerrada o abierta según la voz; si falta una imagen se queda la cara anterior y se reporta | `avatar/web/motor.js` + `avatar.js` | `motor.test.mjs`, `test_avatar_navegador.py` (los 40 estados, píxel por píxel) |
+| La boca sigue la envolvente que la cocina mide una sola vez, leída con el cursor de la propia mezcla: no hay segunda reproducción, ni latencia aparte, ni offset fijo que compensar. La guía ni se baja | `motor.js` (`nivelDeEnvolvente`) + `avatar.js` | `motor.test.mjs`, `test_avatar_navegador.py`, simulación |
+| Sin envolvente (respaldo), la voz guía solo mueve la boca: se baja, se verifica su SHA-256, se reduce a un volumen y se descarta; ningún cable la lleva a la salida | `avatar.js` (`conectarAlAire`) | `test_avatar_navegador.py`, mutaciones |
+| Una mezcla o una voz con otro SHA-256, un plan con rutas raras o una duración que no cuadra no suenan | `bajarAudio` + `validarPlan` | `test_avatar_navegador.py`, `motor.test.mjs` |
+| La página no repite una canción que ya empezó (ni con reintentos del Conductor, ni tras cerrarla) y cortar o cerrar corta el audio de verdad | `cantadas` + `detener` + `cerrarCanto` | `test_avatar_navegador.py`, `test_avatar_conductor.py` |
+| Si el navegador no deja sonar, el avatar no finge que canta: lo reporta y el paso `cantar` falla | `audioListo()` | `test_avatar_navegador.py`, `test_avatar_conductor.py` |
+| Una canción de 3-4 min, cuadro a cuadro: una cara cada 14 s sin repetirse, letra entera y en orden, vaivenes al BPM de cada tramo sin saltos, nunca fuera del cuadro ni sin imagen, quieto al terminar | `motor.js` | `test_avatar_simulacion.py` (5 géneros) |
+| Cada regla del avatar se rompió a propósito: 124 mutaciones del motor, 25 de la página en Chromium y 12 de la simulación; ninguna sobrevive | — | `test_avatar_mutaciones.py`, `test_avatar_simulacion.py` (`pytest -m mutacion`) |
 | Una cocina que deja de latir queda atorada: nadie más cocina hasta que el manager decida | índice único + `cocina_recuperar()` | `test_programador_y_cocina.py` |
 | Una canción cocinada no está entregada hasta que existan, en la PC, dos copias de la mezcla con el mismo SHA-256 (y la voz guía con el suyo) | `cocina/entrega.py` + el adaptador reporta solo después de verificar | `test_cocina_letra_y_entrega.py`, `test_cocina_adaptador.py` (copia corrompida a propósito) |
 | La cocina de la PC es una sola: candado del sistema + ningún proceso de cocina vivo; si no puede verificarlo, no toma nada | `cocina/pc.py` | `test_cocina_adaptador.py`, `test_cocina_pc.py` |
@@ -80,6 +88,8 @@ vtshow/            el motor (genérico, sin nombres de personaje)
   recetas/         intérprete de recetas Markdown → pasos (lo improvisado, con su respaldo)
   conductor/       consumidor de referencia + clientes local y HTTP
   adaptadores/     falsos (OBS, voz, avatar, LLM y un OpenAI y un Meta que exigen el contrato de su API); los reales llegan en hitos 2–5
+  avatar/          el avatar web: web/ (motor.js puro, avatar.js, index.html), servidor FastAPI,
+                   AvatarWeb (adaptador del puerto Escena/Avatar) y la revisión del arte
   cerebro/         el servicio del Cerebro (OpenAI o Meta): prompt, un cliente por proveedor, presupuesto, corta-circuito,
                    secretos. Habla solo con la API del Núcleo (token «cerebro») y con su proveedor; no abre ninguna base
   arte/            lee modelos de PNGTuber Remix y saca sus capas (sin binarios en el repo)
@@ -92,7 +102,8 @@ personajes/
   _plantilla/      base para una VTuber nueva
   pixela/            personaje.yaml, biblia/, frases, límites, escenas, avatar, chat, recetas/
 despliegue/        Dockerfile, compose.yaml para el NAS
-pruebas/           invariantes, fila, caos, saludos, privacidad, comandos, API, aceptación
+pruebas/           invariantes, fila, caos, saludos, privacidad, comandos, API, aceptación;
+                   avatar/ (Node: motor y simulación de una canción completa)
 datos/             (fuera del repo) anfitrion.db, personajes/<slug>/nucleo.db, secretos/, arte/
 ```
 
@@ -113,6 +124,7 @@ vtshow cocina probar --config cocina-pc.yaml --titulo "…"   # cocina UNA canci
 vtshow cocina servir --config cocina-pc.yaml            # toma trabajos de la API y los cocina, uno a la vez
 vtshow arte extraer Modelo.pngRemix --personaje <slug>   # capas del avatar a datos/, SHA-256 al repo
 vtshow arte verificar --personaje <slug>                 # que datos/ tenga exactamente esas capas
+vtshow avatar --personaje <slug>         # el avatar web en http://127.0.0.1:8772 (hay que extraer el arte antes)
 vtshow voz estado                        # qué voz suena y por qué (real o de pruebas)
 vtshow voz decir "Hola" --emocion sonidera   # dice una frase aquí mismo (--local: sin gastar créditos)
 vtshow voz probar                        # una frase normal, una larga y una por cada filtro de voz
@@ -248,6 +260,36 @@ vtshow voz medir a.wav b.mp3                # pico y «RMS de la voz» de cada a
 así que reajustarlos no gasta créditos. `grave_eco` es la voz sonidera aprobada; `aguda` y `robotico` son los
 de la sorpresa y la cibernética. Un nombre de filtro o de parámetro que no existe es un error de `vtshow validar`.
 
+## El avatar web
+
+`vtshow avatar --personaje pixela` sirve la página del avatar (fondo transparente, para una fuente de navegador
+de OBS o el Chromium del pod) y recibe sus órdenes. Dibuja cada estado con las capas de `avatar_capas.json`
+(las que saca `vtshow arte extraer`; los PNG no están en el repo) y se mueve solo: respira, la boca sigue a la voz,
+y al cantar muestra la letra, cambia de cara cada 14 s con el sombrero del género y se balancea al BPM.
+
+```text
+Conductor ── EscenaConAvatarWeb ──► AvatarWeb ──POST /v1/ordenes──► servidor ◄──long-poll── página (Chromium)
+   ▲                                    │                                                       │
+   └──── canto_estado / actual ◄────────┴────────── GET /v1/estado ◄─── POST /v1/estado (250 ms)
+```
+
+- **Órdenes** (`/v1/ordenes`): `expresion`, `precargar`, `cantar` (con el plan del Núcleo), `detener`, `cerrar_canto`, `hablar`, `callar`.
+  El servidor rechaza un estado que el modelo no tiene (409) y campos de más (422). Va en 127.0.0.1 y sin tokens: no se expone fuera del pod.
+- **Lo que la página reporta** (`/v1/estado`, cada 250 ms) es lo que de verdad pasa: cara, línea de la letra, cursor de la canción,
+  boca, desfase de dibujo, errores. El adaptador `AvatarWeb` lo traduce a `canto_estado()` y lo que no se reportó hace 3 s es «desconocido».
+- **Sonido y boca:** la mezcla suena por WebAudio y su reloj es el de la canción. La boca lee la envolvente que la cocina midió
+  una sola vez (`plan.boca`, un byte por 20 ms) con ese mismo cursor: ninguna segunda reproducción que arranque con otra latencia, así que
+  no hay offset que compensar (`boca_adelanto_ms`, 0, es solo un ajuste fino). Si el plan no la trae, respaldo: la guía se baja y verifica,
+  se reduce a un volumen cada 10 ms y se descarta, y se lee adelantada `guia_adelanto_ms`; nunca se conecta a la salida.
+  Chromium tiene que arrancar con `--autoplay-policy=no-user-gesture-required`.
+- **Memoria:** las imágenes se decodifican al tamaño de pantalla y se guardan con un presupuesto (`avatar.yaml` → `memoria.presupuesto_mb`, 256 por defecto);
+  la cara que sigue se precarga 4 s antes.
+- **Pruebas:** `node --test pruebas/avatar/*.test.mjs` (motor), `pytest pruebas/test_avatar_*.py` (servidor, Chromium, Núcleo+Conductor, simulación) y `pytest -m mutacion` (las roturas a propósito, en su propio trabajo de CI).
+  Con Chromium: `pip install playwright && playwright install chromium`; con `VTSHOW_EXIGIR_NAVEGADOR=1` (CI) que falte es un fallo, no un salto.
+  `VTSHOW_CHROMIUM=<ruta>` usa otro Chromium.
+
+Lo que falta calibrar con el modelo real y el oído de 7r5 está en `docs/decisiones.md` («Avatar web»).
+
 ## La cocina en la PC
 
 `vtshow cocina servir` envuelve a `cocina_completa.py` en la PC de la cocina. Cómo funciona, cómo se instala y
@@ -257,7 +299,7 @@ cómo se hace la primera prueba: [`docs/cocina-pc.md`](docs/cocina-pc.md); confi
 ## Siguiente
 
 - **Hito 2:** pod de stream en contenedor (Chromium + FFmpeg + PulseAudio) contra RTMP local; decide si el video vive en Docker en la PC.
-- **Hito 3:** avatar web (respiración, boca, balanceo al BPM). La voz de ElevenLabs con caché ya está (ver «La voz»).
+- **Hito 3:** avatar web: hecho y probado con un modelo sintético (ver «El avatar web»); falta calibrarlo contra el modelo real. La voz de ElevenLabs con caché ya está (ver «La voz»).
 - **Hito 4:** escenas como rutas web y canción completa en el pod.
 - **Hito 5:** ingesta real de Twitch/YouTube e importar `fans.json`. (El Cerebro con OpenAI o Meta ya está; falta su primer test con la key real.)
 - **Hito 6:** asistente de setup y segundo personaje. **Hito 7:** primer stream real.
