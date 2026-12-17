@@ -102,7 +102,8 @@ vtshow/            el motor (genérico, sin nombres de personaje)
   simulacion.py    shows completos sobre un reloj falso (con el Cerebro real contra un OpenAI o un Meta de mentiras: `--cerebro openai-falso` / `meta-falso`)
 personajes/
   _plantilla/      base para una VTuber nueva
-  pixela/            personaje.yaml, biblia/, frases, límites, escenas, avatar, chat, recetas/
+  pixela/          personaje de EJEMPLO (inventado): personaje.yaml, biblia/, frases, límites, escenas, avatar, chat, recetas/
+                   Los personajes reales viven en su propio repo privado y se cargan con VTSHOW_PERSONAJES (ver más abajo)
 despliegue/        Dockerfile, compose.yaml para el NAS; pod/ = la imagen del pod, su compose, MediaMTX y .wslconfig para la PC
 pruebas/           invariantes, fila, caos, saludos, privacidad, comandos, API, aceptación;
                    avatar/ (Node: motor y simulación de una canción completa)
@@ -333,7 +334,21 @@ describe qué decir, y el Cerebro lo escribe mientras ella canta. Las frases de
 `frases.yaml` son el respaldo por si el Cerebro no llega a tiempo.
 
 Los módulos (`<!-- tags: … -->`) y `ejemplos_oro.json` usan el mismo formato
-que el Director, para copiarlos tal cual. Qué falta copiar de Pixela:
-`personajes/pixela/biblia/LEEME.md`.
+que el Director, para copiarlos tal cual.
+
+### Personajes reales fuera del repo
+
+Este repo es el motor: trae solo la plantilla y el personaje de ejemplo `pixela` (contenido inventado, el que usan las
+pruebas). La Biblia, los prompts, los límites y el arte de un personaje real viven en **su propio repo privado**
+(por ejemplo `vtshow-<nombre>`, con `personajes/<slug>/`). El motor los busca en `$VTSHOW_PERSONAJES` o `--personajes <ruta>`:
+
+```bash
+git clone git@github.com:<usuario>/<repo-del-personaje>.git ~/mi-personaje
+export VTSHOW_PERSONAJES=~/mi-personaje/personajes
+vtshow validar ~/mi-personaje/personajes/<slug>
+```
+
+En Docker se monta esa carpeta con `VTSHOW_PERSONAJES_HOST` (`docs/despliegue-nas.md`). Para un personaje nuevo:
+`vtshow personaje nuevo <slug> --nombre "<Nombre>" --personajes <carpeta>` y su propio repo.
 
 Decisiones y diferencias con el documento de diseño: `docs/decisiones.md`.

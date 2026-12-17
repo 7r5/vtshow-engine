@@ -1,0 +1,25 @@
+# Emociones del formato de salida del núcleo («emotion»). Cada una necesita su
+# expresión en avatar.yaml. Regla de 7r5 (2026-11-27): emociones normales; la
+# emoción sigue al contenido.
+validas: [neutral, sonrisa, pensando, pensando2, pregunta, sorprendida, enojada, triste, feliz, avergonzada, corazon, saludando, carcajada, asustada, leyendo, shh, estirandose, aplaudiendo, bailando, comiendo_doritos, comiendo_elote, comiendo_pan, tomando_cafe, borracha, sonidera, cibernetica]
+por_defecto: neutral
+por_tipo:                       # para lo que no genera el Cerebro (ajustable)
+  saludo: saludando
+  alerta: corazon
+  manager: neutral
+  sistema: sonrisa
+
+# Filtros de voz: recurso especial, no adorno (regla de 7r5, 2026-12-03).
+# Candado: mínimo 12 líneas normales entre una línea con filtro espontánea y la
+# siguiente. Si llega antes, se dice igual con la emoción de `degrada_a` y sin
+# filtro. sonidera y sorprendida no se degradan, pero cuentan y reinician la distancia.
+# `parametros` dice cómo suena: el adaptador de voz los aplica tal cual.
+filtros_de_voz:
+  cibernetica: {filtro: robotico, degrada_a: pensando}
+  # La voz sonidera aprobada (bitácora ESLABON-SONIDERO-VOZ, 2026-12-12): grave al
+  # 60 % (tono 0.40), eco 0.08/0.03 y ganancia 1.9. Nunca se degrada.
+  sonidera:
+    filtro: grave_eco
+    parametros: {tono: 0.40, eco: [0.08, 0.03], ganancia: 1.9}
+  sorprendida: {filtro: aguda}
+min_lineas_entre_filtros: 12

@@ -1,0 +1,57 @@
+# Identidad pública de Pixela. Nada de aquí es secreto: los tokens y la voz real
+# viven en datos/secretos/pixela.yaml, fuera del repo.
+slug: pixela
+nombre_publico: Pixela
+zona_horaria: America/Mexico_City
+idioma: es-MX
+firma: "Gracias por venir"
+canales:
+  twitch: pixela_canal
+  youtube: "@pixela-canal"
+  instagram: "@pixela.canal"
+  threads: "@pixela.canal"
+  tiktok: "@pixela.canal"
+# Horario público (hora de México).
+horarios:
+  - {dia: martes, inicio: "19:00", fin: "20:30"}
+  - {dia: jueves, inicio: "19:00", fin: "20:30"}
+  - {dia: sabado, inicio: "19:00", fin: "21:00"}
+voz:
+  proveedor: elevenlabs
+  modelo: flash
+  secreto_voz_id: elevenlabs_voz_id
+  # Receta fijada por el manager : Flash, español forzado y sin pitch ni ecualizador encima.
+  ajustes: {estabilidad: 0.50, similitud: 0.90, estilo: 0.0, potenciar_hablante: true, velocidad: 1.0}
+  # Solo para la voz: el texto que se ve (chat, bitácora, eventos) conserva la forma original.
+  # Palabra entera, sin mayúsculas; no toca @usuarios, links ni dominios. Se aplican en este orden.
+  pronunciaciones:
+    # Anglicismos: que diga «strim» y no «es-tre-am».
+    "league of legends": lig of leyends
+    "lol": lolcito                    # apodo aceptado por el manager 
+    "streaming": strimin
+    "streamer": strimer
+    "stream": strim
+    "followers": folouers
+    "follow": folou
+    "gameplay": gueimplei
+    "minecraft": maincraft
+    "fortnite": fornait
+    "spoiler": espoiler
+    "twitch": tuich
+    "youtube": yutub
+    "raid": reid
+    "hype": jaip
+    "tech": tec
+    "quiz": kuis
+    # Nombres: «7r5» en dígitos y letra la voz lo lee como quiere; a Nube se le dice «Nub» y GG va «yiyi».
+    "@7r5gg": siete erre cinco
+    "7r5gg": siete erre cinco
+    "7r5": siete erre cinco
+    "soy.nube.canal": Nub
+    "soy nube canal": Nub
+    "nube.canal": Nub
+    "nube canal": Nub
+    "nubecanal": Nub
+    "@nubecanal": Nub
+    "nube": Nub
+    "gg": yiyi

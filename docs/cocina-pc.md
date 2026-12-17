@@ -54,14 +54,14 @@ API (NAS)  ──tomar──▶  adaptador  ──▶  cocina_completa.py  (yt-d
 
 En el NAS: `vtshow token nuevo --cliente cocina --nota "PC de la cocina"` (se muestra una sola vez).
 
-En la PC:
+En la PC (cambia `<carpeta de la cocina>` por la carpeta donde vive tu cocina; los comandos son de ejemplo):
 
 ```powershell
 git clone https://github.com/7r5/vtshow-v2 ; cd vtshow-v2
 pip install -e ".[pc]"
 setx VTSHOW_TOKEN_COCINA "vts_…"            # una vez; abre una terminal nueva
-copy despliegue\cocina-pc.ejemplo.yaml C:\LunikaTV\vtshow\cocina-pc.yaml     # y ajusta lo que cambie
-vtshow cocina revisar --config C:\LunikaTV\vtshow\cocina-pc.yaml --buscar "Amor eterno" --artista "Rocío Dúrcal"
+copy despliegue\cocina-pc.ejemplo.yaml <carpeta de la cocina>\vtshow\cocina-pc.yaml     # y ajusta lo que cambie
+vtshow cocina revisar --config <carpeta de la cocina>\vtshow\cocina-pc.yaml --buscar "Amor eterno" --artista "Rocío Dúrcal"
 ```
 
 `revisar` comprueba rutas y permisos, `yt-dlp` y `ffprobe`, el candado, que no haya cocinas vivas, que la API
@@ -71,7 +71,7 @@ reconozca el token con alcance de cocina y, con `--buscar`, qué versión elegir
 de verdad —la cocina real de tu PC, ~15–20 min— con un Núcleo efímero en una carpeta temporal:
 
 ```powershell
-vtshow cocina probar --config C:\LunikaTV\vtshow\cocina-pc.yaml --titulo "Amor eterno" --artista "Rocío Dúrcal"
+vtshow cocina probar --config <carpeta de la cocina>\vtshow\cocina-pc.yaml --titulo "Amor eterno" --artista "Rocío Dúrcal"
 # o con un link:  --link https://www.youtube.com/watch?v=…
 ```
 
@@ -87,7 +87,7 @@ líneas de la letra **ya en milisegundos**, los avisos del plan de canto y los n
 en la PC
 
 ```powershell
-vtshow cocina servir --config C:\LunikaTV\vtshow\cocina-pc.yaml --una-vez     # espera un trabajo, lo cocina y sale
+vtshow cocina servir --config <carpeta de la cocina>\vtshow\cocina-pc.yaml --una-vez     # espera un trabajo, lo cocina y sale
 ```
 
 Sin `--una-vez` se queda sirviendo (ponlo como tarea programada al iniciar sesión, en la misma sesión donde

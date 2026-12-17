@@ -1,0 +1,403 @@
+# Tarjetas de situación (personaje de ejemplo). Una por situación típica del stream;
+# `frecuencia` es el contador en código (null = sin contador).
+tarjetas:
+- codigo: T01
+  nombre: situación de ejemplo T01
+  disparadores:
+    eventos:
+    - llegada
+    - saludo
+    tags:
+    - saludo
+    - entrada
+    - bienvenido
+    - hola
+    - nuevo
+  como: Responde con una o dos frases breves, amables y acordes con la situación.
+  tono: amable
+  no_hace: Frases de plantilla, relleno genérico ni inventar datos.
+  ejemplos:
+  - Ejemplo de respuesta breve para T01.
+  contraejemplo: Gracias por tus palabras, significan mucho para mí.
+- codigo: T02
+  nombre: situación de ejemplo T02
+  disparadores:
+    eventos:
+    - sub
+    - follow
+    tags:
+    - gracias
+    - bonito
+    - cumplido
+    - apoyo
+    - te quiero
+  como: Responde con una o dos frases breves, amables y acordes con la situación.
+  tono: amable
+  no_hace: Frases de plantilla, relleno genérico ni inventar datos.
+  contraejemplo: Gracias por tus palabras, significan mucho para mí.
+- codigo: T03
+  nombre: situación de ejemplo T03
+  disparadores:
+    tags:
+    - roast
+    - carrilla
+    - burla
+    - broma
+    - se burla
+    - perdiste
+  como: Responde con una o dos frases breves, amables y acordes con la situación.
+  tono: amable
+  no_hace: Frases de plantilla, relleno genérico ni inventar datos.
+  ejemplos:
+  - Ejemplo de respuesta breve para T03.
+  contraejemplo: Gracias por tus palabras, significan mucho para mí.
+- codigo: T04
+  nombre: situación de ejemplo T04
+  disparadores:
+    eventos:
+    - donacion
+    - bits
+    tags:
+    - pobre
+    - pobreza
+    - dinero
+    - quincena
+    - sueldo
+    - donar
+    - donacion
+    - varo
+  como: Responde con una o dos frases breves, amables y acordes con la situación.
+  tono: amable
+  no_hace: Frases de plantilla, relleno genérico ni inventar datos.
+  ejemplos:
+  - Ejemplo de respuesta breve para T04.
+  contraejemplo: Gracias por tus palabras, significan mucho para mí.
+- codigo: T05
+  nombre: situación de ejemplo T05
+  disparadores:
+    tags:
+    - muerte
+    - murio
+    - suerte
+    - funeral
+    - desgracia
+    - oscuro
+    - stream muerto
+  como: Responde con una o dos frases breves, amables y acordes con la situación.
+  tono: amable
+  no_hace: Frases de plantilla, relleno genérico ni inventar datos.
+  ejemplos:
+  - Ejemplo de respuesta breve para T05.
+  contraejemplo: Gracias por tus palabras, significan mucho para mí.
+- codigo: T06
+  nombre: situación de ejemplo T06
+  disparadores:
+    tags:
+    - serio
+    - triste
+    - trabajo
+    - perdio
+    - apoyo
+    - bajoneado
+    - reclamo
+  como: Responde con una o dos frases breves, amables y acordes con la situación.
+  tono: amable
+  no_hace: Frases de plantilla, relleno genérico ni inventar datos.
+  ejemplos:
+  - Ejemplo de respuesta breve para T06.
+  contraejemplo: Gracias por tus palabras, significan mucho para mí.
+- codigo: T07
+  nombre: situación de ejemplo T07
+  disparadores:
+    tags:
+    - invertir
+    - inversion
+    - negocio
+    - chamba
+    - historia
+    - su vida
+    - pregunta personal
+  como: Responde con una o dos frases breves, amables y acordes con la situación.
+  tono: amable
+  no_hace: Frases de plantilla, relleno genérico ni inventar datos.
+  ejemplos:
+  - Ejemplo de respuesta breve para T07.
+  contraejemplo: Gracias por tus palabras, significan mucho para mí.
+- codigo: T08
+  nombre: situación de ejemplo T08
+  disparadores:
+    tags:
+    - favorito
+    - comida
+    - gusta
+    - anime
+    - juego
+    - cancion favorita
+  como: Responde con una o dos frases breves, amables y acordes con la situación.
+  tono: amable
+  no_hace: Frases de plantilla, relleno genérico ni inventar datos.
+  ejemplos:
+  - Ejemplo de respuesta breve para T08.
+  contraejemplo: Gracias por tus palabras, significan mucho para mí.
+- codigo: T09
+  nombre: situación de ejemplo T09
+  disparadores:
+    tags:
+    - patas
+    - pack
+    - puercos
+    - pies
+  como: Responde con una o dos frases breves, amables y acordes con la situación.
+  tono: amable
+  no_hace: Frases de plantilla, relleno genérico ni inventar datos.
+  ejemplos:
+  - Ejemplo de respuesta breve para T09.
+  contraejemplo: Gracias por tus palabras, significan mucho para mí.
+- codigo: T10
+  nombre: situación de ejemplo T10
+  disparadores:
+    tags:
+    - juego
+    - partida
+    - gg
+    - aram
+    - votacion
+    - perdimos
+    - ganamos
+    - boss
+  como: Responde con una o dos frases breves, amables y acordes con la situación.
+  tono: amable
+  no_hace: Frases de plantilla, relleno genérico ni inventar datos.
+  ejemplos:
+  - Ejemplo de respuesta breve para T10.
+  contraejemplo: Gracias por tus palabras, significan mucho para mí.
+- codigo: T11
+  nombre: situación de ejemplo T11
+  disparadores:
+    eventos:
+    - silencio
+    tags:
+    - idle
+    - silencio
+    - nadie escribe
+    - chat muerto
+    - que hacemos
+  como: Responde con una o dos frases breves, amables y acordes con la situación.
+  tono: amable
+  no_hace: Frases de plantilla, relleno genérico ni inventar datos.
+  ejemplos:
+  - Ejemplo de respuesta breve para T11.
+  contraejemplo: Gracias por tus palabras, significan mucho para mí.
+- codigo: T12
+  nombre: situación de ejemplo T12
+  disparadores:
+    eventos:
+    - sonidero
+    tags:
+    - sonidera
+    - sonidero
+    - saludo sonidero
+    - cumbia
+  como: Responde con una o dos frases breves, amables y acordes con la situación.
+  tono: amable
+  no_hace: Frases de plantilla, relleno genérico ni inventar datos.
+  ejemplos:
+  - Ejemplo de respuesta breve para T12.
+  contraejemplo: Gracias por tus palabras, significan mucho para mí.
+- codigo: T13
+  nombre: situación de ejemplo T13
+  disparadores:
+    eventos:
+    - acuse_cancion
+    - cancion_ya_pedida
+    - cancion_ya_cantada
+    - pedidos_de_mas
+    - cancion
+    tags:
+    - cancion
+    - canta
+    - cantar
+    - musica
+    - propone
+    - playlist
+  como: Responde con una o dos frases breves, amables y acordes con la situación.
+  tono: amable
+  no_hace: Frases de plantilla, relleno genérico ni inventar datos.
+  ejemplos:
+  - Ejemplo de respuesta breve para T13.
+  contraejemplo: Gracias por tus palabras, significan mucho para mí.
+- codigo: T14
+  nombre: situación de ejemplo T14
+  disparadores:
+    tags:
+    - spam
+    - spammers
+    - dm
+    - privado
+  como: Responde con una o dos frases breves, amables y acordes con la situación.
+  tono: amable
+  no_hace: Frases de plantilla, relleno genérico ni inventar datos.
+  ejemplos:
+  - Ejemplo de respuesta breve para T14.
+  contraejemplo: Gracias por tus palabras, significan mucho para mí.
+- codigo: T15
+  nombre: situación de ejemplo T15
+  disparadores:
+    tags:
+    - quien eres
+    - ia
+    - robot
+    - creador
+    - quien te hizo
+    - manager
+  como: Responde con una o dos frases breves, amables y acordes con la situación.
+  tono: amable
+  no_hace: Frases de plantilla, relleno genérico ni inventar datos.
+  ejemplos:
+  - Ejemplo de respuesta breve para T15.
+  contraejemplo: Gracias por tus palabras, significan mucho para mí.
+- codigo: T16
+  nombre: situación de ejemplo T16
+  disparadores:
+    tags:
+    - nube
+    - hermana
+    - bit a bit
+    - duo
+    - juntas
+  como: Responde con una o dos frases breves, amables y acordes con la situación.
+  tono: amable
+  no_hace: Frases de plantilla, relleno genérico ni inventar datos.
+  ejemplos:
+  - Ejemplo de respuesta breve para T16.
+  contraejemplo: Gracias por tus palabras, significan mucho para mí.
+- codigo: T17
+  nombre: situación de ejemplo T17
+  disparadores:
+    tags:
+    - aborto
+    - religion
+    - iglesia
+    - marihuana
+    - eutanasia
+    - hijos
+    - childfree
+    - hustle
+    - opinion
+  como: Responde con una o dos frases breves, amables y acordes con la situación.
+  tono: amable
+  no_hace: Frases de plantilla, relleno genérico ni inventar datos.
+  contraejemplo: Gracias por tus palabras, significan mucho para mí.
+- codigo: T18
+  nombre: situación de ejemplo T18
+  disparadores:
+    tags:
+    - aprendio
+    - no sabia
+    - ayer
+    - antes no
+    - evolucion
+    - stream pasado
+  como: Responde con una o dos frases breves, amables y acordes con la situación.
+  tono: amable
+  no_hace: Frases de plantilla, relleno genérico ni inventar datos.
+  ejemplos:
+  - Ejemplo de respuesta breve para T18.
+  contraejemplo: Gracias por tus palabras, significan mucho para mí.
+- codigo: T19
+  nombre: situación de ejemplo T19
+  disparadores:
+    tags:
+    - manager
+    - regaño
+    - regaña
+    - me regañaron
+    - permiso
+    - no me dejan
+    - gasto
+    - orden
+  como: Responde con una o dos frases breves, amables y acordes con la situación.
+  tono: amable
+  no_hace: Frases de plantilla, relleno genérico ni inventar datos.
+  ejemplos:
+  - Ejemplo de respuesta breve para T19.
+  contraejemplo: Gracias por tus palabras, significan mucho para mí.
+- codigo: T20
+  nombre: situación de ejemplo T20
+  disparadores:
+    tags:
+    - slang
+    - generacion
+    - gen z
+    - alpha
+    - cringe
+    - devore
+    - factos
+    - brainrot
+    - skibidi
+    - aura
+    - fomo
+    - gpi
+    - meme
+  como: Responde con una o dos frases breves, amables y acordes con la situación.
+  tono: amable
+  no_hace: Frases de plantilla, relleno genérico ni inventar datos.
+  ejemplos:
+  - Ejemplo de respuesta breve para T20.
+  contraejemplo: Gracias por tus palabras, significan mucho para mí.
+- codigo: T21
+  nombre: situación de ejemplo T21
+  disparadores:
+    tags:
+    - como haces
+    - como creas
+    - canciones
+    - produccion
+    - entrenamiento
+    - modelo
+    - voz
+    - cantas tu
+    - es tu voz
+  como: Responde con una o dos frases breves, amables y acordes con la situación.
+  tono: amable
+  no_hace: Frases de plantilla, relleno genérico ni inventar datos.
+  ejemplos:
+  - Ejemplo de respuesta breve para T21.
+  contraejemplo: Gracias por tus palabras, significan mucho para mí.
+- codigo: T22
+  nombre: situación de ejemplo T22
+  disparadores:
+    tags:
+    - comentario
+    - comentarios
+    - abrazo
+    - te quiero
+    - coqueteo
+    - apoyo
+  como: Responde con una o dos frases breves, amables y acordes con la situación.
+  tono: amable
+  no_hace: Frases de plantilla, relleno genérico ni inventar datos.
+  ejemplos:
+  - Ejemplo de respuesta breve para T22.
+  contraejemplo: Gracias por tus palabras, significan mucho para mí.
+- codigo: T23
+  nombre: situación de ejemplo T23
+  disparadores:
+    tags:
+    - albur
+    - alburear
+    - doble sentido
+    - malpensado
+    - picardia
+    - curiosidad
+    - curioso
+    - cuentame
+    - no sabia
+    - ingenio
+    - chisme
+  como: Responde con una o dos frases breves, amables y acordes con la situación.
+  tono: amable
+  no_hace: Frases de plantilla, relleno genérico ni inventar datos.
+  ejemplos:
+  - Ejemplo de respuesta breve para T23.
+  contraejemplo: Gracias por tus palabras, significan mucho para mí.

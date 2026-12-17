@@ -1,6 +1,6 @@
-# vtshow · la cocina en la PC. Copia este archivo (p. ej. a C:\LunikaTV\vtshow\cocina-pc.yaml), ajusta lo que
-# cambie en tu PC y corre:
-#   vtshow cocina revisar --config C:\LunikaTV\vtshow\cocina-pc.yaml
+# vtshow · la cocina en la PC. Copia este archivo (p. ej. a <carpeta de la cocina>\vtshow\cocina-pc.yaml), cambia
+# <carpeta de la cocina> por la carpeta real de tu cocina, ajusta lo que cambie en tu PC y corre:
+#   vtshow cocina revisar --config <carpeta de la cocina>\vtshow\cocina-pc.yaml
 # El TOKEN no va aquí: se pone en la variable de entorno de abajo (token_env) y nunca se escribe en un archivo.
 
 api: http://nas.tu-tailnet.ts.net:8770       # la API del Núcleo (por la tailnet; nunca se publica a internet)
@@ -8,19 +8,20 @@ token_env: VTSHOW_TOKEN_COCINA               # variable con el token de `vtshow 
 dueno: pc-cocina                             # nombre de esta PC en el Núcleo (una sola PC cocina a la vez)
 
 # La cocina que ya existe (se envuelve, no se cambia).
-script: C:\LunikaTV\director\cocina_completa.py
+script: <carpeta de la cocina>\director\cocina_completa.py
 python: C:\Python313\python.exe
-trabajo: C:\LunikaTV\cocina\trabajo                          # donde la cocina deja cancion-<n>\
-canciones: C:\LunikaTV\director\canciones                    # copia de sistema, letra y voz guía
-con_nombre: C:\LunikaTV\director\canciones-con-nombre        # la copia con nombre legible
+trabajo: <carpeta de la cocina>\cocina\trabajo                          # donde la cocina deja cancion-<n>\
+canciones: <carpeta de la cocina>\director\canciones                    # copia de sistema, letra y voz guía
+con_nombre: <carpeta de la cocina>\director\canciones-con-nombre        # la copia con nombre legible
 yt_dlp: C:\Python313\Scripts\yt-dlp.exe
-ffprobe: C:\LunikaTV\cocina\ffmpeg\ffprobe.exe
+ffprobe: <carpeta de la cocina>\cocina\ffmpeg\ffprobe.exe
 
 # Confirmado por el manager: la voz guía que mueve la boca es la voz ya convertida y nivelada que deja la cocina,
 # no el vocals.wav de Demucs. De aquí sale la envolvente de la boca, medida una vez sobre el reloj de la mezcla.
-guia: "{trabajo}\\cancion-{kid}\\completa\\voz-pixela-completa-norm.wav"
+# (el nombre lo pone la cocina: voz-<slug del personaje>-completa-norm.wav; cámbialo por el de tu personaje)
+guia: "{trabajo}\\cancion-{kid}\\completa\\voz-<slug>-completa-norm.wav"
 
-estado: C:\LunikaTV\vtshow\estado            # diario del trabajo en curso, salidas de la cocina y candado
+estado: <carpeta de la cocina>\vtshow\estado            # diario del trabajo en curso, salidas de la cocina y candado
 base_id: 1000                                # número de cocina = base_id + trabajo: no choca con las canciones 1–99 del sistema anterior
 mutex: LunikaCocina-Global                   # el mismo mutex del lanzador viejo (cocina_job.ps1): se cuidan entre sí
 

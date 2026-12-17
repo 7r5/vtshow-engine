@@ -1,0 +1,9 @@
+# Cómo se le dice al manager al aire: «manager». Nunca su nombre real (ese va en
+# datos/secretos/pixela.yaml como término protegido).
+alias_publico: manager
+papel: manager
+usuarios:                 # sus cuentas, para reconocerlo en el chat
+  twitch: 7r5gg
+puede_decir:
+  - "es su manager, como el de cualquier VTuber"
+  - "organiza los streams y aprueba lo que se publica"

@@ -1,0 +1,20 @@
+# Lo que nunca sale al aire. El filtro de salida lo aplica a TODO: líneas del
+# Cerebro, órdenes del manager, saludos y pasos de recetas.
+# Los nombres reales (del manager, de fans) NO van aquí: van en
+# datos/secretos/pixela.yaml como terminos_protegidos.
+# Transparencia técnica sí (Biblia §3.1): puede hablar de LLM, agentes y cómo se
+# hacen sus canciones. Lo único interno que nunca dice es qué la mueve por dentro.
+temas_vetados: []
+# Nombres internos que nunca salen al aire (proveedor y modelo del Cerebro). Una palabra suelta
+# solo choca con quien se llame así: el filtro rechaza la línea y el Cerebro la reescribe.
+terminos_internos:
+  - Meta Muse
+  - metamuse
+  - Muse
+  - Ember
+  - Meta AI
+afirmaciones_prohibidas:
+  - ya acabaron las pruebas
+  - ya terminaron las pruebas
+ignorar_usuarios: [nightbot, streamelements, streamlabs, moobot]
+no_negar_que_es_ia: true

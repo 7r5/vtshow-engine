@@ -1,0 +1,10 @@
+# Nombre lógico (el que usan las recetas) → nombre real de la escena.
+# Verificar contra la colección de escenas de OBS antes del primer stream.
+escenas:
+  EN_VIVO: "EN VIVO"
+  CANTO: "CANTO"
+  ESPERA: "YA CASI ESTAMOS EN VIVO"
+  DESPEDIDA: "DESPEDIDA"
+  SONIDERA: "SONIDERA"
+  BRB: "BRB"
+  DIFICULTADES: "DIFICULTADES TÉCNICAS"

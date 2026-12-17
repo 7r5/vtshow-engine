@@ -1,0 +1,35 @@
+# Avatar de Pixela: los estados REALES del modelo de PNGTuber Remix, con su nombre
+# exacto (con espacios), y cómo llega a ellos cada emoción del Cerebro.
+# Sacado del modelo con `vtshow arte extraer` (2026-12-16); las capas PNG viven
+# en datos/, no en el repo (ver arte/manifiesto.yaml).
+#
+# Base del show: feliz. El estado «normal» ya no existe en el modelo (7r5 lo quitó
+# el 2026-12-10 porque se veía demasiado serio): «neutral» se traduce a feliz.
+# Un nombre que el modelo no tiene nunca llega al avatar: cae a la base.
+modelo: {archivo: modelo-dinamico-v11.pngRemix}   # su SHA-256 y el de cada capa: arte/manifiesto.yaml
+base: feliz
+estados: [sonrisa, sorpresa, pensando, pregunta, enojada, triste, feliz, sonidera,
+  avergonzada, idle, comiendo doritos, comiendo elote, comiendo pan, corazon, saludo, carcajada,
+  asustada, pensando 2, leyendo chat, shh, estirandose, aplaudiendo, bailando, cantando sentida,
+  cantando con energia, cantando dulce, charro grito, charro sentida, charro alegre, texana corrido, texana ranchera, texana fiesta,
+  cumbia wepa, cumbia sabrosa, cumbia pañuelo, rockera cuernos, metalera grito, rockera cool, tomando cafe, borracha]
+
+# Emoción del Cerebro (biblia/emociones.yaml) → estado del modelo, cuando el
+# nombre no es igual. `cibernetica` es un efecto de voz: la cara es «pensando».
+emociones:
+  neutral: feliz
+  sorprendida: sorpresa
+  pensando2: pensando 2
+  saludando: saludo
+  leyendo: leyendo chat
+  comiendo_doritos: comiendo doritos
+  comiendo_elote: comiendo elote
+  comiendo_pan: comiendo pan
+  tomando_cafe: tomando cafe
+  cibernetica: pensando
+
+# Movimiento del avatar web (hito 3). El movimiento por estado callada/hablando
+# y la boca salen del modelo (avatar_capas.json); esto es lo que se agrega encima.
+respiracion: {amplitud_px: 4, periodo_ms: 3800}
+boca: {umbral: 0.08, suavizado_ms: 60, histeresis: 0.02}
+balanceo: {amplitud_px: 12}

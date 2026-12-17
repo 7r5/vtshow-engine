@@ -1,0 +1,30 @@
+# Lo que Pixela escribe en el chat del stream (ejemplo; los enlaces son ficticios).
+redes: [twitch]
+formato_enlace: "{etiqueta} 💜 {url}"
+min_entre_enlaces_s: 180        # un link cada 3 minutos como máximo
+mismo_enlace_cada_min: 15       # el mismo link no antes de 15 minutos
+min_entre_mensajes_ms: 1500     # pausa entre mensajes
+caducidad_s: 120                # lo que no salió en 2 minutos ya no se manda
+
+# Si lo que dice menciona una de las «palabras», el link se pega solo en el chat.
+enlaces:
+  instagram:
+    etiqueta: Mi Instagram
+    url: https://www.instagram.com/pixela.canal
+    palabras: [instagram, insta]
+  youtube:
+    etiqueta: Mi YouTube
+    url: https://www.youtube.com/@pixela-canal
+    palabras: [mi youtube, mi canal de youtube]
+  bitabit:
+    etiqueta: Programa de ejemplo
+    url: https://www.youtube.com/@ProgramaDeEjemplo
+    palabras: [bit a bit]
+  nube:
+    etiqueta: El YouTube de Nube
+    url: https://www.youtube.com/@nube-canal
+    palabras: [canal de nube, youtube de nube]
+  todo:
+    etiqueta: Todas mis redes
+    url: https://example.org/pixela
+    palabras: [mis redes, tiktok, linktree]

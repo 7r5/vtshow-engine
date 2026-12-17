@@ -12,15 +12,31 @@ contenedores, redes ni datasets del sistema actual (7r5/vtshow).
 
 Antes de levantar: `ss -ltn | grep -E ':(8770|8781)\b'` debe salir vacío.
 
+## Los personajes viven aparte
+
+Este repo solo trae la plantilla y un personaje de ejemplo (`pixela`). Los personajes reales (Biblia, recetas, límites,
+arte) viven en su propio repo privado (p. ej. `vtshow-<nombre>`, con `personajes/<slug>/` adentro). El motor los busca en
+`VTSHOW_PERSONAJES` (o `--personajes <ruta>`); en Docker se monta esa carpeta, de solo lectura, sobre `/app/personajes`.
+
+| Dónde | Cómo |
+|---|---|
+| NAS (Docker) | clona el repo del personaje junto a este (p. ej. `/mnt/POOL/vtshow-v2/mi-personaje`) y pon en `despliegue/.env`: `VTSHOW_PERSONAJES_HOST=/mnt/POOL/vtshow-v2/mi-personaje/personajes` |
+| PC (sin contenedor) | `VTSHOW_PERSONAJES=<ruta del clon>\personajes` (o `--personajes`); los datos (`datos/arte/<slug>/`, secretos) siguen en `VTSHOW_DATOS`, fuera de cualquier repo |
+
+**Sin esa variable el motor arranca con el personaje de ejemplo, no con el real**: si el bot sale sin su personaje,
+revisa `VTSHOW_PERSONAJES_HOST` antes que nada. Para actualizar al personaje: `git pull` en su repo y
+`docker compose ... restart nucleo` (lee los paquetes al arrancar).
+
 ## Pasos
 
 1. **Datasets nuevos** (propios, no los del sistema actual): `<pool>/vtshow-v2/datos` y `<pool>/vtshow-v2/respaldos`.
-2. **Código**: clona `7r5/vtshow-v2` en el NAS y `cp despliegue/.env.ejemplo despliegue/.env`; pon las dos rutas (y los puertos si hace falta).
+2. **Código**: clona `7r5/vtshow-v2` en el NAS y `cp despliegue/.env.ejemplo despliegue/.env`; pon las dos rutas (y los puertos si hace falta)
+   y `VTSHOW_PERSONAJES_HOST` con la carpeta `personajes/` del repo de tu personaje (ver arriba).
 3. **Levantar**: `docker compose -f despliegue/compose.yaml --env-file despliegue/.env up -d --build` (sin `--profile tunel`: solo `nucleo`, `mcp` y `respaldo`).
 4. **Alta y token** (el token se muestra una sola vez; guárdalo en tu gestor de secretos, nunca en el chat ni el repo):
    ```bash
-   docker compose -f despliegue/compose.yaml exec nucleo vtshow personaje alta pixela
-   docker compose -f despliegue/compose.yaml exec nucleo vtshow token nuevo --cliente muse --personaje pixela
+   docker compose -f despliegue/compose.yaml exec nucleo vtshow personaje alta <slug>
+   docker compose -f despliegue/compose.yaml exec nucleo vtshow token nuevo --cliente muse --personaje <slug>
    docker compose -f despliegue/compose.yaml restart nucleo   # lee tokens.yaml al arrancar
    ```
 5. **Probar en local**: `curl http://127.0.0.1:8781/salud` → `{"ok": true…}`; sin token, `/mcp` responde 401.
@@ -43,15 +59,15 @@ frases de respaldo). No publica puertos: solo habla con el `nucleo` y con su pro
    La de Meta se crea en dev.meta.ai → API keys (se muestra una sola vez; empieza con `LLM_`).
 2. **Su token** (alcance «cerebro» solamente; se muestra una vez). Ponlo en `despliegue/.env` como `VTSHOW_TOKEN_CEREBRO`, junto con `VTSHOW_PERSONAJE`:
    ```bash
-   docker compose -f despliegue/compose.yaml exec nucleo vtshow token nuevo --cliente cerebro --personaje pixela
+   docker compose -f despliegue/compose.yaml exec nucleo vtshow token nuevo --cliente cerebro --personaje <slug>
    docker compose -f despliegue/compose.yaml restart nucleo
    ```
 3. **La prueba con la key real** (centavos; una llamada, o dos con `--completo` para ver la caché). Prueba un perfil sin
    cambiar el que está en uso, o los dos y compara:
    ```bash
-   docker compose -f despliegue/compose.yaml run --rm nucleo vtshow cerebro probar --personaje pixela --completo
-   docker compose -f despliegue/compose.yaml run --rm nucleo vtshow cerebro probar --personaje pixela --perfil ember --completo
-   docker compose -f despliegue/compose.yaml run --rm nucleo vtshow cerebro probar --personaje pixela --todos
+   docker compose -f despliegue/compose.yaml run --rm nucleo vtshow cerebro probar --personaje <slug> --completo
+   docker compose -f despliegue/compose.yaml run --rm nucleo vtshow cerebro probar --personaje <slug> --perfil ember --completo
+   docker compose -f despliegue/compose.yaml run --rm nucleo vtshow cerebro probar --personaje <slug> --todos
    ```
    `probar` imprime también los nombres de los campos de uso que devolvió la API: compáralos con lo que dice
    `docs/decisiones.md` («Sin verificar contra la API real»).

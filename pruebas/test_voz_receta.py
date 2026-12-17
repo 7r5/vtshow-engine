@@ -113,9 +113,9 @@ def test_el_id_de_la_voz_no_esta_en_ningun_archivo_del_paquete():
     ("Gracias por el follow", "Gracias por el folou"),
     ("Hoy jugamos Minecraft y League   of Legends", "Hoy jugamos maincraft y lig of leyends"),
     ("Mucho LoL y mucho hype", "Mucho lolcito y mucho jaip"),
-    ("Gracias Nube, GG", "Gracias Lun, yiyi"),
+    ("Gracias Nube, GG", "Gracias Nub, yiyi"),
     ("Gracias @7r5gg y 7r5", "Gracias siete erre cinco y siete erre cinco"),
-    ("Ya vimos soy.nube.canal y nube.canal", "Ya vimos Lun y Lun"),
+    ("Ya vimos soy.nube.canal y nube.canal", "Ya vimos Nub y Nub"),
 ])
 def test_pixela_lee_los_anglicismos_y_los_nombres_como_se_dicen(escrito, dicho):
     assert hablado(escrito) == dicho
@@ -136,8 +136,8 @@ def test_lo_que_se_ve_no_cambia_solo_lo_que_va_a_la_voz(tmp_path):
     voz = VozDeTono()
     s = ServicioVoz(voz, tmp_path, pronunciaciones=voz_de_pixela().pronunciaciones)
     texto = "Hola, Nube, ya empezó el stream"
-    assert s.pronunciar(texto) == "Hola, Lun, ya empezó el strim" and texto == "Hola, Nube, ya empezó el stream"
-    assert s.audio(texto).desde_cache is False and voz.textos == ["Hola, Lun, ya empezó el strim"]
+    assert s.pronunciar(texto) == "Hola, Nub, ya empezó el strim" and texto == "Hola, Nube, ya empezó el stream"
+    assert s.audio(texto).desde_cache is False and voz.textos == ["Hola, Nub, ya empezó el strim"]
 
 
 def test_el_texto_dicho_se_pone_tal_cual_sin_leer_barras_del_yaml(tmp_path):
