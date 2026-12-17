@@ -277,6 +277,7 @@ class Opciones:
     sonda_ms: int = 5 * MINUTO
     captura_ms: int = 1 * MINUTO
     desfase_ms: int = 30 * MINUTO
+    calentamiento_ms: int = 0           # lo que no cuenta para el veredicto (p. ej. 1 h de una medición de 3 h); se fija ANTES de medir
     extra_meta: dict[str, Any] = field(default_factory=dict)
 
 
@@ -306,7 +307,8 @@ def metadatos(c: Config, op: Opciones, version_cgroup: int | None) -> dict[str, 
         "perfil": {"ancho": c.ancho, "alto": c.alto, "fps": c.fps, "kbps": c.kbps, "audio_kbps": c.audio_kbps,
                    "clave_cada_s": c.clave_cada_s, "preset": c.preset},
         "plan": {"duracion_s": op.duracion_ms // 1000, "muestra_s": op.muestra_ms // 1000, "sonda_s": op.sonda_ms // 1000,
-                 "captura_s": op.captura_ms // 1000, "desfase_s": op.desfase_ms // 1000},
+                 "captura_s": op.captura_ms // 1000, "desfase_s": op.desfase_ms // 1000,
+                 "calentamiento_s": op.calentamiento_ms // 1000},
         **op.extra_meta,
     }
 

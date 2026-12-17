@@ -338,7 +338,15 @@ estos números; **no se afloja la regla para que pase**.
 máquina, picos de 47 %, PC total hasta 99 %): tuvo ≥ 5 % en el 100 % de las ventanas de 10 min y en el 65 % de las de 5 min,
 pero solo en el 46 % de las muestras de 10 s, porque entre etapas (descarga, separación, conversión) baja a casi cero.
 La condición («≥ 5 % de la máquina durante ≥ 50 % del tiempo») es mía, no del documento de diseño; por ventanas de 10 min es
-más fiel a «la cocina estaba trabajando». Queda por decidir con el manager.
+más fiel a «la cocina estaba trabajando».
+
+**La segunda medición, decidida por el manager (2026-12-17): 3 h, la primera de calentamiento, y la cocina por ventanas de
+10 min.** `vtshow pod medir --horas 3 --calentamiento-min 60`: el calentamiento se **declara antes de medir** (queda en
+`meta.json`, `plan.calentamiento_s`) para que no se pueda ajustar después de ver los datos; CPU, fotogramas, memoria,
+duración (≥ 2 h evaluadas) y cocina se evalúan desde la hora 1; los reinicios y el desfase, en toda la medición. Con
+`vtshow pod informe --evaluar-desde-min N` se puede pedir otro inicio al evaluar (y se nota en el informe). La cocina «activa» =
+≥ 5 % de CPU de la máquina de promedio en ≥ 50 % de las ventanas de 10 min (`cocina_ventana_s`); el porcentaje por muestras
+sueltas sigue en el informe. Los umbrales del documento de diseño no cambian. **Sigue sin aprobarse nada** hasta que corra.
 
 ## Pendientes de verificar antes del primer stream real
 
@@ -347,7 +355,7 @@ más fiel a «la cocina estaba trabajando». Queda por decidir con el manager.
 - Los *scopes* exactos de EventSub para canjes de puntos y mensajes retenidos por AutoMod (hito 5).
 - Que OpenAI responda como supone el falso (ver «Cerebro con OpenAI»): `vtshow cerebro probar --completo` con la key real.
 - Meta: probado con su key real el 2026-12-17 (200, caché, esquema); falta ver dónde viene el razonamiento en `usage` y el `finish_reason` de un rechazo (ver «Meta (Muse Ember) como segundo proveedor»).
-- **Hito 2:** la primera medición de 2 horas (16 dic) **no aprobó** por mi regla (memoria +13.5 %/h, que en realidad es un escalón único de +133 MB y luego 80 min planos; cocina activa 46 % de las muestras). Falta repetirla y decidir qué es «memoria estable» y «cocina activa» (`docs/pod-pc.md`). El pod **no está aprobado**.
+- **Hito 2:** la primera medición de 2 horas (16 dic) **no aprobó** por mi regla (memoria +13.5 %/h, que en realidad es un escalón único de +133 MB y luego 80 min planos; cocina activa 46 % de las muestras). Se repite a 3 h con la primera hora de calentamiento y la cocina por ventanas de 10 min (`docs/pod-pc.md`). El pod **no está aprobado**.
 
 ## Servidor MCP para Muse (2026-12-16)
 

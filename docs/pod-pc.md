@@ -50,13 +50,15 @@ docker compose -f despliegue/pod/compose.yaml up -d --build
 docker compose -f despliegue/pod/compose.yaml ps          # el pod debe pasar a «healthy» (1–2 min)
 # opcional, para verlo: ffplay rtmp://127.0.0.1:1935/escena
 
-# 2) Poner a la cocina a trabajar durante TODA la medición (encola canciones de sobra para 2 h) y,
+# 2) Poner a la cocina a trabajar durante TODA la medición (encola canciones de sobra para 3 h) y,
 #    en otra terminal de Windows, registrar la CPU de la PC. El archivo va en la carpeta de la medición:
 mkdir despliegue\pod\medicion\2026-12-17
 vtshow pod anfitrion --salida despliegue\pod\medicion\2026-12-17\anfitrion.csv --cocina-patron cocina_completa
 
-# 3) Medir 2 horas (queda corriendo aunque cierres la terminal)
-docker compose -f despliegue/pod/compose.yaml exec -d pod sh -c "vtshow pod medir --horas 2 --carpeta /medicion/2026-12-17 --cocina /medicion/2026-12-17/anfitrion.csv > /medicion/2026-12-17/medir.log 2>&1"
+# 3) Medir 3 horas, de las cuales la primera es calentamiento y no cuenta (queda corriendo aunque cierres la terminal).
+#    El calentamiento se declara AQUÍ, antes de medir: queda en meta.json y el informe lo usa. Para una medición sin
+#    calentamiento (como la primera, de 2 h) se omite --calentamiento-min y se mide con --horas 2.
+docker compose -f despliegue/pod/compose.yaml exec -d pod sh -c "vtshow pod medir --horas 3 --calentamiento-min 60 --carpeta /medicion/2026-12-17 --cocina /medicion/2026-12-17/anfitrion.csv > /medicion/2026-12-17/medir.log 2>&1"
 
 # 4) Ver cómo va (cada 10 s se agrega una muestra) y, al terminar, leer el veredicto
 docker compose -f despliegue/pod/compose.yaml exec pod tail -n 3 /medicion/2026-12-17/medir.log
@@ -64,7 +66,7 @@ type despliegue\pod\medicion\2026-12-17\informe.md
 ```
 
 Reglas de la medición: no reiniciar el pod ni Docker (si se reinicia, el informe lo dice y no se puede aprobar),
-no dormir la PC, y dejar el `anfitrion` corriendo hasta que `medir` termine. Pasadas las 2 h `medir` escribe
+no dormir la PC, y dejar el `anfitrion` corriendo hasta que `medir` termine. Al terminar `medir` escribe
 `informe.md` e `informe.json` junto a los datos crudos (`muestras.jsonl`, `sondas.jsonl`, `desfases.jsonl`,
 `capturas/NNNN.jpg`, una por minuto). Se puede volver a evaluar con otros umbrales sin medir de nuevo:
 `docker compose … exec pod vtshow pod informe /medicion/2026-12-17 --cocina /medicion/2026-12-17/anfitrion.csv --cpu-max 30`.
@@ -84,11 +86,12 @@ vieja con `vtshow pod informe` y se obtiene lo que sus datos permitan.
 | CPU sostenida ≤ 25 % de la máquina | CPU del contenedor entero (cgroup) menos la de la propia medición, en la **peor ventana de 5 min**, entre `VTSHOW_POD_HILOS_MAQUINA` (16). Se salta el calentamiento (2 min) |
 | Fotogramas perdidos < 0.5 % | (duplicados + descartados que cuenta FFmpeg) / fotogramas totales, tras el calentamiento |
 | Desfase de audio y video < 100 ms **al final** | Destello y pitido simultáneos de la página, leídos en el stream; mediana de unos 6 pares; resolución ±20 ms. Se mide al inicio, cada 30 min y al terminar |
-| Memoria estable | Memoria de trabajo del contenedor (como `docker stats`); pendiente por mínimos cuadrados tras 10 min de calentamiento; pasa si crece ≤ 5 % por hora |
+| Memoria estable | Memoria de trabajo del contenedor (como `docker stats`); pendiente por mínimos cuadrados tras 10 min de calentamiento (o tras el calentamiento declarado, si es más largo); pasa si crece ≤ 5 % por hora |
 
 Condiciones sin las cuales ningún número vale (si faltan, el resultado es **no concluyente**, nunca «aprobado»):
-la medición dura ≥ 2 h; el pod no se reinició; la cocina estuvo activa (≥ 5 % de CPU de la máquina durante ≥ 50 %
-del tiempo, según el registro de la PC); y el stream tiene el perfil pedido (1280×720, ~30 fps, AAC 48 kHz,
+lo que cuenta dura ≥ 2 h (sin el calentamiento declarado, si lo hay); el pod no se reinició; la cocina estuvo activa
+(≥ 5 % de CPU de la máquina, de promedio, en ≥ 50 % de las ventanas de 10 min, según el registro de la PC: la cocina baja
+a casi cero entre etapas y eso no es «parada»); y el stream tiene el perfil pedido (1280×720, ~30 fps, AAC 48 kHz,
 fotograma clave cada 2 s). Si **alguna medida falla** el resultado es **no aprobado**, falten o no otras cosas.
 
 - **Aprobado →** hito 3: el avatar web y la voz dentro del pod. Antes, repetir la medición con la página real del

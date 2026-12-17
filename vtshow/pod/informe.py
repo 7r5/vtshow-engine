@@ -252,15 +252,24 @@ def _bitrate(muestras: list[dict]) -> dict | None:
     return {"medio_kbps": (pts[-1][1] - pts[0][1]) * 8 / (pts[-1][0] - pts[0][0]) / 1000}
 
 
-def _cocina(filas: list[dict], t_ini: float, t_fin: float, u: Umbrales) -> dict | None:
-    dentro = [f for f in filas if t_ini <= f.get("epoch", -1) <= t_fin]
+def _cocina(filas: list[dict], t0: float, t_fin: float, u: Umbrales, desde_s: float = 0.0) -> dict | None:
+    """La cocina en el registro de la PC. Lo que cuenta empieza `desde_s` después de `t0`; los tramos se ven desde `t0`."""
+    todas = [f for f in filas if t0 <= f.get("epoch", -1) <= t_fin]
+    dentro = [f for f in todas if f["epoch"] >= t0 + desde_s]
     if not dentro:
         return None
-    activas = sum(1 for f in dentro if f.get("cpu_cocina", 0) >= u.cocina_cpu_min_pct)
-    tramos: dict[int, list[bool]] = {}
+    activa = lambda f: f.get("cpu_cocina", 0) >= u.cocina_cpu_min_pct
+    ventanas: dict[int, list[float]] = {}
     for f in dentro:
-        tramos.setdefault(int((f["epoch"] - t_ini) // u.tramo_s), []).append(f.get("cpu_cocina", 0) >= u.cocina_cpu_min_pct)
-    return {"muestras": len(dentro), "activa_pct_tiempo": activas / len(dentro) * 100,
+        ventanas.setdefault(int((f["epoch"] - t0 - desde_s) // u.cocina_ventana_s), []).append(f.get("cpu_cocina", 0))
+    n_completas = int((t_fin - t0 - desde_s) // u.cocina_ventana_s)
+    completas = [v for k, v in sorted(ventanas.items()) if k < max(n_completas, 1)]       # una medición más corta que una ventana: la única
+    tramos: dict[int, list[bool]] = {}
+    for f in todas:
+        tramos.setdefault(int((f["epoch"] - t0) // u.tramo_s), []).append(activa(f))
+    return {"muestras": len(dentro), "activa_pct_tiempo": sum(activa(f) for f in dentro) / len(dentro) * 100,
+            "activa_pct_ventanas": sum(statistics.fmean(v) >= u.cocina_cpu_min_pct for v in completas) / len(completas) * 100,
+            "ventanas": len(completas),
             "activa_pct_tramos": [sum(tramos[k]) / len(tramos[k]) * 100 if k in tramos else None for k in range(max(tramos) + 1)],
             "cpu_media_pct": statistics.fmean(f.get("cpu_cocina", 0) for f in dentro),
             "cpu_total_media_pct": statistics.fmean(f.get("cpu_total", 0) for f in dentro),
@@ -286,6 +295,12 @@ def resumir(carpeta: Path, *, hilos_maquina: float = 16.0, umbrales: Umbrales = 
     t0 = muestras[0]["epoch_ms"] / 1000
     t1 = muestras[-1]["epoch_ms"] / 1000
     r["duracion_s"] = t1 - t0
+    # Lo que cuenta empieza donde se declaró al medir (`--calentamiento-min`), o donde se pida aquí: la regla se fija antes, no después.
+    desde = umbrales.evaluar_desde_s if umbrales.evaluar_desde_s is not None else float((meta.get("plan") or {}).get("calentamiento_s") or 0)
+    r["evaluar_desde_s"] = desde
+    if desde:
+        umbrales = replace(umbrales, cpu_calentamiento_s=max(umbrales.cpu_calentamiento_s, desde),
+                           memoria_calentamiento_s=max(umbrales.memoria_calentamiento_s, desde))
     r["cpu"] = _cpu(muestras, t0, umbrales, hilos_maquina)
     r["por_programa"] = _por_programa(muestras, t0, umbrales, meta.get("clk_tck", 100))
     r["memoria"] = _memoria(muestras, t0, umbrales)
@@ -295,7 +310,7 @@ def resumir(carpeta: Path, *, hilos_maquina: float = 16.0, umbrales: Umbrales = 
     r["perfil_stream"] = _perfil(sondas, meta, umbrales)
     r["bitrate"] = _bitrate(muestras)
     r["capturas"] = _capturas(carpeta)
-    r["cocina"] = _cocina(cargar_cocina(cocina_csv), t0, t1, umbrales) if cocina_csv else None
+    r["cocina"] = _cocina(cargar_cocina(cocina_csv), t0, t1, umbrales, desde) if cocina_csv else None
     ultima = (muestras[-1].get("pod") or {})
     r["advertencias_ffmpeg"] = ultima.get("advertencias_ffmpeg")
     return r
@@ -384,11 +399,13 @@ def a_markdown(r: dict, v: Veredicto, u: Umbrales) -> str:
     if r.get("advertencias_ffmpeg"):
         L += [f"FFmpeg dio {r['advertencias_ffmpeg']} advertencias (`docker logs`).", ""]
     L += ["## Cómo se midió", "",
+          *([f"- **Lo que cuenta empieza en el minuto {r['evaluar_desde_s'] / 60:g}**: ese calentamiento se declaró antes de medir (`--calentamiento-min`); "
+             "CPU, fotogramas, memoria, duración y cocina se evalúan desde ahí (reinicios y desfase, en toda la medición)."] if r.get("evaluar_desde_s") else []),
           f"- CPU: la que gasta el contenedor entero (cgroup), menos la de la propia medición; «sostenida» = la peor ventana de {u.cpu_ventana_s / 60:g} min, "
-          f"como porcentaje de {r['hilos_maquina']:g} hilos. Se salta el calentamiento ({u.cpu_calentamiento_s:g} s).",
+          f"como porcentaje de {r['hilos_maquina']:g} hilos. Se salta el calentamiento ({max(u.cpu_calentamiento_s, r.get('evaluar_desde_s') or 0):g} s).",
           f"- Fotogramas: duplicados + descartados que cuenta FFmpeg, entre los fotogramas totales, después del calentamiento.",
           f"- Memoria: memoria de trabajo del contenedor (como `docker stats`); la pendiente es de mínimos cuadrados, "
-          f"después de {u.memoria_calentamiento_s:g} s de calentamiento.",
+          f"después de {max(u.memoria_calentamiento_s, r.get('evaluar_desde_s') or 0):g} s de calentamiento.",
           "- Desfase: destello y pitido de la página de escena, leídos en el stream (ver `vtshow/pod/desfase.py`); resolución ±20 ms.",
           "- La página de escena de la prueba es mínima: un avatar de relleno y un audio en bucle. El avatar real puede gastar más.", ""]
     return "\n".join(L)
