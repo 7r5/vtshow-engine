@@ -572,6 +572,38 @@ def test_se_nota_que_una_sola_ventana_gigante_tape_una_cocina_parada(tmp_path):
                         lambda d: inf.test_una_cocina_parada_media_medicion_no_pasa_por_ventanas(d), tmp_path)
 
 
+def test_se_nota_que_un_archivo_vacio_que_ya_existia_se_quede_sin_encabezado(tmp_path):
+    import test_pod_anfitrion as anf
+    from vtshow.pod import anfitrion
+    detecta_en_carpetas(lambda mp: mp.setattr(anfitrion, "hace_falta_encabezado", lambda ruta: not Path(ruta).exists()),
+                        anf.verificar_un_archivo_que_ya_existia_vacio_recibe_el_encabezado, tmp_path)
+
+
+def test_se_nota_que_el_registro_sin_encabezado_se_lea_como_si_lo_tuviera(tmp_path):
+    detecta_en_carpetas(lambda mp: mp.setattr(informe, "_es_numero", lambda texto: False),
+                        inf.verificar_el_registro_sin_encabezado_o_con_bom_se_lee_igual, tmp_path)
+
+
+def test_se_nota_que_el_registro_con_bom_se_lea_mal(tmp_path):
+    import builtins
+
+    def abrir_sin_bom(ruta, *a, **kw):
+        kw["encoding"] = "utf-8"
+        return builtins.open(ruta, *a, **kw)
+    detecta_en_carpetas(lambda mp: mp.setattr(informe, "open", abrir_sin_bom, raising=False),
+                        inf.verificar_el_registro_sin_encabezado_o_con_bom_se_lee_igual, tmp_path)
+
+
+def test_se_nota_que_un_registro_sin_encabezado_se_descarte_en_el_informe(tmp_path):
+    original = informe.cargar_cocina
+
+    def solo_con_encabezado(ruta):
+        filas = original(ruta)
+        return filas if ruta.read_text(encoding="utf-8-sig").startswith("epoch") else []
+    detecta_en_carpetas(lambda mp: mp.setattr(informe, "cargar_cocina", solo_con_encabezado),
+                        inf.verificar_un_registro_sin_encabezado_cuenta_como_registro_de_la_pc, tmp_path)
+
+
 # ── el despliegue ────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("limite, valor", [("cpus", 2.0), ("mem_limit", "2g"), ("cpu_shares", 512)])
