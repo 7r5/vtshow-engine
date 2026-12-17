@@ -40,8 +40,9 @@ services:
       # Para sustituir la página de prueba por la del avatar (hito 3), ver docs/pod-pc.md:
       # VTSHOW_POD_ESCENA_URL: http://127.0.0.1:8772/
       # VTSHOW_POD_ESCENA_CMD: vtshow avatar --personaje pixela --puerto 8772
-      # Corrige un desfase CONSTANTE de audio medido (+ atrasa el audio, − lo adelanta). Por defecto 0.
-      # VTSHOW_POD_AUDIO_RETARDO_MS: "0"
+      # Corrige un desfase CONSTANTE de audio medido (+ atrasa el audio, − lo adelanta). Por defecto 0: se calibra
+      # en la PC con una medición corta (docs/pod-pc.md, «Calibrar») y se pone en despliegue/pod/.env.
+      VTSHOW_POD_AUDIO_RETARDO_MS: ${VTSHOW_POD_AUDIO_RETARDO_MS:-0}
     volumes:
       # Los datos crudos de cada medición (muestras, capturas, informe). Sobreviven al contenedor.
       - ${VTSHOW_MEDICION_HOST:-./medicion}:/medicion

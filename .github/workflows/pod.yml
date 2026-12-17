@@ -71,8 +71,10 @@ jobs:
           $COMPOSE exec -T pod vtshow pod medir --minutos 4 --carpeta /medicion/ci --muestra-s 5 --captura-s 20 \
             --sonda-min 1 --desfase-min 2 --calentamiento-s 30 --memoria-calentamiento-s 30
           code=$?
-          echo "código de medir: $code (2 = no concluyente, lo esperado en una medición corta)"
-          test "$code" = 2
+          # 4 minutos nunca pueden aprobar (0). Lo que sí se exige es que haya veredicto: 1 (alguna medida no pasa, p. ej. el
+          # desfase del runner o la memoria mientras el pod aún calienta) o 2 (no concluyente). Cualquier otro es un fallo del medidor.
+          echo "código de medir: $code (1 = no aprobado, 2 = no concluyente)"
+          test "$code" = 1 || test "$code" = 2
       - name: La medición midió todo, con el perfil pedido y sin nada del navegador en pantalla
         run: python despliegue/pod/ci_verificar.py despliegue/pod/medicion/ci --min-capturas 8
       - name: Un destino que no es local no arranca y no escribe la clave

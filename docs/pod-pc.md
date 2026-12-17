@@ -26,6 +26,16 @@ Una vez (Windows + Docker Desktop con WSL 2):
    crea `despliegue/pod/.env` con `VTSHOW_POD_HILOS_MAQUINA=<tus hilos lógicos>`.
 3. **psutil en Windows** (para el registro de que la cocina corría): `pip install ".[pc]"` desde la raíz del repo.
 
+**Calibrar el desfase de audio (5 min, antes de la medición de 2 h).** El audio llega unos 100–150 ms antes que
+la imagen en los dos entornos donde se probó (un sandbox y el runner del CI: −120 y −150 ms, con el audio antes).
+Es un desfase **constante** (no crece con el tiempo) que depende de la máquina, y con el umbral de 100 ms bastaría
+para no aprobar un pod sano. Antes de las 2 h: levanta el pod (paso 1 de abajo), corre
+`docker compose -f despliegue/pod/compose.yaml exec pod vtshow pod medir --minutos 5 --carpeta /medicion/calibrar --desfase-min 1`
+y lee en `informe.md` el «desfase al final» (negativo = el audio llega antes). Pon en `despliegue/pod/.env`
+`VTSHOW_POD_AUDIO_RETARDO_MS=<ese número sin el signo>` (p. ej. −150 → `150`), recrea el pod
+(`docker compose … up -d`) y vuelve a medir 5 min: el desfase debe quedar entre −50 y +50 ms. Si cambia entre
+medidas más de ±40 ms no es constante: no lo corrijas con esto, dilo.
+
 Cada medición:
 
 ```powershell
@@ -97,7 +107,7 @@ figura que respira, un audio en bucle) y la del avatar la reemplaza sin tocar el
 | `VTSHOW_POD_DESTINO` | `rtmp://mediamtx:1935/escena` | Solo destinos locales (esquema `rtmp://`, red privada o un nombre de servicio). Cualquier otro: el pod no arranca (código 3) y el error no escribe la clave |
 | `VTSHOW_POD_ANCHO`, `_ALTO`, `_FPS`, `_KBPS`, `_PRESET` | 1280, 720, 30, 3000, `veryfast` | El perfil de codificación (bitrate **fijo**, fotograma clave cada 2 s) |
 | `VTSHOW_POD_REPOSO_S` | 8 | Espera entre «Chromium ya pinta» y arrancar FFmpeg (ver «El reposo» en `docs/decisiones.md`) |
-| `VTSHOW_POD_AUDIO_RETARDO_MS` | 0 | Corrige un desfase **constante** medido (+ atrasa el audio, − lo adelanta). Solo con el informe en la mano |
+| `VTSHOW_POD_AUDIO_RETARDO_MS` | 0 | Corrige un desfase **constante** medido (+ atrasa el audio, − lo adelanta). Solo con el informe en la mano (ver «Calibrar») |
 | `VTSHOW_POD_HILOS_MAQUINA` | 16 | Para el porcentaje del informe |
 | `VTSHOW_POD_ESCENA_URL`, `_ESCENA_CMD`, `_ESCENA_DIR`, `_ESCENA_PUERTO` | página de prueba | La escena (arriba) |
 | `VTSHOW_POD_SILENCIO_FFMPEG_S` | 30 | Si FFmpeg no avanza en tanto tiempo, el pod se declara caído y Docker lo reinicia |

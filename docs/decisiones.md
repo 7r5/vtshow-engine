@@ -256,7 +256,9 @@ de `pacat`) dio −71 ms, así que la tubería (x11grab, Pulse, FFmpeg, RTMP, Me
 página y Chromium.
 **`VTSHOW_POD_AUDIO_RETARDO_MS`** (`-itsoffset` en la entrada de audio) corrige un desfase **constante**: con 120 ms
 el del sandbox pasó de −120 a ≈ −15 ms. Vale 0 por defecto porque el valor depende de la máquina: se ajusta con el
-número medido en la PC del manager, no con el de un sandbox de 4 hilos. En una observación de 14 minutos (una medida
+número medido en la PC del manager (paso «Calibrar» de `docs/pod-pc.md`), no con el de un sandbox de 4 hilos. En el
+runner del CI, sin ajuste, salió −152 ms: el desfase del audio adelantado es **sistemático en los dos entornos**, así
+que sin calibrar es probable que el pod no pase el umbral de 100 ms aunque esté sano. En una observación de 14 minutos (una medida
 cada 90 s) el desfase osciló entre −39 y +20 ms sin tendencia, así que no se agregó ninguna corrección de deriva; la
 medición de 2 horas lo vuelve a mirar (al inicio, cada 30 min y al final).
 

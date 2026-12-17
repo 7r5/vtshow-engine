@@ -135,11 +135,13 @@ def test_sin_psutil_dice_que_instalar(tmp_path, monkeypatch):
 @posix
 def test_ve_a_un_proceso_ocupado_por_su_linea_de_comando(tmp_path):
     psutil = pytest.importorskip("psutil")
-    codigo = "import time\nfin = time.time() + 6\nwhile time.time() < fin: sum(range(10000))\n# cocina_completa_de_mentira"
+    codigo = "import time\nfin = time.time() + 20\nwhile time.time() < fin: sum(range(10000))\n# cocina_completa_de_mentira"
     p = subprocess.Popen([sys.executable, "-c", codigo, "cocina_completa_de_mentira"])
     try:
         time.sleep(0.5)
         m = anfitrion.Muestreador(psutil, "cocina_completa_de_mentira")
+        time.sleep(1.0)
+        m.muestrear()                                  # la primera fila de un proceso que ya existía no tiene con qué compararse
         time.sleep(2.0)
         fila = m.muestrear()
         assert fila["cpu_cocina"] > 100 / m.hilos * 0.5, fila                  # medio hilo al menos
