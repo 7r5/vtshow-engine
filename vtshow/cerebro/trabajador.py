@@ -13,6 +13,9 @@ Las reglas que evitan gastar en vacío (2026-12-14: 8,515 llamadas sin nada que 
   mensajes sigan ahí.
 - Con el tema del manager y el chat callado, a lo más una vez cada `tema_cada_min` minutos.
 - Si hay una línea suya esperando su turno, o el Cerebro está en pausa, no se llama.
+
+Y una ayuda para que la voz conteste más rápido: cada línea que el Núcleo acepta (turno o redacción) se le pasa a
+`precalentar.Precalentador`, que le pide a la voz el audio por adelantado. Nunca bloquea ni tumba al Cerebro.
 """
 from __future__ import annotations
 
@@ -31,6 +34,7 @@ from .guardia import Cliente
 from .respuesta import Respuesta
 from .esquema import NOMBRE_REDACCION, NOMBRE_TURNO, esquema_redaccion, esquema_turno
 from .guardia import Llamador
+from .precalentar import Precalentador
 from .secretos import Llave, ocultar
 
 log = logging.getLogger("vtshow.cerebro")
@@ -53,6 +57,8 @@ class Cerebro:
         self._intentos: dict[tuple, int] = {}       # firma → llamadas que ya gastó
         self._redacciones: dict[int, int] = {}      # id de redacción → llamadas que ya gastó (-1 = cerrada)
         self.metricas: Counter = Counter()
+        # Con `correr` pide por un hilo propio; sin él (simulación, pruebas) pide en el momento.
+        self.precalentador = Precalentador(backend, reloj, self.config.get("voz"), self.metricas, llave=llave)
 
     # ── turnos ────────────────────────────────────────────────────
 
@@ -184,8 +190,10 @@ class Cerebro:
                 cuerpo["tema_id"] = trabajo.tema_id
             else:
                 cuerpo["continua"] = trabajo.continua
-            self.backend.proponer(**cuerpo)
+            tarea_id = self.backend.proponer(**cuerpo)
             self.metricas["hablo"] += 1
+            if tarea_id:
+                self.precalentador.pedir(texto)     # ya está entregada: precalentar es ayuda, nunca un paso
             return "hablo", None
         except Rechazado as e:
             self.metricas[f"rechazo:{e.codigo}"] += 1
@@ -233,6 +241,7 @@ class Cerebro:
                     escritas += 1
                     self.metricas["redacciones_escritas"] += 1
                     self._redacciones[r["id"]] = -1
+                    self.precalentador.pedir(texto)     # la voz la está esperando: que ya vaya haciendo su audio
                     break
                 except Rechazado as e:
                     self.metricas[f"rechazo_redaccion:{e.codigo}"] += 1
@@ -264,8 +273,10 @@ class Cerebro:
             parar.wait(espera)
 
     def correr(self, parar: threading.Event | None = None) -> None:
-        """Dos hilos: las redacciones (la voz las espera: long-poll) y los turnos (cada `poll_s`)."""
+        """Tres hilos: las redacciones (la voz las espera: long-poll), los turnos (cada `poll_s`) y el que le pide a la
+        voz que precalente lo que ya se aceptó (para que ninguno de los dos espere a la voz)."""
         parar = parar or threading.Event()
+        self.precalentador.iniciar(parar)           # antes que los hilos que le piden: ninguno espera a la voz
         hilo = threading.Thread(target=self._vigilar, daemon=True, name="redacciones",
                                 args=(parar, "redacciones", lambda: self.redactar_pendientes(espera_ms=20_000)))
         hilo.start()
@@ -274,6 +285,7 @@ class Cerebro:
         finally:
             parar.set()
             hilo.join(timeout=5)
+            self.precalentador.detener()
 
     def _ciclo(self) -> None:
         self.turno()

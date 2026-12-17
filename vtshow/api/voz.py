@@ -2,11 +2,17 @@
 
 Alcance `voz`. La key de ElevenLabs y el id de la voz nunca salen de aquí: el cliente pide texto y
 recibe un WAV. Cada respuesta dice qué voz la hizo (`X-Vtshow-Voz`) y si es la de pruebas.
+
+`precalentar` también la usa el Cerebro (alcance `voz_precalentar`, solo esa ruta): deja el audio en la caché
+antes de que el Conductor llegue a la línea. Como es dinero que se gasta por adelantado, quien no es el Conductor
+tiene un tope duro de letras por hora (`voz.precalentar_max_caracteres_hora` del personaje): lo que pasa del tope
+no se sintetiza y la respuesta dice cuántas se omitieron; esas líneas se sintetizan al decirlas, como siempre.
 """
 from __future__ import annotations
 
 import hashlib
 import threading
+from collections import deque
 from typing import Callable
 
 from fastapi import Depends, FastAPI
@@ -15,6 +21,7 @@ from pydantic import BaseModel, Field
 
 from ..nucleo.app import Nucleo, leer_secretos
 from ..nucleo.personaje import NucleoPersonaje
+from ..reloj import HORA
 from ..voz.proveedores import MAX_TEXTO
 from ..voz.servicio import ServicioVoz, crear_servicio
 
@@ -29,10 +36,42 @@ class PrecalentarIn(BaseModel):
     lineas: list[LineaIn] = Field(min_length=1, max_length=20)
 
 
-def registrar_voz(app: FastAPI, nucleo: Nucleo, voz_: Callable) -> dict[str, ServicioVoz]:
-    """Agrega las rutas de voz. `app.state.voces` guarda un servicio por personaje: las pruebas ponen ahí el suyo."""
+class TopePorHora:
+    """Letras por hora que se le permiten a quien solo precalienta. Ventana corrida de una hora, en memoria: reiniciar
+    el Núcleo la borra, y está bien (el Cerebro lleva su propia cuenta y el tope solo es la segunda cerradura)."""
+
+    def __init__(self, reloj, maximo: int):
+        self.reloj = reloj
+        self.maximo = maximo
+        self._usadas: deque[tuple[int, int]] = deque()          # (cuándo, letras)
+        self._candado = threading.Lock()
+
+    def admitir(self, largos: list[int]) -> int:
+        """Cuántas de estas líneas (por su largo, en orden) caben ahora; las que admite quedan contadas. Se detiene en
+        la primera que no cabe: lo que se omite es siempre lo más nuevo, nunca una del medio."""
+        with self._candado:
+            ahora = self.reloj.ahora()
+            while self._usadas and ahora - self._usadas[0][0] >= HORA:
+                self._usadas.popleft()
+            gastado = sum(n for _, n in self._usadas)
+            admitidas = 0
+            for n in largos:
+                if gastado + n > self.maximo:
+                    break
+                gastado += n
+                self._usadas.append((ahora, n))
+                admitidas += 1
+            return admitidas
+
+
+def registrar_voz(app: FastAPI, nucleo: Nucleo, voz_: Callable, precalentar_: Callable) -> dict[str, ServicioVoz]:
+    """Agrega las rutas de voz. `app.state.voces` guarda un servicio por personaje: las pruebas ponen ahí el suyo.
+
+    `voz_` deja entrar a quien tenga `voz`; `precalentar_`, a quien tenga `voz` o `voz_precalentar` (y dice quién es)."""
     voces: dict[str, ServicioVoz] = {}
+    topes: dict[str, TopePorHora] = {}
     app.state.voces = voces
+    app.state.topes_precalentar = topes
     candado = threading.Lock()
     P = "/v1/personajes/{slug}/voz"
 
@@ -56,9 +95,25 @@ def registrar_voz(app: FastAPI, nucleo: Nucleo, voz_: Callable) -> dict[str, Ser
             "X-Vtshow-Cache": "acierto" if dicho.desde_cache else "fallo", "X-Vtshow-Clave": dicho.clave,
             "X-Vtshow-Duracion-Ms": str(dicho.duracion_ms), "X-Vtshow-Sha256": hashlib.sha256(wav).hexdigest()})
 
+    def tope(p: NucleoPersonaje) -> TopePorHora:
+        with candado:
+            if p.slug not in topes:
+                topes[p.slug] = TopePorHora(nucleo.reloj, p.paquete.personaje.voz.precalentar_max_caracteres_hora)
+            return topes[p.slug]
+
     @app.post(P + "/precalentar")
-    def precalentar(cuerpo: PrecalentarIn, p: NucleoPersonaje = Depends(voz_)):
-        return {"sintetizadas": servicio(p).precalentar([(l.texto, l.filtro, l.filtro_parametros) for l in cuerpo.lineas])}
+    def precalentar(cuerpo: PrecalentarIn, quien=Depends(precalentar_)):
+        p, cred = quien
+        lineas = [(l.texto, l.filtro, l.filtro_parametros) for l in cuerpo.lineas]
+        omitidas = 0
+        if not cred.puede("voz", p.slug):                              # no es el Conductor: tiene tope duro
+            admitidas = tope(p).admitir([len(" ".join(t.split())) for t, _, _ in lineas])
+            lineas, omitidas = lineas[:admitidas], len(lineas) - admitidas
+            if omitidas:
+                p.salud.alarma("voz", "aviso", "se alcanzó el tope de letras por hora para precalentar la voz: las "
+                               "líneas de más se sintetizan al decirlas (suenan igual, un poco más tarde)",
+                               clave="voz_tope_precalentar")
+        return {"sintetizadas": servicio(p).precalentar(lineas) if lineas else 0, "omitidas": omitidas}
 
     @app.get(P + "/estado")
     def estado(p: NucleoPersonaje = Depends(voz_)):
