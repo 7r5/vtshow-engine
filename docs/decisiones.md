@@ -317,7 +317,7 @@ avatar tendrá que ofrecer los suyos (contrato en `docs/pod-pc.md`).
 - El resto de la Biblia de Pixela: personalidad pública, canon de stream, módulos, tarjetas, ejemplos y gustos (ver `personajes/pixela/biblia/LEEME.md`).
 - Los *scopes* exactos de EventSub para canjes de puntos y mensajes retenidos por AutoMod (hito 5).
 - Que OpenAI responda como supone el falso (ver «Cerebro con OpenAI»): `vtshow cerebro probar --completo` con la key real.
-- Que Meta responda como supone el falso (ver «Meta (Muse Ember) como segundo proveedor»): `vtshow cerebro probar --perfil ember --completo` con su key real.
+- Meta: probado con su key real el 2026-12-17 (200, caché, esquema); falta ver dónde viene el razonamiento en `usage` y el `finish_reason` de un rechazo (ver «Meta (Muse Ember) como segundo proveedor»).
 - **Hito 2:** la medición de 2 horas en la PC del manager, con la cocina trabajando (`docs/pod-pc.md`). Hasta entonces el pod **no está aprobado**.
 
 ## Servidor MCP para Muse (2026-12-16)
@@ -392,20 +392,24 @@ gasto, la memoria y las reglas del Núcleo son los mismos; solo cambia el client
 Cerebro reescribe sin el nombre o ignora ese mensaje). «Meta» sola NO se bloquea (es una palabra normal: «mi meta»);
 «Meta AI» y «Meta Muse» sí. Si el manager prefiere lo contrario, es una línea de `limites.yaml`.
 
-**Sin verificar contra la API real** (el falso solo comprueba que mi código cumple el contrato como lo entendí; lo
-confirma `vtshow cerebro probar --perfil ember --completo` con la key de Meta, que imprime los campos de uso):
+**Verificado con la key real** (primera prueba en el NAS, 2026-12-17, `vtshow cerebro probar --perfil ember --completo`,
+costo $0.0008): la key `LLM_…` en `Authorization: Bearer` es aceptada; el esquema estricto con `anyOf` para los nulos
+es aceptado (200, y la respuesta se entiende); `usage` trae `prompt_tokens`, `completion_tokens`, `total_tokens`,
+`prompt_tokens_details.cached_tokens` y `completion_tokens_details.reasoning_tokens`; **`prompt_tokens` incluye lo
+cacheado** (la misma entrada de 8 344 tokens salió con 0 y luego con 8 308 de caché) y la caché sí baja el costo
+(de $0.000699 a $0.000085 con los precios de Ember 1.1: cuadra al centavo con la cuenta del código).
 
-- Si `completion_tokens` incluye los tokens de razonamiento. Meta no documenta el detalle del razonamiento. Si no los
-  incluyera, el libro subestimaría el costo de Ember (la cota previa y `max_completion_tokens` siguen acotando el
-  gasto real); se compara con el panel de uso de Meta tras el primer stream.
-- Si `prompt_tokens` incluye lo cacheado (se asume que sí, como en OpenAI; el código no deja que lo cacheado pase de la
-  entrada).
+**Sin verificar contra la API real** (el falso solo comprueba que mi código cumple el contrato como lo entendí):
+
+- Si `completion_tokens` incluye los tokens de razonamiento. La prueba solo mostró los NOMBRES de los campos; ahora
+  `probar` imprime también los conteos y dice dónde viene el razonamiento. Mientras tanto el cliente se cubre en los dos
+  casos: si el total demuestra que el razonamiento va aparte (total = entrada + salida + razonamiento), lo suma a la
+  salida; si ya viene dentro, no lo cuenta doble. En la primera prueba, 327 tokens de salida para una frase corta
+  sugieren que ya va dentro.
 - Los valores de `finish_reason` fuera de `stop`/`length` y cómo responde un rechazo (`message.refusal` o
   `content_filter` están contemplados; cualquier otro valor se anota como `json_invalido`).
-- Que el esquema estricto con `anyOf` para los nulos y `enum` dentro de la rama sea aceptado: si da 400,
-  `probar` lo mostrará como `400:invalid_request…` en la primera llamada.
-- Que el formato de la key (`LLM_<número>_…`) sea siempre ese: lo conocido sale de un ejemplo de su documentación.
-  Aunque no lo fuera, la key exacta se tacha por su valor.
+- Que el formato de la key (`LLM_<número>_…`) sea siempre ese: lo conocido sale de un ejemplo de su documentación y de
+  la primera key real. Aunque no lo fuera, la key exacta se tacha por su valor.
 
 ## Voz (2026-12-16)
 

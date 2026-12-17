@@ -70,6 +70,22 @@ def campos_de_uso(uso: object) -> list[str]:
     return sorted(set(nombres))
 
 
+def conteos_de_uso(uso: object) -> dict[str, int]:
+    """Los CONTEOS de tokens que devolvió la API (números, nunca texto), por su nombre: `vtshow cerebro probar` los
+    imprime para ver, con la key real, si el razonamiento viene dentro de la salida o aparte."""
+    if not isinstance(uso, dict):
+        return {}
+    plano: dict[str, object] = {}
+    for k, v in uso.items():
+        if isinstance(v, dict):
+            plano.update(v)
+        else:
+            plano[k] = v
+    nombres = ("prompt_tokens", "completion_tokens", "total_tokens", "cached_tokens", "reasoning_tokens")
+    return {k: int(plano[k]) for k in nombres
+            if isinstance(plano.get(k), int) and not isinstance(plano[k], bool) and plano[k] >= 0}
+
+
 def error_de_http(r: httpx.Response, es_fatal: Callable[[int, str], bool]) -> Respuesta:
     """Un 4xx/5xx convertido en `Respuesta`. `es_fatal(estado, codigo)`: ¿insistir no arregla nada (key mala, sin
     saldo, modelo que no existe)? Un 429 normal trae cuánto esperar en `Retry-After`."""

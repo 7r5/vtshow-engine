@@ -189,6 +189,38 @@ def test_el_uso_se_lee_del_formato_de_meta_y_la_segunda_llamada_aprovecha_la_cac
     assert a["entrada_tokens"] > 1000 and a["salida_tokens"] > 0
 
 
+def entender(**uso):
+    """La respuesta de Meta con ese `usage`, tal cual la entiende el cliente."""
+    cliente = ClienteMeta(Llave(LLAVE_DE_PRUEBA), http=httpx.Client(transport=MetaFalso().transporte(), base_url=BASE_META))
+    cuerpo = {"choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}], "usage": uso}
+    return cliente._entender(cuerpo, 200)
+
+
+def test_el_razonamiento_se_cobra_como_salida_ni_de_menos_ni_doble():
+    """La primera prueba real (2026-12-17) mostró `completion_tokens_details.reasoning_tokens` y `total_tokens`, pero
+    no si el razonamiento ya va dentro de `completion_tokens`. Si va dentro, no se suma; si el total demuestra que va
+    aparte (total = entrada + salida + razonamiento), se suma; y sin esos números no se inventa nada."""
+    detalle = {"reasoning_tokens": 200}
+    dentro = entender(prompt_tokens=1000, completion_tokens=300, total_tokens=1300, completion_tokens_details=detalle)
+    aparte = entender(prompt_tokens=1000, completion_tokens=100, total_tokens=1300, completion_tokens_details=detalle)
+    sin_total = entender(prompt_tokens=1000, completion_tokens=100, completion_tokens_details=detalle)
+    sin_razonar = entender(prompt_tokens=1000, completion_tokens=100, total_tokens=1100)
+    assert dentro.salida == 300, "ya venía dentro: no se cuenta doble"
+    assert aparte.salida == 300, "venía aparte: se cobra como salida"
+    assert sin_total.salida == 100 and sin_razonar.salida == 100, "sin el dato no se inventa"
+    assert aparte.entrada == 1000 and aparte.extra["conteos_de_uso"]["reasoning_tokens"] == 200
+
+
+def test_probar_imprime_los_conteos_y_dice_donde_viene_el_razonamiento(nucleo, datos, personajes_dir, reloj):
+    for aparte, frase in ((False, "ya viene dentro de completion_tokens"), (True, "viene aparte de completion_tokens")):
+        srv = MetaFalso(razonamiento_tokens=150, razonamiento_aparte=aparte)
+        codigo, texto = resultado_de_probar(datos, personajes_dir, reloj, perfil="ember", cliente=srv.cliente())
+        assert codigo == 0 and "conteos de la API:" in texto and "reasoning_tokens 150" in texto
+        assert "prompt_tokens" in texto and "completion_tokens" in texto and "total_tokens" in texto
+        assert f"razonamiento: {frase}" in texto
+        assert ("viene aparte" in texto) is aparte
+
+
 def test_el_costo_de_ember_sale_de_la_pagina_de_precios_de_meta(p):
     """dev.meta.ai/docs/pricing-rate-limits, 2026-12-16 (USD por millón): si Meta cambia, se cambia aquí y en el yaml."""
     precios = p.paquete.cerebro.precios
