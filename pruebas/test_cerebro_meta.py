@@ -360,7 +360,7 @@ def test_cada_cliente_manda_su_key_solo_a_su_proveedor():
 
 def test_la_key_de_meta_viaja_solo_en_la_cabecera_y_una_mala_no_deja_rastro(p, srv, reloj, cfg_ember, caplog):
     en_vivo(p, reloj)
-    mala = "LLM_1111111111111111_malisima0000000000"
+    mala = "LLM_1111111111111111_pruebamalisima0000000000"
     c = Cerebro(BackendLocal(p, cerebro=cfg_ember), srv.cliente(Llave(mala)), reloj, llave=Llave(mala), slug="pixela")
     hola(p)
     with caplog.at_level("DEBUG"):
@@ -373,7 +373,7 @@ def test_la_key_de_meta_viaja_solo_en_la_cabecera_y_una_mala_no_deja_rastro(p, s
 
 def test_ocultar_tacha_las_keys_de_meta_y_de_openai():
     llave = Llave("clave-rara-sin-prefijo-123")
-    texto = "falló con LLM_1607358788850350_nx9AbCdEfGhIjKlMnOp y sk-proj-AAAAAAAAAAAAAAAA y clave-rara-sin-prefijo-123"
+    texto = "falló con LLM_1607358788850350_pruebaAbCdEfGhIjKlMnOp y sk-proj-AAAAAAAAAAAAAAAA y clave-rara-sin-prefijo-123"
     assert ocultar(texto, llave) == "falló con «key» y «key» y «key»"
     assert ocultar("el modelo LLM_pequeño y sin números LLM_x", llave) == "el modelo LLM_pequeño y sin números LLM_x"
 
@@ -410,10 +410,10 @@ def test_la_alarma_de_la_api_tacha_una_key_de_meta(nucleo):
     token = tokens.nuevo("cerebro", ["pixela"])
     cliente = TestClient(crear_app(nucleo, tokens, programar_cada_s=None))
     r = cliente.post("/v1/personajes/pixela/cerebro/alarmas", headers={"Authorization": f"Bearer {token}"},
-                     json={"severidad": "aviso", "mensaje": "falló con LLM_1607358788850350_nx9AbCdEfGhIjKlMnOp"})
+                     json={"severidad": "aviso", "mensaje": "falló con LLM_1607358788850350_pruebaAbCdEfGhIjKlMnOp"})
     assert r.status_code == 200
     guardado = json.dumps([dict(f) for f in p.db.todos("SELECT * FROM alarmas")], ensure_ascii=False)
-    assert "nx9AbCdEf" not in guardado and "«key»" in guardado
+    assert "pruebaAbCdEf" not in guardado and "«key»" in guardado
 
 
 def test_git_ignora_la_key_de_meta_y_el_compose_no_la_pone_en_el_entorno():

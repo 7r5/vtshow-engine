@@ -57,6 +57,17 @@ def _logs(llave: Llave | None) -> None:
 def servir(*, datos: Path, api: str, slug: str, token_archivo: str | None = None,
            entorno: Mapping[str, str] | None = None, backend: BackendHttp | None = None) -> int:
     entorno = os.environ if entorno is None else entorno
+    # Sin ninguna key no hace falta ni preguntarle al Núcleo: se dice dónde ponerlas y se sale (nunca llama a nadie).
+    sin_key = []
+    for proveedor in PROVEEDORES:
+        try:
+            cargar_llave(datos, entorno, proveedor)
+            break
+        except SinLlave as e:
+            sin_key.append(f"✗ {e}")
+    else:
+        print("\n".join(sin_key), file=sys.stderr)
+        return 2
     try:
         token = _token(entorno, token_archivo)
     except SinLlave as e:
