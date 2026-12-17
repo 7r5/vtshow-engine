@@ -34,15 +34,36 @@ def cargar_jsonl(ruta: Path) -> list[dict]:
 
 
 def cargar_cocina(ruta: Path) -> list[dict[str, float]]:
-    """El registro de la PC (`vtshow pod anfitrion`): epoch, cpu_total, cpu_cocina, cpu_wsl (% de la máquina)."""
+    """El registro de la PC (`vtshow pod anfitrion`): epoch, cpu_total, cpu_cocina, cpu_wsl (% de la máquina).
+
+    Acepta también un archivo sin encabezado (el registro de una PC cuyo archivo ya existía al arrancar) y uno con la marca
+    de orden de bytes (BOM) que ponen algunos editores de Windows: los datos son los mismos, y rechazarlos solo
+    llevaría a decir «no hay registro» con el registro delante.
+    """
+    from .anfitrion import CAMPOS
     filas = []
-    with open(ruta, newline="", encoding="utf-8") as f:
-        for fila in csv.DictReader(f):
-            try:
-                filas.append({k: float(v) for k, v in fila.items() if v not in (None, "")})
-            except ValueError:
-                continue
+    with open(ruta, newline="", encoding="utf-8-sig") as f:
+        lineas = list(csv.reader(f))
+    if lineas and _es_numero(lineas[0][0] if lineas[0] else ""):
+        lineas = [CAMPOS] + lineas                # sin encabezado: la primera fila ya es un dato
+    if not lineas:
+        return filas
+    campos = [c.strip() for c in lineas[0]]
+    for celdas in lineas[1:]:
+        fila = dict(zip(campos, celdas))
+        try:
+            filas.append({k: float(v) for k, v in fila.items() if v not in (None, "")})
+        except ValueError:
+            continue
     return filas
+
+
+def _es_numero(texto: str) -> bool:
+    try:
+        float(texto)
+        return True
+    except ValueError:
+        return False
 
 
 # ── estadística ─────────────────────────────────────────────────────
