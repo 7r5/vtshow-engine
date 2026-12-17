@@ -103,7 +103,7 @@ def test_cortar_el_stream_lleva_a_la_despedida(nucleo, p, reloj, mundo):
     nucleo.comandos["pixela"].confirmar(r["id"])
     assert p.fila.sesion_activa()["estado"] == "cierre"
     mundo.vaciar()
-    assert any("Los quiero mucho" in a.texto for a in mundo.voz.registro)
+    assert any("Gracias por venir" in a.texto for a in mundo.voz.registro)
 
 
 # ── cocina ────────────────────────────────────────────────────────

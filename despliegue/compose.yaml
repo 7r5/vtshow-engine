@@ -8,6 +8,17 @@
 # la API de respaldo de SQLite (segura con WAL).
 name: vtshow-v2   # no choca con el compose del sistema actual
 
+# Los personajes reales NO viven en este repo (ver docs/despliegue-nas.md, «Los personajes viven aparte»): se monta
+# la carpeta `personajes/` de su propio repo privado sobre /app/personajes. Sin VTSHOW_PERSONAJES_HOST se usa la de
+# este repo (la plantilla y el personaje de ejemplo). Solo lectura: el motor nunca escribe en ella.
+x-personajes: &personajes
+  type: bind
+  source: ${VTSHOW_PERSONAJES_HOST:-../personajes}
+  target: /app/personajes
+  read_only: true
+  bind:
+    create_host_path: false
+
 services:
   nucleo:
     build:
@@ -19,6 +30,7 @@ services:
       - "${VTSHOW_PUERTO:-8770}:8770"   # solo alcanzable por la tailnet: el NAS no reenvía puertos
     volumes:
       - ${VTSHOW_DATOS_HOST:?define VTSHOW_DATOS_HOST en .env}:/datos
+      - *personajes
     environment:
       TZ: America/Mexico_City
     mem_limit: 512m
@@ -95,6 +107,7 @@ services:
       VTSHOW_TOKEN_CEREBRO: ${VTSHOW_TOKEN_CEREBRO:-}
       OPENAI_API_KEY_FILE: /run/secretos/openai.yaml
     volumes:
+      - *personajes
       - type: bind
         source: ${VTSHOW_DATOS_HOST}/secretos/openai.yaml
         target: /run/secretos/openai.yaml
@@ -115,6 +128,7 @@ services:
       VTSHOW_TOKEN_CEREBRO: ${VTSHOW_TOKEN_CEREBRO:-}
       META_API_KEY_FILE: /run/secretos/meta.yaml
     volumes:
+      - *personajes
       - type: bind
         source: ${VTSHOW_DATOS_HOST}/secretos/meta.yaml
         target: /run/secretos/meta.yaml

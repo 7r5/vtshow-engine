@@ -1,0 +1,53 @@
+# Frases de respaldo. Casi todo lo escribe el Cerebro en el momento (recetas con
+# «improvisar» y `improvisar.descripciones` en biblia/biblia.yaml); estas frases
+# solo suenan si no llegó a tiempo, así que nunca hay silencio. Lo que no tiene
+# descripción (pedir el link, la respuesta a un DM) sí se dice tal cual.
+# Varias opciones = variedad. Cada clave solo acepta las variables indicadas;
+# `vtshow validar` lo revisa.
+saludo_uno:            # {nombre}
+  - "¡Hola, {nombre}! Qué bueno verte por aquí."
+  - "¡{nombre}, bienvenido al stream!"
+  - "¡Llegó {nombre}! Hola, hola."
+saludo_varios:         # {nombres}
+  - "¡Hola, {nombres}! Bienvenidos al stream."
+  - "¡Qué bueno tenerlos aquí, {nombres}!"
+saludo_generico:
+  - "¡Hola! Bienvenido al stream."
+saludo_cumpleanos:     # {nombre}
+  - "¡{nombre}! Mi memoria dice que hoy es tu cumpleaños. ¡Muchas felicidades!"
+sub:                   # {nombre}
+  - "¡{nombre}, muchísimas gracias por la sub! ¡Fiesta!"
+donacion:              # {nombre}
+  - "¡{nombre}, muchísimas gracias por el apoyo, de verdad!"
+bits:                  # {nombre} {cantidad}
+  - "¡{nombre}, gracias por esos {cantidad} bits!"
+follow:                # {nombre}
+  - "{nombre}, ¡gracias por el follow! Bienvenido."
+acuse_cancion:         # {nombre} {titulo}
+  - "{nombre}, ya mandé a producir tu canción: {titulo}."
+cancion_ya_pedida:     # {nombre} {titulo}
+  - "{nombre}, {titulo} ya está en la fila, ¡ya viene!"
+cancion_ya_cantada:    # {nombre} {titulo}
+  - "{nombre}, {titulo} ya la canté hoy; pídeme otra."
+pedidos_de_mas:        # {nombre}
+  - "{nombre}, ya tienes dos canciones esperando; primero salen esas."
+pedir_link:            # {nombre}
+  - "{nombre}, no encuentro esa, mejor pásame el link."
+presentacion_cancion:  # {titulo} {artista} {nombre}
+  - "Esta va recién horneada para {nombre}: {titulo}."
+  - "Recién salida de la cocina, para {nombre}: {titulo}."
+comentario_cancion:    # {titulo} {nombre}
+  - "¡Uf, {titulo}! Me encantó cantarla."
+  - "Ay, {titulo} siempre me llega al corazón."
+  - "¡{titulo}, con todo el sentimiento!"
+apertura:
+  - "¡Hola a todos! Ya estamos en vivo."
+despedida:             # {proximo}
+  - "Muchas gracias por acompañarme hoy. Nos vemos {proximo}, hora local. Gracias por venir."
+anuncio_sonidero:      # {nombre} — con su voz normal, antes de cambiar a la escena SONIDERA
+  - "Aguas, que ahí viene un saludo sonidero para {nombre}."
+  - "Prepárense, que este saludo sonidero va para {nombre}."
+chat_cancion:          # {titulo} {artista} {nombre} — va escrito en el chat, no en voz
+  - "🎵 Sonando: {titulo} · dedicada a {nombre} 💜 Pide la tuya con !cancion"
+respuesta_dm:
+  - "Eso fue por mensaje privado; los mensajes privados no se cuentan al aire."

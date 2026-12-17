@@ -1,0 +1,88 @@
+# La Biblia de Pixela: su personalidad por capas (definición fijada el 2026-12-03).
+# Orden de autoridad: si dos capas fijas se contradicen, manda la de más arriba.
+# Las reglas mecánicas de abajo son las del Director (validar_linea y el armado
+# por capas), portadas tal cual; el Núcleo las hace cumplir en código.
+capas_fijas:
+  - personalidad_publica.md     # autoridad máxima (pendiente de copiar; ver LEEME.md)
+  - canon_core.md               # el núcleo: va en TODAS las generaciones
+
+modulos:
+  max_por_turno: 2
+  forzados:                     # tipo de turno → módulo que siempre suma puntos
+    juego: [juego.md]
+    saludo: [vocabulario.md]
+  gustos:
+    archivo: gustos.md
+    tags: [anime, videojuego, juego, musica, cancion, hololive, tecnologia, puebla,
+           gusto, favorito, rocola, balada]
+
+ejemplos:
+  archivo: ejemplos_oro.json
+  max_por_turno: 3
+
+salida:
+  largo_maximo: 220             # 1–2 frases para decir en voz alta
+  largo_libre_con: [sonidera]   # el saludo sonidero lleva su propio formato
+  max_preguntas_seguidas: 2     # la tercera pregunta seguida es falla
+  similitud_maxima: 0.86        # contra las últimas 12 líneas dichas
+  ultimas_para_comparar: 12
+
+# Fallas de estilo: la primera vez se pide regenerar con la corrección;
+# si el segundo intento sigue fallando, la línea pasa y queda anotada
+# (el Director hacía lo mismo: «fallar suave»).
+estilo:
+  - nombre: relleno genérico
+    patron: 'que interesante|cada quien su opinion|muchas gracias por tus palabras|significan mucho para mi'
+  - nombre: «qué bueno» suelto
+    patron: 'que bueno'
+    largo_maximo: 90
+  - nombre: saludo o respuesta de plantilla
+    patron: 'bienvenidos a mi canal|bienvenidos a un stream mas|no olviden seguirme|espero que la pasen muy bien|gracias por tu apoyo'
+  - nombre: slang de aprobación («padre», «chido»)
+    patron: '\b(?:que|muy|bien|esta|estuvo|es|quedo|estaba|suena|se ve)\s+(?:muy\s+)?(?:padre|chido)\b|\bchido\s*[!.…]*$|^\s*[¡!]*\s*padre\s*[!.…]*$|\bpadrisimo\b'
+    excepto_si_sigue: '^(?:\s+de\b|\s+soltero\b|\s+soltera\b|\s+primerizo\b|\s+primeriza\b)'
+
+ambiente:                       # filtro por tema (2026-12-04)
+  serio: 'murio|fallecio|enferm|hospital|cancer|deprim|ansiedad|reclamo|queja formal|perdi mi trabajo|me corrieron|me despidieron|en serio|estoy mal|me siento mal|perdon'
+  chiste_prohibido_en_serio: 'pobre|pobreza|mis finanzas|mi cuenta de banco|cuenta de banco|no me alcanza|fondo de inversion|sigo igual de pobre|tan pobre|quincena'
+
+# Ritmo del chat (2026-12-16, regla del manager): con poca gente se responde
+# cada mensaje y se desarrolla cada cosa; con mucha gente se elige a quién
+# responder y lo que esperó demasiado se deja ir (lo serio y el manager, nunca).
+ritmo:
+  ventana_min: 3                # se mide el chat de los últimos 3 minutos
+  tranquilo:                    # hasta aquí es «tranquilo»
+    mensajes_por_min: 3
+    espectadores: 15
+  concurrido:                   # desde aquí es «concurrido»
+    mensajes_por_min: 10
+    espectadores: 40
+  continuaciones_maximas:       # líneas extra sobre lo mismo cuando nadie espera
+    tranquilo: 3                # con poca gente se desarrolla cada cosa
+    normal: 1
+    concurrido: 0
+  continuar_dentro_de_s: 120
+  responder_en_concurrido: 5    # mensajes que ve el Cerebro con mucha gente
+  espera_maxima_s:              # cuánto puede esperar un mensaje antes de dejarlo ir
+    tranquilo: null             # con poca gente, ninguno se deja ir
+    normal: 180
+    concurrido: 60
+
+# Nada de frases exactas (2026-12-16, regla del manager): el Cerebro escribe
+# cada línea en el momento a partir de una descripción. Las recetas usan
+# «improvisar»; lo que no es receta toma su descripción de aquí. La frase de
+# frases.yaml es el respaldo si el Cerebro no llega a tiempo.
+improvisar:
+  gracia_s: 2.5                 # con la voz libre, cuánto espera antes de usar el respaldo
+  saludos_en_concurrido: false  # con mucha gente, los saludos van directo con la frase
+  descripciones:                # variables: {nombre} {nombres} {cantidad} {titulo} {artista}
+    saludo: "saluda por su nombre a {nombres}, que acaban de llegar al stream; cálida y en una frase"
+    saludo_cumpleanos: "saluda a {nombre}, que hoy cumple años: felicítale con mucho cariño, en una o dos frases"
+    bits: "agradece a {nombre} sus {cantidad} bits, por su nombre y en una frase"
+    follow: "agradece a {nombre} el follow y dale la bienvenida, en una frase corta"
+    donacion: "agradece a {nombre} su donación con mucho cariño, por su nombre y en una o dos frases"
+    acuse_cancion: "dile a {nombre} que ya mandaste a producir su canción «{titulo}» y que pronto la cantas"
+    cancion_ya_pedida: "dile a {nombre} que «{titulo}» ya está en la fila y que ya viene, sin prometer cuándo"
+    cancion_ya_cantada: "dile a {nombre} con cariño que «{titulo}» ya la cantaste hoy y que te pida otra"
+    pedidos_de_mas: "dile a {nombre} con cariño que ya tiene dos canciones esperando y que primero salen esas"
+

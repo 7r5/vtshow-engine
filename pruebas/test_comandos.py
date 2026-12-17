@@ -90,7 +90,7 @@ def test_al_despedirte_felicita_a_pepe(p, reloj, mundo):
     mundo.vaciar()
     dichos = [a.texto for a in mundo.voz.registro]
     assert "¡Feliz cumpleaños, Pepe!" in dichos
-    assert dichos.index("¡Feliz cumpleaños, Pepe!") < next(i for i, d in enumerate(dichos) if "Los quiero" in d)
+    assert dichos.index("¡Feliz cumpleaños, Pepe!") < next(i for i, d in enumerate(dichos) if "Gracias por venir" in d)
     assert p.db.valor("SELECT estado FROM pendientes_cierre") == "dicho"
 
 

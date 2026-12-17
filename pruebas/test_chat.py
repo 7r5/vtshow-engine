@@ -133,7 +133,7 @@ def test_el_manager_manda_al_chat_un_texto_o_un_link(p, reloj):
     r = cmd.recibir(clave="c2", comando="mandar_al_chat", args={"enlace": "todo"})
     assert r["estado"] == "hecho"
     assert [m["texto"] for m in bandeja(p)] == ["Hoy hay sorteo a las 9, ¡no se vayan!",
-                                                "Todas mis redes 💜 https://linktr.ee/pixela.canal"]
+                                                "Todas mis redes 💜 https://example.org/pixela"]
     r = cmd.recibir(clave="c3", comando="mandar_al_chat", args={"enlace": "facebook"})
     assert r["estado"] == "rechazado" and r["resultado"]["codigo"] == "enlace_desconocido"
 

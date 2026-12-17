@@ -375,19 +375,19 @@ def test_con_el_tope_diario_alcanzado_no_se_hace_ninguna_llamada(p, srv, cere, r
 
 
 def test_el_tope_mensual_manda_aunque_hoy_no_se_haya_gastado(p, srv, cere, reloj):
-    p.paquete.cerebro.presupuesto.mensual_usd = 0.0005
+    p.paquete.cerebro.presupuesto.mensual_usd = 0.0001
     hola(p)
     assert cere.turno() == "bloqueado:tope_mensual" and srv.peticiones == []
 
 
 def test_se_pregunta_con_lo_maximo_que_costaria_no_con_lo_que_costo_antes(p, srv, cere):
-    p.paquete.cerebro.presupuesto.diario_usd = 0.001           # cabe lo que cuesta una llamada, no su cota
+    p.paquete.cerebro.presupuesto.diario_usd = 0.0003          # cabe lo que cuesta una llamada, no su cota
     hola(p)
     assert cere.turno() == "bloqueado:tope_diario" and srv.peticiones == [], "ni siquiera la primera: podría pasarse"
 
 
 def test_el_gasto_se_corta_justo_antes_de_pasarse_del_tope(p, srv, cere, reloj):
-    p.paquete.cerebro.presupuesto.diario_usd = 0.003
+    p.paquete.cerebro.presupuesto.diario_usd = 0.001
     hechos = 0
     for i in range(12):
         hola(p, f"Fan{i}", f"mensaje {i}")
@@ -398,7 +398,7 @@ def test_el_gasto_se_corta_justo_antes_de_pasarse_del_tope(p, srv, cere, reloj):
         p.db.ejecutar("UPDATE tareas SET estado = 'hecha' WHERE origen = 'cerebro' AND estado = 'pendiente'")
         reloj.avanzar(5 * SEGUNDO)
     total = sum(f["costo_microusd"] for f in filas(p))
-    assert 0 < hechos < 12 and total <= 3000, f"{hechos} turnos, ${total / 1e6}"
+    assert 0 < hechos < 12 and total <= 1000, f"{hechos} turnos, ${total / 1e6}"
     assert ciclos(cere, reloj, 3)[-1].startswith("bloqueado")
 
 

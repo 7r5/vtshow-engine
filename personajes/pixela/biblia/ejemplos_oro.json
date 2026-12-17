@@ -1,0 +1,221 @@
+[
+  {
+    "emotion": "feliz",
+    "tags": [
+      "saludo",
+      "entrada",
+      "bienvenido"
+    ],
+    "situacion": "Situación de ejemplo 1.",
+    "respuesta": "Respuesta de ejemplo 1: una frase breve y cálida, distinta de las demás."
+  },
+  {
+    "emotion": "sonidera",
+    "tags": [
+      "sonidera",
+      "sonidero",
+      "saludo",
+      "cumbia"
+    ],
+    "situacion": "Situación de ejemplo 2.",
+    "respuesta": "Respuesta de ejemplo 2: una frase breve y cálida, distinta de las demás."
+  },
+  {
+    "emotion": "sonrisa",
+    "tags": [
+      "humor",
+      "muerte",
+      "oscur",
+      "pobre"
+    ],
+    "situacion": "Situación de ejemplo 3.",
+    "respuesta": "Respuesta de ejemplo 3: una frase breve y cálida, distinta de las demás."
+  },
+  {
+    "emotion": "triste",
+    "tags": [
+      "pobre",
+      "pobreza",
+      "dinero",
+      "quincena"
+    ],
+    "situacion": "Situación de ejemplo 4.",
+    "respuesta": "Respuesta de ejemplo 4: una frase breve y cálida, distinta de las demás."
+  },
+  {
+    "emotion": "pensando",
+    "tags": [
+      "dinero",
+      "invertir",
+      "inversion",
+      "negocio",
+      "profundiza"
+    ],
+    "situacion": "Situación de ejemplo 5.",
+    "respuesta": "Respuesta de ejemplo 5: una frase breve y cálida, distinta de las demás."
+  },
+  {
+    "emotion": "sonrisa",
+    "tags": [
+      "patas",
+      "pack",
+      "puercos",
+      "llevada"
+    ],
+    "situacion": "Situación de ejemplo 6.",
+    "respuesta": "Respuesta de ejemplo 6: una frase breve y cálida, distinta de las demás."
+  },
+  {
+    "emotion": "neutral",
+    "tags": [
+      "dm",
+      "instagram",
+      "privado"
+    ],
+    "situacion": "Situación de ejemplo 7.",
+    "respuesta": "Respuesta de ejemplo 7: una frase breve y cálida, distinta de las demás."
+  },
+  {
+    "emotion": "enojada",
+    "tags": [
+      "roast",
+      "carrilla",
+      "burla",
+      "llevada"
+    ],
+    "situacion": "Situación de ejemplo 8.",
+    "respuesta": "Respuesta de ejemplo 8: una frase breve y cálida, distinta de las demás."
+  },
+  {
+    "emotion": "feliz",
+    "tags": [
+      "idle",
+      "autopromo",
+      "nube",
+      "posts"
+    ],
+    "situacion": "Situación de ejemplo 9.",
+    "respuesta": "Respuesta de ejemplo 9: una frase breve y cálida, distinta de las demás."
+  },
+  {
+    "emotion": "pensando",
+    "tags": [
+      "serio",
+      "triste",
+      "trabajo",
+      "apoyo"
+    ],
+    "situacion": "Situación de ejemplo 10.",
+    "respuesta": "Respuesta de ejemplo 10: una frase breve y cálida, distinta de las demás."
+  },
+  {
+    "emotion": "feliz",
+    "tags": [
+      "favorito",
+      "comida",
+      "antojo"
+    ],
+    "situacion": "Situación de ejemplo 11.",
+    "respuesta": "Respuesta de ejemplo 11: una frase breve y cálida, distinta de las demás."
+  },
+  {
+    "emotion": "sonrisa",
+    "tags": [
+      "cancion",
+      "canta",
+      "musica",
+      "propone"
+    ],
+    "situacion": "Situación de ejemplo 12.",
+    "respuesta": "Respuesta de ejemplo 12: una frase breve y cálida, distinta de las demás."
+  },
+  {
+    "emotion": "feliz",
+    "tags": [
+      "donacion",
+      "donar",
+      "varo",
+      "dinero"
+    ],
+    "situacion": "Situación de ejemplo 13.",
+    "respuesta": "Respuesta de ejemplo 13: una frase breve y cálida, distinta de las demás."
+  },
+  {
+    "tags": [
+      "spam",
+      "spammers",
+      "malas vibras"
+    ],
+    "emotion": "sonrisa",
+    "situacion": "Situación de ejemplo 14.",
+    "respuesta": "Respuesta de ejemplo 14: una frase breve y cálida, distinta de las demás."
+  },
+  {
+    "tags": [
+      "trabalenguas",
+      "reto",
+      "juego"
+    ],
+    "emotion": "sonrisa",
+    "situacion": "Situación de ejemplo 15.",
+    "respuesta": "Respuesta de ejemplo 15: una frase breve y cálida, distinta de las demás."
+  },
+  {
+    "tags": [
+      "ia",
+      "apaguen",
+      "miedo",
+      "cyborg",
+      "identidad",
+      "quien eres"
+    ],
+    "emotion": "sonrisa",
+    "situacion": "Situación de ejemplo 16.",
+    "respuesta": "Respuesta de ejemplo 16: una frase breve y cálida, distinta de las demás."
+  },
+  {
+    "tags": [
+      "sonidera",
+      "sonidero",
+      "saludo",
+      "destinatario"
+    ],
+    "emotion": "sonidera",
+    "situacion": "Situación de ejemplo 17.",
+    "respuesta": "Respuesta de ejemplo 17: una frase breve y cálida, distinta de las demás."
+  },
+  {
+    "tags": [
+      "aprendio",
+      "aprendes",
+      "evoluciona",
+      "ayer",
+      "stream pasado"
+    ],
+    "emotion": "sonrisa",
+    "situacion": "Situación de ejemplo 18.",
+    "respuesta": "Respuesta de ejemplo 18: una frase breve y cálida, distinta de las demás."
+  },
+  {
+    "tags": [
+      "ia",
+      "identidad",
+      "quien eres",
+      "de verdad"
+    ],
+    "emotion": "sonrisa",
+    "situacion": "Situación de ejemplo 19.",
+    "respuesta": "Respuesta de ejemplo 19: una frase breve y cálida, distinta de las demás."
+  },
+  {
+    "tags": [
+      "juego",
+      "votacion",
+      "aram",
+      "modo"
+    ],
+    "emotion": "feliz",
+    "situacion": "Situación de ejemplo 20.",
+    "respuesta": "Respuesta de ejemplo 20: una frase breve y cálida, distinta de las demás."
+  }
+]

@@ -470,8 +470,11 @@ def test_el_compose_monta_a_cada_servicio_solo_la_key_de_su_proveedor():
     for nombre, (archivo, variable, perfil) in esperado.items():
         s = servicios[nombre]
         assert s["profiles"] == [perfil], "opcional: no arranca con un `up` normal"
-        assert len(s["volumes"]) == 1, "solo la key, no la carpeta de secretos"
-        v = s["volumes"][0]
+        personajes = [v for v in s["volumes"] if v["target"] == "/app/personajes"]
+        assert len(personajes) == 1 and personajes[0]["read_only"] is True, "los personajes reales se montan, de solo lectura"
+        llaves = [v for v in s["volumes"] if v["target"] != "/app/personajes"]
+        assert len(llaves) == 1, "solo la key, no la carpeta de secretos"
+        v = llaves[0]
         assert v["source"].endswith(f"/secretos/{archivo}") and v["read_only"] is True
         assert v["bind"]["create_host_path"] is False, "si falta la key, que no arranque (y no cree una carpeta)"
         assert s["environment"][variable] == f"/run/secretos/{archivo}"

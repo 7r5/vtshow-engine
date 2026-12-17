@@ -99,7 +99,7 @@ figura que respira, un audio en bucle) y la del avatar la reemplaza sin tocar el
 | Qué | Cómo |
 |---|---|
 | Qué página | `VTSHOW_POD_ESCENA_URL` (por defecto la de prueba, servida en el puerto 8780 del propio contenedor) |
-| Quién la sirve | Si la página la sirve otro programa (p. ej. `vtshow avatar --personaje pixela --puerto 8772`, con `VTSHOW_POD_ESCENA_URL=http://127.0.0.1:8772/`), `VTSHOW_POD_ESCENA_CMD="vtshow avatar …"` lo lanza dentro del pod y lo vigila; si muere, el pod cae. **La imagen de hoy no trae ni `personajes/` ni el arte extraído** (`VTSHOW_PERSONAJES`, `VTSHOW_DATOS`): llevar el avatar dentro del pod, con el arte montado, es el hito 3 |
+| Quién la sirve | Si la página la sirve otro programa (p. ej. `vtshow avatar --personaje <slug> --puerto 8772`, con `VTSHOW_POD_ESCENA_URL=http://127.0.0.1:8772/`), `VTSHOW_POD_ESCENA_CMD="vtshow avatar …"` lo lanza dentro del pod y lo vigila; si muere, el pod cae. **La imagen de hoy no trae ni `personajes/` ni el arte extraído** (`VTSHOW_PERSONAJES`, `VTSHOW_DATOS`): llevar el avatar dentro del pod, con el arte montado, es el hito 3 |
 | Que suene sola | El pod lanza Chromium con `--autoplay-policy=no-user-gesture-required`. La página igual debe intentar reanudar su `AudioContext` |
 | Sin avisos del navegador | Lo apaga el pod: antes de abrir Chromium escribe su perfil con la traducción desactivada. Las banderas solas no bastaban: con la página del avatar web (español, sin `notranslate`) salió «Spanish \| English · Choose Language to Translate to» sobre el stream. `<html lang="es">` y `<meta name="google" content="notranslate">` en la página siguen siendo buena práctica |
 | Sin internet | La escena no puede pedir nada de fuera (fuentes, scripts): el pod no depende de la red |
