@@ -11,6 +11,10 @@
 #                           y los secretos del resto del sistema; el pod no los necesita).                (obligatoria)
 #   VTSHOW_PERSONAJES_HOST  la carpeta `personajes/` del repo del personaje. Sin ella se usa la de este repo
 #                           (la plantilla y el personaje de ejemplo `pixela`).
+#   VTSHOW_POD_ESPERA_ARRANQUE_S  segundos que el show tiene para estar listo (60 por defecto). Antes de servir, el
+#                           show verifica cada archivo del arte contra su SHA-256: con mucho arte en una carpeta de
+#                           Windows montada en Docker Desktop puede tardar. Si el pod sale con «escena no quedó listo
+#                           en 60 s», súbelo (p. ej. 180).
 #   VTSHOW_POD_ESCENA_URL   la página que se transmite. Por defecto el show con la marca de desfase (un destello y
 #                           un pitido cada 2 s) que pide `vtshow pod medir`. Para ver el show sin la marca, ponla
 #                           sin «?medir=1»: http://127.0.0.1:8773/
@@ -29,6 +33,7 @@ services:
       VTSHOW_DATOS: /datos
       VTSHOW_POD_ESCENA_CMD: vtshow escenas servir --personaje ${VTSHOW_PERSONAJE:?define VTSHOW_PERSONAJE (el slug del personaje) en despliegue/pod/.env}
       VTSHOW_POD_ESCENA_URL: ${VTSHOW_POD_ESCENA_URL:-http://127.0.0.1:8773/?medir=1}
+      VTSHOW_POD_ESPERA_ARRANQUE_S: ${VTSHOW_POD_ESPERA_ARRANQUE_S:-60}
     volumes:
       - type: bind
         source: ${VTSHOW_PERSONAJES_HOST:-../../personajes}

@@ -117,7 +117,8 @@ en su lugar) y, si falta o cambió un archivo del arte, el pod **no sale al aire
 contra su manifiesto de SHA-256 antes de servir). No se publica ningún puerto: el show (`127.0.0.1:8773`) y el avatar
 (`127.0.0.1:8772`) viven dentro del pod, como Chromium.
 
-**Poner en marcha** (en `despliegue/pod/.env`; en Windows, rutas con `/`, p. ej. `C:/ruta/datos/arte`):
+**Poner en marcha** (en `despliegue/pod/.env`; en Windows, rutas con `/`, p. ej. `C:/ruta/datos/arte`; opcional
+`VTSHOW_POD_ESPERA_ARRANQUE_S`: súbela si el pod sale con «escena no quedó listo en 60 s»):
 
 ```text
 VTSHOW_PERSONAJE=<slug del personaje>
