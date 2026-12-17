@@ -3,6 +3,7 @@
     vtshow voz estado                                  # qué voz suena y por qué
     vtshow voz decir "Hola, qué bueno verte" [--emocion sonidera] [--local] [--guardar hola.wav]
     vtshow voz probar [--guardar carpeta] [--sin-sonido]   # una línea normal y una por cada filtro de voz del personaje
+    vtshow voz medir a.wav b.mp3 ...                   # cuánto suena cada audio (compara el «RMS de la voz»)
 
 Sin key de ElevenLabs (o con `--local`) suena la voz de pruebas: `espeak-ng` si está instalado y,
 si no, un murmullo que no necesita nada. `--local` no gasta créditos aunque haya key.
@@ -131,6 +132,21 @@ def cmd_probar(args, datos_de, personajes_de) -> int:
     return 1 if problemas else 0
 
 
+def cmd_medir(args) -> int:
+    from .audio import AudioInvalido
+    from .medida import leer, medir
+    problemas = 0
+    for archivo in args.archivos:
+        try:
+            print(f"{archivo}: {medir(leer(archivo)).texto()}")
+        except (OSError, AudioInvalido) as e:
+            print(f"✗ {archivo}: {e}", file=sys.stderr)
+            problemas += 1
+    if len(args.archivos) > 1 and not problemas:
+        print("compara el «RMS de la voz»: el total cambia con las pausas de la frase, no con la voz")
+    return 1 if problemas else 0
+
+
 def registrar(sub, datos_de: Callable, personajes_de: Callable) -> None:
     voz = sub.add_parser("voz", help="la voz del personaje: ver cuál suena y probarla").add_subparsers(
         dest="sub", required=True)
@@ -149,6 +165,9 @@ def registrar(sub, datos_de: Callable, personajes_de: Callable) -> None:
     s.add_argument("--sin-sonido", action="store_true")
     comun(s)
     s.set_defaults(f=lambda a: cmd_decir(a, datos_de, personajes_de))
+    s = voz.add_parser("medir", help="pico y volumen de uno o más audios (WAV, o mp3 si hay ffmpeg)")
+    s.add_argument("archivos", nargs="+")
+    s.set_defaults(f=cmd_medir)
     s = voz.add_parser("probar", help="una frase normal, una larga y una por cada filtro de voz del personaje")
     s.add_argument("--guardar", help="carpeta donde dejar los WAV")
     s.add_argument("--sin-sonido", action="store_true")

@@ -235,6 +235,7 @@ por los filtros y se reproduce completo. En el NAS avisa con una alarma `voz_de_
 vtshow voz estado                          # qué voz suena y por qué
 vtshow voz decir "Hola, soy Pixela" --emocion sonidera
 vtshow voz probar --guardar ./wavs         # una por cada filtro de voz del personaje
+vtshow voz medir a.wav b.mp3                # pico y «RMS de la voz» de cada audio, para comparar lo mismo con lo mismo
 ```
 
 **Filtros** (`biblia/emociones.yaml`, `filtros_de_voz`): se aplican sobre la voz limpia y se guardan aparte,
