@@ -14,10 +14,13 @@ from pathlib import Path
 
 import yaml
 
+# `voz_precalentar` es solo la ruta de precalentar (sin pedir audio ni ver el estado de la voz), con tope duro: es lo
+# que el Cerebro necesita para dejar listo el audio de sus líneas. Un token del Cerebro anterior a este alcance guarda
+# sus alcances tal cual se crearon: no lo gana solo, hay que crear uno nuevo (`vtshow token nuevo --cliente cerebro`).
 ALCANCES_POR_CLIENTE: dict[str, set[str]] = {
     "conductor": {"fila", "voz"},
     "ingesta": {"eventos", "chat"},
-    "cerebro": {"cerebro"},
+    "cerebro": {"cerebro", "voz_precalentar"},
     "cocina": {"cocina"},
     "muse": {"comandos", "comunidad", "observar"},
     "panel": {"comandos", "comunidad", "observar", "anfitrion"},

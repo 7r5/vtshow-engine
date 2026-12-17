@@ -92,9 +92,10 @@ def servir(*, datos: Path, api: str, slug: str, token_archivo: str | None = None
     parar = threading.Event()
     for senal in (signal.SIGTERM, signal.SIGINT):
         signal.signal(senal, lambda *_: parar.set())
-    logging.getLogger("vtshow.cerebro").info("Cerebro de %s con %s (%s, perfil %s); presupuesto %s", slug,
-                                              cerebro.config["modelo"], proveedor, cerebro.config.get("perfil"),
-                                              cerebro.config["presupuesto"])
+    logging.getLogger("vtshow.cerebro").info("Cerebro de %s con %s (%s, perfil %s); presupuesto %s; precalienta la voz: %s",
+                                              slug, cerebro.config["modelo"], proveedor, cerebro.config.get("perfil"),
+                                              cerebro.config["presupuesto"],
+                                              "sí" if cerebro.precalentador.cfg["activo"] else "no")
     cerebro.correr(parar)
     return 0
 
