@@ -382,3 +382,37 @@ def test_un_pico_de_cpu_en_la_hora_de_calentamiento_no_cuenta_y_uno_despues_si(t
     assert v.resultado == APROBADO, "el pico fue en la hora de calentamiento"
     _, v = evaluar(tmp_path / "despues", horas=3.0, calentamiento_min=60, hilos=pico(5400), cocina=cocina_a_rachas)
     assert v.resultado == NO_APROBADO and prueba(v, "cpu_sostenida").estado == "falla"
+
+
+# ── el registro de la PC sin encabezado o con marca de orden de bytes ───────────────────────────────
+
+def verificar_el_registro_sin_encabezado_o_con_bom_se_lee_igual(tmp_path):
+    """Con el encabezado perdido, la primera fila de datos se tomaba por los nombres de las columnas y el informe decía
+    «no hay registro de la PC» teniéndolo delante (corrida real del 17 dic)."""
+    con = csv_de_la_pc(tmp_path / "con.csv", 1_000_000.0, horas=0.1)
+    texto = con.read_text()
+    (tmp_path / "sin.csv").write_text(texto.split("\n", 1)[1])
+    (tmp_path / "bom.csv").write_bytes(b"\xef\xbb\xbf" + texto.encode())
+    (tmp_path / "crlf.csv").write_bytes(texto.replace("\n", "\r\n").encode())
+    esperado = informe.cargar_cocina(con)
+    assert len(esperado) > 30 and esperado[0].get("cpu_cocina") == 40.0
+    for nombre in ("sin", "bom", "crlf"):
+        assert informe.cargar_cocina(tmp_path / f"{nombre}.csv") == esperado, nombre
+
+
+def test_el_registro_sin_encabezado_o_con_bom_se_lee_igual(tmp_path):
+    verificar_el_registro_sin_encabezado_o_con_bom_se_lee_igual(tmp_path)
+
+
+def verificar_un_registro_sin_encabezado_cuenta_como_registro_de_la_pc(tmp_path):
+    reloj = correr_simulacion(tmp_path, horas=HORAS)
+    t0 = json.loads((tmp_path / "meta.json").read_text())["inicio_epoch_ms"] / 1000
+    con = csv_de_la_pc(tmp_path / "con.csv", t0, horas=HORAS)
+    sin = tmp_path / "anfitrion.csv"
+    sin.write_text(con.read_text().split("\n", 1)[1])
+    r, v = informe.generar(tmp_path, cocina_csv=sin)
+    assert prueba(v, "cocina_activa").estado == "ok" and v.resultado == APROBADO, v.razones
+
+
+def test_un_registro_sin_encabezado_cuenta_como_registro_de_la_pc(tmp_path):
+    verificar_un_registro_sin_encabezado_cuenta_como_registro_de_la_pc(tmp_path)

@@ -97,6 +97,29 @@ def test_escribe_el_csv_con_las_columnas_que_lee_el_informe(tmp_path):
     assert open(ruta).read().count("epoch") == 1
 
 
+def verificar_un_archivo_que_ya_existia_vacio_recibe_el_encabezado(tmp_path):
+    """El 17 dic, una corrida real de 3 h dejó el registro sin encabezado: el archivo ya existía (vacío) al arrancar."""
+    ps = PsutilFalso([ProcesoFalso(10, "python", ["cocina_completa.py"], nacio=0)])
+    tiempo = {"t": 100.0}
+    ruta = tmp_path / "anfitrion.csv"
+    ruta.write_text("")                                      # como lo deja `New-Item` o una redirección vacía
+    anfitrion.registrar(ruta, "cocina_completa", cada_s=10, duracion_s=25, psutil=ps,
+                        dormir=lambda s: tiempo.__setitem__("t", tiempo["t"] + s), ahora=lambda: tiempo["t"])
+    filas = list(csv.DictReader(open(ruta)))
+    assert len(filas) == 3 and list(filas[0]) == anfitrion.CAMPOS, "el encabezado tiene que ser la primera línea"
+
+
+def test_un_archivo_que_ya_existia_vacio_recibe_el_encabezado(tmp_path):
+    verificar_un_archivo_que_ya_existia_vacio_recibe_el_encabezado(tmp_path)
+
+
+def test_un_archivo_con_datos_no_repite_el_encabezado_ni_se_pisa(tmp_path):
+    ruta = tmp_path / "a.csv"
+    ruta.write_text("epoch,cpu_total,cpu_cocina,cpu_wsl,mem_total\n1.0,2.0,3.0,4.0,5.0\n")
+    assert anfitrion.hace_falta_encabezado(ruta) is False
+    assert anfitrion.hace_falta_encabezado(tmp_path / "no_existe.csv") is True
+
+
 def test_lo_que_escribe_lo_lee_el_informe(tmp_path):
     from vtshow.pod import informe
     ps = PsutilFalso([ProcesoFalso(10, "python", ["cocina_completa.py"], nacio=0)])
