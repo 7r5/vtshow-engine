@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Estudio · MODO GAMER — marco y eventos</title>
+<link rel="stylesheet" href="tema.css">
+<style>
+  /* El rectángulo coincide con «Captura de Juego» en OBS (pos 36,36 · 1294x728)
+     con 6 px de aire. Si mueves el juego en OBS, ajusta estos números. */
+  .marco { position: absolute; left: 30px; top: 30px; width: 1306px; height: 740px; border: 2px solid var(--borde);
+    border-radius: 16px; box-shadow: 0 14px 40px rgba(0,0,0,.4); pointer-events: none; }
+  .esq { position: absolute; width: 26px; height: 26px; border: 3px solid rgba(243,238,228,.8); }
+  .esq.a { left: -2px; top: -2px; border-right: 0; border-bottom: 0; border-radius: 16px 0 0 0; }
+  .esq.b { right: -2px; top: -2px; border-left: 0; border-bottom: 0; border-radius: 0 16px 0 0; }
+  .esq.c { left: -2px; bottom: -2px; border-right: 0; border-top: 0; border-radius: 0 0 0 16px; }
+  .esq.d { right: -2px; bottom: -2px; border-left: 0; border-top: 0; border-radius: 0 0 16px 0; }
+  .pestana { position: absolute; left: 30px; top: -17px; height: 32px; display: flex; align-items: center; gap: 10px; padding: 0 16px;
+    border-radius: 16px; background: var(--panel-bar); border: 1.5px solid var(--borde); font-size: 17px; color: var(--crema); }
+  .pestana .t-ok { font-size: 13px; }
+  #term { left: 470px; top: 790px; width: 868px; height: 216px; }
+  #term .log { padding: 12px 20px; font-size: 19px; line-height: 30px; }
+  #term .ev { overflow: hidden; text-overflow: ellipsis; }
+</style>
+</head>
+<body>
+  <!-- Capa SUPERIOR del modo gamer: marco del juego + terminal de eventos.
+       El chat es la fuente «Chat Unido»; aquí solo van el marco y los eventos. -->
+  <div class="marco"><i class="esq a"></i><i class="esq b"></i><i class="esq c"></i><i class="esq d"></i>
+    <div class="pestana"><span class="t-ok">▶</span> jugando <span class="t-rosa">♡</span></div></div>
+
+  <section class="win" id="term">
+    <div class="win-bar">
+      <div class="dots"><i></i><i></i><i></i></div>
+      <div class="win-title">pixela@ejemplo: <b>~/jugando</b> — eventos.log</div>
+      <div class="win-tag">gg <span class="t-rosa">♡</span></div>
+    </div>
+    <div class="log" id="log"></div>
+  </section>
+
+<script src="config-geek.js"></script>
+<script src="iconos.js"></script>
+<script src="comun.js"></script>
+<script>
+(function () {
+  "use strict";
+  var CFG = window.ESTUDIO_GEEK, UI = window.EstudioUI;
+  var log = document.getElementById("log"), eventos = [];
+  var comentario = UI.comentarios(CFG.comentariosGamer, CFG.comentarioSegundos);
+  var prompt = '<div><span class="t-rosa">pixela@ejemplo</span> <span class="t-oro">♡</span> <span class="t-nube">~/jugando</span> <span class="t-dim">$</span> tail -f eventos.log</div>';
+  function pinta() {
+    var html = prompt;
+    if (!eventos.length) html += '<div class="t-dim">(esperando subs, raids y bits…)</div>';
+    eventos.slice(-3).forEach(function (ev) { html += UI.lineaEvento(ev); });
+    log.innerHTML = html + comentario();
+  }
+  UI.escuchaEventos(function (ev) { eventos.push(ev); eventos = eventos.slice(-3); pinta(); });
+  pinta();
+})();
+</script>
+</body>
+</html>

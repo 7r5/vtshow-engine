@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Estudio · El stream comienza en</title>
+<link rel="stylesheet" href="tema.css">
+<style>
+  /* ---- visor de splash arts ---- */
+  #visor { left: 56px; top: 36px; width: 1204px; height: 721px; }
+
+  /* ---- terminal con la cuenta ---- */
+  #term { left: 56px; top: 775px; width: 1204px; height: 235px; }
+  
+
+
+</style>
+</head>
+<body>
+  <div class="wallpaper" id="wallpaper"></div>
+
+  <section class="win" id="visor"></section>
+
+  <section class="win" id="term">
+    <div class="win-bar">
+      <div class="dots"><i></i><i></i><i></i></div>
+      <div class="win-title">pixela@ejemplo: <b>~/stream</b> — bash</div>
+      <div class="win-tag">preshow <span class="t-rosa">♡</span></div>
+    </div>
+    <div class="term-body dos">
+      <div class="log" id="log"></div>
+      <div class="cuenta">
+        <div class="rotulo" id="rotulo"><span class="t-dim">//</span> el stream comienza en</div>
+        <div class="hero" id="reloj">--:--</div>
+        <div class="barra"><div class="segs" id="segs"></div><span class="pct" id="pct">0%</span></div>
+      </div>
+    </div>
+  </section>
+
+
+<script src="config-geek.js"></script>
+<script src="iconos.js"></script>
+<script src="comun.js"></script>
+<script>
+(function () {
+  "use strict";
+  var CFG = window.ESTUDIO_GEEK, UI = window.EstudioUI, q = UI.q;
+
+  UI.fondo(document.getElementById("wallpaper"));
+  UI.barraEstado({ estado: "en vivo pronto", vivo: true });
+  UI.visor(document.getElementById("visor"));
+
+  // ---------- cuenta regresiva ----------
+  // MODO NORMAL (orden del manager, 2026-11-29): objetivo FIJO de reloj —
+  // siempre muestra los minutos que faltan para CFG.horaInicio (19:05)
+  // de HOY, no importa a qué hora se prenda la pantalla. Al llegar a la
+  // hora, «¡ya casi!». La barra/bitácora avanzan sobre la ventana de
+  // CFG.ventanaCuentaMinutos (60) previa a la hora.
+  // MODO PRUEBA (el viejo): ?min= / ?sec= en la URL = cuenta relativa.
+  var reloj = document.getElementById("reloj"), pct = document.getElementById("pct"), rotulo = document.getElementById("rotulo");
+  var llena = UI.segmentos(document.getElementById("segs"), 24, "#b8a6ee", "#8dcbee");
+  var prompt = '<div><span class="t-rosa">pixela@ejemplo</span> <span class="t-oro">♡</span> <span class="t-nube">~/stream</span> <span class="t-dim">$</span> ./empezar-stream.sh</div>';
+  var pinta = UI.bitacora(document.getElementById("log"), prompt, CFG.bitacora || [], UI.comentarios(CFG.comentarios, CFG.comentarioSegundos));
+
+  var modoRelativo = q.get("min") !== null || q.get("sec") !== null;
+  var total = 0, inicio = Date.now();
+  if (modoRelativo) {
+    var min = parseFloat(q.get("min")); if (!(min >= 0)) min = CFG.countdownMinutes;
+    var sec = parseInt(q.get("sec"), 10); if (isNaN(sec)) sec = 0;
+    total = Math.max(1, Math.round(min * 60) + sec);
+    inicio = Date.now() - (parseFloat(q.get("skip")) || 0) * 1000; // ?skip= solo para pruebas
+  }
+  // Segundos que faltan para CFG.horaInicio de HOY, en la zona del personaje (negativo si ya pasó).
+  function faltanHoy() {
+    var partes = String(CFG.horaInicio || "19:05").split(":"), d = UI.reloj();
+    var objetivo = (parseInt(partes[0], 10) || 19) * 3600 + (parseInt(partes[1], 10) || 5) * 60;
+    return objetivo - (d.h * 3600 + d.m * 60 + d.s);
+  }
+
+  function fmt(s) { var m = Math.floor(s / 60), r = s % 60; return String(m).padStart(2, "0") + ":" + String(r).padStart(2, "0"); }
+  function tick() {
+    var resta, frac;
+    if (modoRelativo) {
+      var trans = (Date.now() - inicio) / 1000;
+      frac = Math.min(1, trans / total);
+      resta = Math.max(0, Math.ceil(total - trans));
+    } else {
+      var faltan = faltanHoy();
+      resta = Math.max(0, faltan);
+      var ventana = Math.max(1, (CFG.ventanaCuentaMinutos || 60)) * 60;
+      frac = Math.min(1, Math.max(0, 1 - faltan / ventana));
+    }
+    if (resta > 0) reloj.textContent = fmt(resta);
+    else if (!reloj.classList.contains("listo")) {
+      reloj.classList.add("listo");
+      reloj.textContent = "¡ya casi!";
+      rotulo.innerHTML = '<span class="t-dim">//</span> el stream empieza en un momento';
+    }
+    llena(frac);
+    pct.textContent = Math.floor(frac * 100) + "%";
+    pinta(frac);
+  }
+  tick(); setInterval(tick, 250);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,165 @@
+/* =============================================================
+   Estudio · tema «terminal cute»
+   Sistema de diseño compartido por todas las escenas nuevas.
+   Regla de color: la base es neutra (tinta + crema). La lavanda
+   solo se usa en cosas de Pixela, el celeste en cosas de Nube y el
+   oro en lo compartido e importante (cuenta regresiva, alertas).
+   ============================================================= */
+
+@font-face { font-family: "Maple Mono"; font-weight: 400; src: url("fonts/maple-mono-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Maple Mono"; font-weight: 400; font-style: italic; src: url("fonts/maple-mono-latin-400-italic.woff2") format("woff2"); }
+@font-face { font-family: "Maple Mono"; font-weight: 500; src: url("fonts/maple-mono-latin-500-normal.woff2") format("woff2"); }
+@font-face { font-family: "Maple Mono"; font-weight: 700; src: url("fonts/maple-mono-latin-700-normal.woff2") format("woff2"); }
+@font-face { font-family: "Maple Mono"; font-weight: 800; src: url("fonts/maple-mono-latin-800-normal.woff2") format("woff2"); }
+@font-face { font-family: "Kana Code"; font-weight: 500; src: url("fonts/m-plus-1-code-japanese-500-normal.woff2") format("woff2"); }
+@font-face { font-family: "Kana Code"; font-weight: 700; src: url("fonts/m-plus-1-code-japanese-700-normal.woff2") format("woff2"); }
+
+:root {
+  /* base neutra */
+  --tinta: #10141f;
+  --tinta-2: #151b29;
+  --panel: #161c2b;
+  --panel-bar: #1c2436;
+  --borde: #2b3650;
+  --crema: #f3eee4;
+  --suave: #9da8c0;
+  --tenue: #63708c;
+
+  /* dueñas */
+  --pixela: #b8a6ee;   /* lavanda suave, solo Pixela */
+  --nube: #8dcbee;   /* celeste, solo Nube */
+  --oro: #f2c14e;    /* compartido e importante */
+
+  /* acentos "de sintaxis" (pocos y pastel) */
+  --menta: #8ee6b8;
+  --rosa: #ff9ebb;
+
+  --mono: "Maple Mono", "Kana Code", "Cascadia Mono", "Consolas", monospace;
+  --radio: 18px;
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 1920px; height: 1080px; overflow: hidden; background: transparent; }
+body { font-family: var(--mono); color: var(--crema); -webkit-font-smoothing: antialiased; }
+
+/* ---------- fondo de escritorio ---------- */
+.wallpaper {
+  position: absolute; inset: 0; z-index: 0; overflow: hidden;
+  background:
+    radial-gradient(900px 600px at 8% 0%, rgba(184,166,238,.10), transparent 70%),
+    radial-gradient(900px 700px at 100% 100%, rgba(141,203,238,.11), transparent 70%),
+    radial-gradient(500px 400px at 55% 60%, rgba(242,193,78,.05), transparent 70%),
+    var(--tinta);
+}
+.wallpaper::before { /* cuadrícula de puntitos */
+  content: ""; position: absolute; inset: 0;
+  background-image: radial-gradient(rgba(243,238,228,.09) 1.4px, transparent 1.6px);
+  background-size: 32px 32px;
+}
+.chispa { /* destellitos que flotan lento */
+  position: absolute; width: 10px; height: 10px; opacity: 0;
+  animation: flotar 14s linear infinite;
+}
+.chispa::before, .chispa::after { content: ""; position: absolute; background: currentColor; border-radius: 2px; }
+.chispa::before { left: 4px; top: 0; width: 2px; height: 10px; }
+.chispa::after { left: 0; top: 4px; width: 10px; height: 2px; }
+@keyframes flotar {
+  0% { transform: translateY(0) rotate(0); opacity: 0; }
+  15% { opacity: .55; }
+  85% { opacity: .55; }
+  100% { transform: translateY(-160px) rotate(90deg); opacity: 0; }
+}
+
+/* ---------- ventana ---------- */
+.win {
+  position: absolute; z-index: 2; display: flex; flex-direction: column;
+  background: var(--panel); border: 1.5px solid var(--borde); border-radius: var(--radio);
+  box-shadow: 0 18px 50px rgba(0,0,0,.45), 0 0 0 1px rgba(255,255,255,.02) inset;
+  overflow: hidden;
+}
+.win-bar {
+  flex: none; height: 42px; display: flex; align-items: center; gap: 14px; padding: 0 16px;
+  background: var(--panel-bar); border-bottom: 1.5px solid var(--borde);
+  font-size: 17px; color: var(--suave); white-space: nowrap;
+}
+.dots { display: flex; gap: 8px; flex: none; }
+.dots i { width: 13px; height: 13px; border-radius: 50%; display: block; }
+.dots i:nth-child(1) { background: var(--rosa); }
+.dots i:nth-child(2) { background: var(--oro); }
+.dots i:nth-child(3) { background: var(--menta); }
+.win-title { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.win-title b { color: var(--crema); font-weight: 700; }
+.win-tag { flex: none; font-size: 15px; color: var(--tenue); }
+
+/* ---------- tokens de "sintaxis" ---------- */
+.t-pixela { color: var(--pixela); }
+.t-nube { color: var(--nube); }
+.t-oro  { color: var(--oro); }
+.t-ok   { color: var(--menta); }
+.t-rosa { color: var(--rosa); }
+.t-dim  { color: var(--tenue); }
+.t-com  { color: var(--tenue); font-style: italic; }
+.cursor {
+  display: inline-block; width: .6em; height: 1.05em; vertical-align: -0.15em; margin-left: 2px;
+  background: var(--rosa); border-radius: 2px; animation: parpadeo 1.05s steps(1) infinite;
+}
+@keyframes parpadeo { 50% { opacity: 0; } }
+
+/* ---------- corazón pixel ---------- */
+.heart { display: inline-block; width: 1em; height: .86em; vertical-align: -0.05em; }
+
+/* ---------- barra de estado (tipo tmux, versión cute) ---------- */
+.statusbar {
+  position: absolute; z-index: 3; left: 56px; right: 56px; bottom: 14px; height: 46px;
+  display: flex; align-items: center; gap: 12px; padding: 0 6px;
+  background: rgba(21,27,41,.94); border: 1.5px solid var(--borde); border-radius: 23px;
+  font-size: 19px; white-space: nowrap;
+}
+.seg {
+  height: 34px; display: flex; align-items: center; gap: 10px; padding: 0 16px;
+  border-radius: 17px; background: var(--tinta-2); border: 1px solid var(--borde);
+}
+.seg.marca { background: var(--crema); color: var(--tinta); font-weight: 800; border: none; }
+.seg.marca .heart { width: 20px; height: 17px; }
+.seg .lbl { font-weight: 800; }
+.seg .handle { display: inline-flex; align-items: center; gap: 8px; margin-right: 14px; color: var(--crema); font-weight: 500; }
+.seg .handle:last-child { margin-right: 0; }
+.ic { width: 22px; height: 22px; flex: none; display: block; }
+.statusbar .rota { flex: 1; position: relative; height: 34px; overflow: hidden; }
+.statusbar .rota > .seg { position: absolute; left: 0; top: 0; transition: transform .6s cubic-bezier(.2,.8,.2,1), opacity .6s; }
+.statusbar .rota > .seg.fuera { transform: translateY(40px); opacity: 0; }
+.statusbar .rota > .seg.antes { transform: translateY(-40px); opacity: 0; }
+.punto-vivo { width: 10px; height: 10px; border-radius: 50%; background: var(--rosa); box-shadow: 0 0 0 0 rgba(255,158,187,.6); animation: latido 1.6s ease-out infinite; }
+@keyframes latido { 0% { box-shadow: 0 0 0 0 rgba(255,158,187,.55); } 100% { box-shadow: 0 0 0 12px rgba(255,158,187,0); } }
+
+/* ---------- visor de splash arts (fundido + zoom lento) ---------- */
+.lienzo { position: relative; flex: 1; overflow: hidden; background: #0b0e16; }
+.slide { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0;
+  transition: opacity 1.4s ease; will-change: transform, opacity; }
+.slide.on { opacity: 1; }
+.slide.zoom-a { animation: zoomA var(--dur, 16s) ease-in-out forwards; transform-origin: 30% 40%; }
+.slide.zoom-b { animation: zoomB var(--dur, 16s) ease-in-out forwards; transform-origin: 70% 35%; }
+@keyframes zoomA { from { transform: scale(1.0); } to { transform: scale(1.07) translate(-8px, 4px); } }
+@keyframes zoomB { from { transform: scale(1.07) translate(6px, -4px); } to { transform: scale(1.0); } }
+.lienzo::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+  box-shadow: inset 0 0 70px rgba(5,7,14,.55); }
+.puntos { display: flex; gap: 6px; align-items: center; }
+.puntos i { width: 8px; height: 8px; border-radius: 50%; background: var(--borde); display: block; }
+.puntos i.on { background: var(--crema); }
+
+/* ---------- terminal ---------- */
+.term-body { flex: 1; display: grid; gap: 26px; padding: 14px 22px 12px; }
+.log { font-size: 21px; line-height: 31px; white-space: pre; overflow: hidden; }
+.log .linea { animation: entra .35s ease-out; }
+@keyframes entra { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.spin { display: inline-block; width: 2ch; white-space: pre; }
+.term-body.dos { grid-template-columns: 1fr 470px; }
+.cuenta { border-left: 1.5px dashed var(--borde); padding-left: 26px; display: flex; flex-direction: column; justify-content: center; }
+.cuenta .rotulo { font-size: 20px; color: var(--suave); }
+.hero { font-size: 100px; line-height: 1; font-weight: 800; letter-spacing: .02em; color: var(--oro);
+  text-shadow: 0 0 22px rgba(242,193,78,.35); margin: 6px 0 10px; font-variant-numeric: tabular-nums; }
+.hero.listo { font-size: 74px; margin: 14px 0 16px; }
+.barra { display: flex; align-items: center; gap: 12px; }
+.segs { display: flex; gap: 4px; }
+.segs i { display: block; width: 12px; height: 18px; border-radius: 3px; background: #232c42; transition: background .4s; }
+.pct { font-size: 19px; color: var(--suave); width: 4.2ch; text-align: right; }

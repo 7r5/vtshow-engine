@@ -103,7 +103,7 @@ fotograma clave cada 2 s). Si **alguna medida falla** el resultado es **no aprob
 ## Contrato con la página de escena (para el avatar web)
 
 El pod no sabe de personajes: muestra una URL. La página de prueba (`vtshow/pod/escena/`) es mínima (fondo, una
-figura que respira, un audio en bucle) y la del avatar la reemplaza sin tocar el pod:
+figura que respira, un audio en bucle) y las escenas web ([`escenas.md`](escenas.md)) la reemplazan sin tocar el pod:
 
 | Qué | Cómo |
 |---|---|
