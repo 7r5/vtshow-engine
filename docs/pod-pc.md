@@ -36,6 +36,12 @@ y lee en `informe.md` el «desfase al final» (negativo = el audio llega antes).
 (`docker compose … up -d`) y vuelve a medir 5 min: el desfase debe quedar entre −50 y +50 ms. Si cambia entre
 medidas más de ±40 ms no es constante: no lo corrijas con esto, dilo.
 
+*Calibrado en la PC del manager (2026-12-16):* `VTSHOW_POD_AUDIO_RETARDO_MS=115`. Sin retardo, la primera corrida de
+5 min con el pod recién levantado fue de −76 a −115 ms; con 115 puesto, la segunda salió plana (−24, +3, −2, −10, −2,
++2 ms; final +2 ms), con CPU 6.5 % de la máquina y 0 fotogramas perdidos de 4,954. Se lee como un arranque en frío
+que se asienta, **no como una deriva**, pero eso solo lo confirma la medición de 2 h (mide el desfase al inicio,
+cada 30 min y al final). Si calibras de nuevo, deja que el pod lleve unos minutos arriba antes de la corrida de 5 min.
+
 Cada medición:
 
 ```powershell
