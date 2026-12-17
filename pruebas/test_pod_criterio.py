@@ -111,7 +111,7 @@ def test_cada_medida_que_falla_se_nombra_en_las_razones():
 
 CONDICIONES = [
     ({"duracion_s": 3600.0}, "duracion"),
-    ({"duracion_s": 7199.0}, "duracion"),
+    ({"duracion_s": 7139.0}, "duracion"),                # un segundo por debajo de la tolerancia
     ({"duracion_s": None}, "duracion"),
     ({"reinicios": 1}, "sin_reinicios"),
     ({"reinicios": None}, "sin_reinicios"),
@@ -137,6 +137,20 @@ def test_si_falta_una_condicion_no_se_aprueba(cambios, condicion):
     assert v.resultado == NO_CONCLUYENTE, (v.resultado, v.razones)
     assert prueba(v, condicion).estado in (FALLA, SIN_DATOS)
     assert prueba(v, condicion).clase == "condicion"
+
+
+@pytest.mark.parametrize("segundos", [7200.0, 7199.97, 7185.0, 7140.0])
+def test_una_medicion_de_dos_horas_que_queda_unos_segundos_corta_cuenta_como_completa(segundos):
+    """`medir --horas 2` toma la primera muestra unos milisegundos después de arrancar: apenas por debajo de 7200 s no es «prueba corta»."""
+    v = evaluar(con(duracion_s=segundos))
+    assert v.resultado == APROBADO, v.razones
+    assert prueba(v, "duracion").estado == OK
+
+
+def test_la_tolerancia_de_duracion_no_es_un_hueco_grande():
+    v = evaluar(con(duracion_s=6900.0))                      # 115 min no son 2 h
+    assert v.resultado == NO_CONCLUYENTE and prueba(v, "duracion").estado == FALLA
+    assert "115.0 min" in prueba(v, "duracion").detalle      # y dice cuánto: no «120 min» redondeado
 
 
 def test_la_cocina_apenas_activa_basta():

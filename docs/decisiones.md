@@ -314,6 +314,32 @@ medición de 2 horas lo vuelve a mirar (al inicio, cada 30 min y al final).
 para el umbral de 100 ms y no sirve para afinar a 5 ms. El destello y el pitido son de la página de prueba; la del
 avatar tendrá que ofrecer los suyos (contrato en `docs/pod-pc.md`).
 
+**La primera medición de 2 h (PC del manager, 2026-12-16): no aprobada.** Pasaron la CPU sostenida (12.9 % de la máquina; límite 25 %),
+los fotogramas (17 descartados de 211,984) y el desfase (+18 ms al final; serie −13…+24 y −35). Fallaron: la memoria
+(+84 MB/h, +13.5 %/h: de 626 a 769 MB, máximo 801), la cocina activa (46 % del tiempo; mínimo 50) y la duración, por un
+error mío. **Duración:** `medir --horas 2` toma la primera muestra unos milisegundos después de arrancar y el informe
+exigía ≥ 7200 s entre la primera y la última, así que una medición apenas por debajo de las 2 h contaba como «prueba corta»: la del manager quedó en 7199.94 s (65 ms
+abajo) y el informe lo redondeaba a «120 min». Ahora hay 60 s de tolerancia (`duracion_tolerancia_s`) y el informe dice los
+minutos con un decimal. Las pruebas con reloj falso no lo vieron porque ahí la primera muestra sale exactamente en el
+instante cero.
+**Memoria: un escalón, no una rampa (leídos los datos crudos).** La memoria de trabajo del contenedor estuvo plana en
+625–636 MB los primeros 34 min; entre el minuto 34.5 y el 39.3 subió una sola vez +133 MB (casi todo FFmpeg: de 352 a 484 MB
+de RSS; Chromium +12) y desde ahí se quedó en 769 MB (±1) durante 80 min (pendiente de la segunda mitad: +0.1 %/h). La
+regla «pendiente de toda la ventana después de 10 min» toma ese escalón por una rampa de +13.5 %/h, y así rechazaría
+también cualquier calentamiento lento. **Qué causó el escalón no se sabe**: no coincidió con la carga (la PC estuvo al
+80–99 % desde el minuto 6 sin que FFmpeg creciera). Hay un solo punto suelto de +30 MB en el minuto 101 (el proceso `python`
+del pod pasó de 92 a 140 MB por una muestra), que es el «máximo 801 MB» del informe. Para ver la siguiente vez de qué está
+hecho el crecimiento, `medir` ahora guarda el desglose de la memoria del cgroup (`anon`, caché de archivos, compartida,
+núcleo) y el informe agrega, **sin cambiar el veredicto**: la memoria por tramos de 15 min, el crecimiento de la primera y
+de la segunda mitad, cuánto crece cada programa y cada componente, y la cocina activa por tramos. Qué definición de
+«estable» usar (¿medir más horas y evaluar las últimas dos? ¿el pod encendido desde antes?) lo decide el manager mirando
+estos números; **no se afloja la regla para que pase**.
+**Cocina activa: mi regla cuenta muestras sueltas.** La cocina trabajó todo el tiempo, a ratos (CPU media 15.6 % de la
+máquina, picos de 47 %, PC total hasta 99 %): tuvo ≥ 5 % en el 100 % de las ventanas de 10 min y en el 65 % de las de 5 min,
+pero solo en el 46 % de las muestras de 10 s, porque entre etapas (descarga, separación, conversión) baja a casi cero.
+La condición («≥ 5 % de la máquina durante ≥ 50 % del tiempo») es mía, no del documento de diseño; por ventanas de 10 min es
+más fiel a «la cocina estaba trabajando». Queda por decidir con el manager.
+
 ## Pendientes de verificar antes del primer stream real
 
 - Los nombres reales de las escenas de OBS en `personajes/pixela/escenas.yaml`.
@@ -321,7 +347,7 @@ avatar tendrá que ofrecer los suyos (contrato en `docs/pod-pc.md`).
 - Los *scopes* exactos de EventSub para canjes de puntos y mensajes retenidos por AutoMod (hito 5).
 - Que OpenAI responda como supone el falso (ver «Cerebro con OpenAI»): `vtshow cerebro probar --completo` con la key real.
 - Meta: probado con su key real el 2026-12-17 (200, caché, esquema); falta ver dónde viene el razonamiento en `usage` y el `finish_reason` de un rechazo (ver «Meta (Muse Ember) como segundo proveedor»).
-- **Hito 2:** la medición de 2 horas en la PC del manager, con la cocina trabajando (`docs/pod-pc.md`). Hasta entonces el pod **no está aprobado**.
+- **Hito 2:** la primera medición de 2 horas (16 dic) **no aprobó** por mi regla (memoria +13.5 %/h, que en realidad es un escalón único de +133 MB y luego 80 min planos; cocina activa 46 % de las muestras). Falta repetirla y decidir qué es «memoria estable» y «cocina activa» (`docs/pod-pc.md`). El pod **no está aprobado**.
 
 ## Servidor MCP para Muse (2026-12-16)
 

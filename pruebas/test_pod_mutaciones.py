@@ -435,6 +435,88 @@ def test_se_nota_que_lo_que_falta_tape_a_una_medida_que_falla():
     detecta(lambda mp: mp.setattr(crit, "evaluar", cauto), crit.verificar_una_medida_que_falla_manda)
 
 
+# ── la duración, la forma de la memoria y la cocina por tramos (16 dic) ──
+
+def test_se_nota_que_una_medicion_de_dos_horas_quede_corta_por_unos_milisegundos():
+    original = crit.evaluar
+    detecta(lambda mp: mp.setattr(crit, "evaluar", lambda r, u=criterio.Umbrales(): original(r, dataclasses.replace(u, duracion_tolerancia_s=0.0))),
+            lambda: crit.test_una_medicion_de_dos_horas_que_queda_unos_segundos_corta_cuenta_como_completa(7199.97))
+
+
+def test_se_nota_que_una_prueba_de_115_min_pase_por_la_tolerancia():
+    original = crit.evaluar
+    detecta(lambda mp: mp.setattr(crit, "evaluar", lambda r, u=criterio.Umbrales(): original(r, dataclasses.replace(u, duracion_tolerancia_s=3600.0))),
+            crit.test_la_tolerancia_de_duracion_no_es_un_hueco_grande)
+
+
+def test_se_nota_que_el_informe_no_use_la_tolerancia_de_duracion(tmp_path):
+    original = informe.evaluar
+    detecta_en_carpetas(lambda mp: mp.setattr(informe, "evaluar", lambda r, u=criterio.Umbrales(): original(r, dataclasses.replace(u, duracion_tolerancia_s=0.0))),
+                        lambda d: inf.test_una_medicion_de_dos_horas_con_la_primera_muestra_unos_milisegundos_tarde_cuenta_como_completa(d), tmp_path)
+
+
+def test_se_nota_que_el_desglose_de_la_memoria_no_se_lea(tmp_path):
+    detecta_en_carpetas(lambda mp: mp.setattr(medir, "_detalle_memoria", lambda ruta, nombres: {}),
+                        lambda d: med.test_cgroup_v2(d), tmp_path)
+
+
+def _memoria_con(cambio):
+    original = informe._memoria
+
+    def _memoria(m, t0, u):
+        r = original(m, t0, u)
+        if r:
+            cambio(r)
+        return r
+    return _memoria
+
+
+def test_se_nota_que_las_mitades_de_la_memoria_se_den_vuelta(tmp_path):
+    detecta_en_carpetas(lambda mp: mp.setattr(informe, "_memoria", _memoria_con(lambda r: r["crecimiento_pct_h_mitades"].reverse())),
+                        lambda d: inf.test_un_calentamiento_lento_se_ve_en_las_mitades_pero_el_veredicto_sigue_la_regla(d), tmp_path)
+
+
+def test_se_nota_que_el_informe_ablande_la_regla_con_la_segunda_mitad(tmp_path):
+    """Que la segunda mitad se asiente se dice, pero el veredicto lo da la regla de siempre (5 %/h después de 10 min)."""
+    detecta_en_carpetas(lambda mp: mp.setattr(informe, "_memoria", _memoria_con(lambda r: r.update(crecimiento_pct_h=r["crecimiento_pct_h_mitades"][1]))),
+                        lambda d: inf.test_un_calentamiento_lento_se_ve_en_las_mitades_pero_el_veredicto_sigue_la_regla(d), tmp_path)
+
+
+def test_se_nota_que_el_informe_diga_calentamiento_ante_una_fuga(tmp_path):
+    original = informe._memoria_a_markdown
+    detecta_en_carpetas(lambda mp: mp.setattr(informe, "_memoria_a_markdown", lambda m, u: original(m, dataclasses.replace(u, memoria_crecimiento_max_pct_h=1e9))),
+                        lambda d: inf.test_una_fuga_constante_crece_igual_en_las_dos_mitades(d), tmp_path)
+
+
+def test_se_nota_que_el_informe_no_diga_que_componente_crece(tmp_path):
+    detecta_en_carpetas(lambda mp: mp.setattr(informe, "_memoria", _memoria_con(lambda r: r.update(componentes_mb_h={}))),
+                        lambda d: inf.test_el_informe_dice_que_programa_y_que_componente_crecen(d), tmp_path)
+
+
+def test_se_nota_que_el_informe_no_diga_que_programa_crece(tmp_path):
+    original = informe._por_programa
+
+    def sin_pendiente(*a):
+        r = original(*a)
+        for d in r.values():
+            d.pop("rss_pendiente_mb_h", None)
+        return r
+    detecta_en_carpetas(lambda mp: mp.setattr(informe, "_por_programa", sin_pendiente),
+                        lambda d: inf.test_el_informe_dice_que_programa_y_que_componente_crecen(d), tmp_path)
+
+
+def test_se_nota_que_la_cocina_por_tramos_no_diga_cuando_se_paro(tmp_path):
+    original = informe._cocina
+
+    def siempre_activa(*a):
+        r = original(*a)
+        if r:
+            r["activa_pct_tramos"] = [100.0] * len(r["activa_pct_tramos"])
+        return r
+    detecta_en_carpetas(lambda mp: mp.setattr(informe, "_cocina", siempre_activa),
+                        lambda d: inf.test_el_informe_muestra_cuando_estuvo_activa_la_cocina_y_cuando_no(d), tmp_path)
+
+
 # ── el despliegue ────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("limite, valor", [("cpus", 2.0), ("mem_limit", "2g"), ("cpu_shares", 512)])

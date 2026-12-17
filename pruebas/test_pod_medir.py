@@ -22,7 +22,7 @@ MB = 1024 * 1024
 def cgroup_v2(raiz: Path, *, uso=800 * MB, inactivo=300 * MB, cpu=12_345_678):
     raiz.mkdir(parents=True, exist_ok=True)
     (raiz / "memory.current").write_text(f"{uso}\n")
-    (raiz / "memory.stat").write_text(f"anon 1\nfile 2\ninactive_file {inactivo}\nactive_file 5\n")
+    (raiz / "memory.stat").write_text(f"anon 1000\nfile 2000\nkernel 70\nshmem 300\ninactive_file {inactivo}\nactive_file 5\n")
     (raiz / "cpu.stat").write_text(f"usage_usec {cpu}\nuser_usec 1\nsystem_usec 2\nnr_periods 0\n")
     return raiz
 
@@ -31,7 +31,8 @@ def cgroup_v1(raiz: Path, *, uso=800 * MB, inactivo=300 * MB, cpu_ns=12_345_678_
     (raiz / "memory").mkdir(parents=True, exist_ok=True)
     (raiz / "cpuacct").mkdir(parents=True, exist_ok=True)
     (raiz / "memory" / "memory.usage_in_bytes").write_text(f"{uso}\n")
-    (raiz / "memory" / "memory.stat").write_text(f"cache 1\ntotal_inactive_file {inactivo}\ntotal_active_file 5\n")
+    (raiz / "memory" / "memory.stat").write_text(f"cache 1\ntotal_rss 1000\ntotal_cache 2000\ntotal_shmem 300\n"
+                                                 f"total_inactive_file {inactivo}\ntotal_active_file 5\n")
     (raiz / "cpuacct" / "cpuacct.usage").write_text(f"{cpu_ns}\n")
     return raiz
 
@@ -46,12 +47,25 @@ def verificar_la_memoria_no_cuenta_la_cache_inactiva(tmp_path):
 
 def test_cgroup_v2(tmp_path):
     r = medir.leer_cgroup(str(cgroup_v2(tmp_path)))
-    assert r == {"version": 2, "cpu_us": 12_345_678, "mem_bytes": 500 * MB}
+    assert r == {"version": 2, "cpu_us": 12_345_678, "mem_bytes": 500 * MB,
+                 "detalle": {"anon": 1000, "archivo": 2000, "compartida": 300, "archivo_activo": 5, "archivo_inactivo": 300 * MB,
+                             "nucleo": 70}}
 
 
 def test_cgroup_v1(tmp_path):
     r = medir.leer_cgroup(str(cgroup_v1(tmp_path)))
-    assert r == {"version": 1, "cpu_us": 12_345_678, "mem_bytes": 500 * MB}
+    assert r == {"version": 1, "cpu_us": 12_345_678, "mem_bytes": 500 * MB,
+                 "detalle": {"anon": 1000, "archivo": 2000, "compartida": 300, "archivo_activo": 5, "archivo_inactivo": 300 * MB}}
+
+
+def test_el_desglose_omite_lo_que_el_cgroup_no_trae(tmp_path):
+    raiz = cgroup_v2(tmp_path)
+    (raiz / "memory.stat").write_text(f"anon 7\ninactive_file {300 * MB}\n")
+    r = medir.leer_cgroup(str(raiz))
+    assert r["detalle"] == {"anon": 7, "archivo_inactivo": 300 * MB} and r["mem_bytes"] == 500 * MB
+    (raiz / "memory.stat").write_text(f"anon 7\ninactive_file {300 * MB}\nbasura sin número\n")   # roto: sin desglose, y la memoria igual
+    r = medir.leer_cgroup(str(raiz))
+    assert r["detalle"] == {} and r["mem_bytes"] == 500 * MB
 
 
 def test_la_memoria_de_trabajo_no_cuenta_la_cache_inactiva(tmp_path):

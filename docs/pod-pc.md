@@ -71,6 +71,12 @@ no dormir la PC, y dejar el `anfitrion` corriendo hasta que `medir` termine. Pas
 
 La salida de `medir` e `informe` termina con **0 = aprobado**, **1 = no aprobado**, **2 = no concluyente**.
 
+Además del veredicto, `informe.md` trae secciones **informativas** que no lo cambian: la memoria por tramos de 15 min y el
+crecimiento de la primera y la segunda mitad (para ver si se asienta o sigue creciendo), cuánto crece cada programa y cada
+componente de la memoria del contenedor, y la cocina activa por tramos de 15 min (para ver *cuándo* se paró). El desglose
+por componente solo existe en mediciones hechas con esta versión. Se puede volver a generar el informe de una medición
+vieja con `vtshow pod informe` y se obtiene lo que sus datos permitan.
+
 ## El criterio y el veredicto
 
 | Medida (umbral del documento de diseño) | Cómo se calcula aquí |

@@ -52,10 +52,32 @@ def _clave(ruta: Path, clave: str) -> int | None:
     return None
 
 
+def _detalle_memoria(ruta: Path, nombres: dict[str, str]) -> dict[str, int]:
+    """De qué está hecha la memoria: heap de los programas (`anon`), caché de archivos, memoria compartida, núcleo.
+
+    Sirve para saber *dónde* crece cuando la memoria de trabajo crece; no entra al veredicto. Lo que falte se omite.
+    """
+    valores: dict[str, int] = {}
+    try:
+        for linea in ruta.read_text().splitlines():
+            nombre, _, valor = linea.partition(" ")
+            valores[nombre] = int(valor)
+    except (OSError, ValueError):
+        return {}
+    return {nuestro: valores[suyo] for nuestro, suyo in nombres.items() if suyo in valores}
+
+
+_DETALLE_V2 = {"anon": "anon", "archivo": "file", "compartida": "shmem", "archivo_activo": "active_file",
+               "archivo_inactivo": "inactive_file", "nucleo": "kernel"}
+_DETALLE_V1 = {"anon": "total_rss", "archivo": "total_cache", "compartida": "total_shmem",
+               "archivo_activo": "total_active_file", "archivo_inactivo": "total_inactive_file"}
+
+
 def leer_cgroup(raiz: str = "/sys/fs/cgroup") -> dict[str, Any] | None:
     """CPU acumulada (µs) y memoria de trabajo (bytes) del contenedor. cgroup v2 o v1 (Docker Desktop usa uno u otro).
 
-    Memoria de trabajo = uso − caché inactiva de archivos: lo mismo que muestra `docker stats`.
+    Memoria de trabajo = uso − caché inactiva de archivos: lo mismo que muestra `docker stats`. `detalle` desglosa la
+    memoria (bytes) para poder decir dónde crece.
     """
     r = Path(raiz)
     try:
@@ -65,12 +87,14 @@ def leer_cgroup(raiz: str = "/sys/fs/cgroup") -> dict[str, Any] | None:
             cpu = _clave(r / "cpu.stat", "usage_usec")
             if cpu is None:
                 return None
-            return {"version": 2, "cpu_us": cpu, "mem_bytes": max(uso - inactivo, 0)}
+            return {"version": 2, "cpu_us": cpu, "mem_bytes": max(uso - inactivo, 0),
+                    "detalle": _detalle_memoria(r / "memory.stat", _DETALLE_V2)}
         if (r / "cpuacct" / "cpuacct.usage").exists() and (r / "memory" / "memory.usage_in_bytes").exists():   # v1
             uso = int((r / "memory" / "memory.usage_in_bytes").read_text())
             inactivo = _clave(r / "memory" / "memory.stat", "total_inactive_file") or 0
             return {"version": 1, "cpu_us": int((r / "cpuacct" / "cpuacct.usage").read_text()) // 1000,
-                    "mem_bytes": max(uso - inactivo, 0)}
+                    "mem_bytes": max(uso - inactivo, 0),
+                    "detalle": _detalle_memoria(r / "memory" / "memory.stat", _DETALLE_V1)}
     except (OSError, ValueError):
         return None
     return None
