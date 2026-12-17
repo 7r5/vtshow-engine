@@ -11,7 +11,7 @@ def sano():
     """El resumen de una medición completa y buena (lo que arma `informe.resumir`)."""
     return {
         "duracion_s": 7200.0, "reinicios": 0, "motivos_reinicio": [],
-        "cocina": {"activa_pct_tiempo": 100.0, "cpu_media_pct": 40.0, "muestras": 720},
+        "cocina": {"activa_pct_tiempo": 100.0, "activa_pct_ventanas": 100.0, "cpu_media_pct": 40.0, "muestras": 720},
         "perfil_stream": {"problemas": [], "resumen": "1280×720 · 30 fps · clave cada 2.00 s", "esperado": "1280×720 · 30 fps · clave cada 2 s"},
         "cpu": {"peor_ventana_pct": 18.0, "peor_ventana_hilos": 2.9, "hilos_maquina": 16.0, "ventana_s": 300.0, "ventana_completa": True,
                 "media_pct": 17.0},
@@ -116,8 +116,8 @@ CONDICIONES = [
     ({"reinicios": 1}, "sin_reinicios"),
     ({"reinicios": None}, "sin_reinicios"),
     ({"cocina": None}, "cocina_activa"),
-    ({"cocina": {"activa_pct_tiempo": 20.0}}, "cocina_activa"),
-    ({"cocina": {"activa_pct_tiempo": 49.9}}, "cocina_activa"),
+    ({"cocina": {"activa_pct_ventanas": 20.0}}, "cocina_activa"),
+    ({"cocina": {"activa_pct_ventanas": 49.9}}, "cocina_activa"),
     ({"perfil_stream": None}, "perfil_del_stream"),
     ({"perfil_stream": {"problemas": ["el tamaño no es 1280×720"]}}, "perfil_del_stream"),
 ]
@@ -154,7 +154,7 @@ def test_la_tolerancia_de_duracion_no_es_un_hueco_grande():
 
 
 def test_la_cocina_apenas_activa_basta():
-    assert evaluar(con(cocina={"activa_pct_tiempo": 50.0})).resultado == APROBADO
+    assert evaluar(con(cocina={"activa_pct_ventanas": 50.0})).resultado == APROBADO
 
 
 def test_un_reinicio_dice_por_que():
@@ -202,3 +202,20 @@ def test_el_resumen_de_entrada_no_se_modifica():
     copia = copy.deepcopy(r)
     evaluar(r)
     assert r == copia
+
+
+def test_la_duracion_que_cuenta_es_la_de_despues_del_calentamiento():
+    assert evaluar(con(duracion_s=3 * 3600.0, evaluar_desde_s=3600.0)).resultado == APROBADO
+    v = evaluar(con(duracion_s=3 * 3600.0))                  # sin calentamiento declarado son 3 h: también pasa
+    assert prueba(v, "duracion").estado == OK
+    v = evaluar(con(duracion_s=2.5 * 3600.0, evaluar_desde_s=3600.0))
+    assert v.resultado == NO_CONCLUYENTE and "90.0 min" in prueba(v, "duracion").detalle
+
+
+def test_un_resumen_viejo_sin_ventanas_de_cocina_se_juzga_por_las_muestras():
+    r = sano()
+    r["cocina"] = {"activa_pct_tiempo": 40.0, "cpu_media_pct": 15.0, "muestras": 700}
+    v = evaluar(r)
+    assert prueba(v, "cocina_activa").estado == FALLA and "del tiempo" in prueba(v, "cocina_activa").detalle
+    r["cocina"]["activa_pct_ventanas"] = 80.0
+    assert prueba(evaluar(r), "cocina_activa").estado == OK and "ventanas de 10 min" in prueba(evaluar(r), "cocina_activa").detalle

@@ -109,14 +109,15 @@ class FuentesFalsas:
         return {"desfase_ms": v, "pares": 6, "motivo": ""}
 
 
-def correr_simulacion(carpeta: Path, *, horas: float = 2.0, cfg=None, **kw) -> RelojFalso:
+def correr_simulacion(carpeta: Path, *, horas: float = 2.0, cfg=None, calentamiento_min: float = 0.0, **kw) -> RelojFalso:
     """Mide `horas` de un pod falso, con el reloj falso, y deja los datos crudos en `carpeta`."""
     from vtshow.pod import medir
     from vtshow.pod.config import Config
     from vtshow.reloj import HORA
     reloj = RelojFalso()
     fuentes = FuentesFalsas(reloj, **kw)
-    medir.correr(medir.Opciones(carpeta=carpeta, duracion_ms=int(horas * HORA)), fuentes, reloj, cfg or Config())
+    medir.correr(medir.Opciones(carpeta=carpeta, duracion_ms=int(horas * HORA), calentamiento_ms=int(calentamiento_min * 60_000)),
+                 fuentes, reloj, cfg or Config())
     return reloj
 
 

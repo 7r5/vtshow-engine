@@ -43,6 +43,8 @@ class Umbrales:
     fps_tolerancia: float = 1.5
     cocina_cpu_min_pct: float = 5.0           # la cocina «activa» usa al menos esto de la máquina…
     cocina_tiempo_min_pct: float = 50.0       # …durante al menos esta parte de la medición
+    evaluar_desde_s: float | None = None      # dónde empieza lo que cuenta; None = lo que se declaró al medir (`--calentamiento-min`)
+    cocina_ventana_s: float = 600.0           # «la cocina estaba trabajando» se mira en ventanas de este largo, no en muestras sueltas
     tramo_s: float = 900.0                    # el informe resume la memoria y la cocina en tramos de este largo (no decide nada)
 
 
@@ -76,13 +78,17 @@ def evaluar(r: dict[str, Any], u: Umbrales = Umbrales()) -> Veredicto:
 
     # ── condiciones ──
     dur = r.get("duracion_s")
+    desde = r.get("evaluar_desde_s") or 0.0
+    evaluada = None if dur is None else dur - desde
     minimo = u.duracion_min_s - u.duracion_tolerancia_s
-    completa = dur is not None and dur >= minimo
+    completa = evaluada is not None and evaluada >= minimo
     pruebas.append(Prueba("duracion", OK if completa else FALLA,
-                          None if dur is None else f"{dur / 60:.1f} min",
-                          f"≥ {u.duracion_min_s / 3600:g} h (con {u.duracion_tolerancia_s:g} s de tolerancia)",
+                          None if evaluada is None else f"{evaluada / 60:.1f} min",
+                          f"≥ {u.duracion_min_s / 3600:g} h (con {u.duracion_tolerancia_s:g} s de tolerancia)"
+                          + (f", después de {desde / 60:g} min de calentamiento" if desde else ""),
                           "medición completa" if completa else
-                          f"solo se midieron {(dur or 0) / 60:.1f} min: es una prueba corta, no la medición del hito",
+                          f"solo se evaluaron {(evaluada or 0) / 60:.1f} min" + (f" (de {dur / 60:.1f} medidos; los primeros {desde / 60:g} min son calentamiento)" if desde and dur else "") +
+                          ": es una prueba corta, no la medición del hito",
                           "condicion"))
     rein = r.get("reinicios")
     pruebas.append(_sin("sin_reinicios", "0", "no hay estado del pod", "condicion") if rein is None else
@@ -95,10 +101,15 @@ def evaluar(r: dict[str, Any], u: Umbrales = Umbrales()) -> Veredicto:
         pruebas.append(_sin("cocina_activa", f"≥ {u.cocina_cpu_min_pct:g} % de la máquina, ≥ {u.cocina_tiempo_min_pct:g} % del tiempo",
                             "falta el registro de la PC (vtshow pod anfitrion): sin él no se sabe si la cocina corría", "condicion"))
     else:
-        activa = cocina["activa_pct_tiempo"]
+        # Por ventanas de 10 min: la cocina baja a casi cero entre etapas (descarga, separación, conversión) y eso no es «parada».
+        # Un resumen viejo sin ventanas cae a las muestras sueltas.
+        activa = cocina.get("activa_pct_ventanas", cocina["activa_pct_tiempo"])
+        unidad = f"de las ventanas de {u.cocina_ventana_s / 60:g} min" if "activa_pct_ventanas" in cocina else "del tiempo"
         pruebas.append(Prueba("cocina_activa", OK if activa >= u.cocina_tiempo_min_pct else FALLA, round(activa, 1),
+                              f"≥ {u.cocina_tiempo_min_pct:g} % {unidad} con ≥ {u.cocina_cpu_min_pct:g} % de CPU de promedio"
+                              if "activa_pct_ventanas" in cocina else
                               f"≥ {u.cocina_tiempo_min_pct:g} % del tiempo con ≥ {u.cocina_cpu_min_pct:g} % de CPU",
-                              f"la cocina estuvo activa el {activa:.0f} % del tiempo (CPU media {cocina['cpu_media_pct']:.1f} %)",
+                              f"la cocina estuvo activa en el {activa:.0f} % {unidad} (CPU media {cocina['cpu_media_pct']:.1f} %)",
                               "condicion"))
     perfil = r.get("perfil_stream")
     if perfil is None:
