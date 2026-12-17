@@ -146,7 +146,8 @@ class Servicio:
         limite = ahora() + self.espera_s
         while True:
             if not self.vivo():
-                raise ErrorArranque(f"{self.nombre} se cerró al arrancar (código {self.proc.returncode if self.proc else '?'})")
+                raise ErrorArranque(f"{self.nombre} se cerró al arrancar (código {self.proc.returncode if self.proc else '?'})"
+                                    + self._con_cola())
             try:
                 if self.listo is None or self.listo():
                     return
@@ -155,7 +156,7 @@ class Servicio:
             else:
                 ultimo = ""
             if ahora() >= limite:
-                raise ErrorArranque(f"{self.nombre} no quedó listo en {self.espera_s:g} s{ultimo}")
+                raise ErrorArranque(f"{self.nombre} no quedó listo en {self.espera_s:g} s{ultimo}" + self._con_cola())
             dormir(0.25)
 
     # cierre
@@ -191,6 +192,12 @@ class Servicio:
         if not self.log or not self.log.exists():
             return ""
         return "\n".join(self.log.read_text("utf-8", "replace").splitlines()[-lineas:])
+
+    def _con_cola(self) -> str:
+        """Lo último que dijo la pieza, para el mensaje de un arranque fallido: con la escena de un personaje, la causa
+        (un archivo de arte que falta) vive en su registro, y el pod que se reinicia solo no deja tiempo de ir a buscarla."""
+        cola = self.cola_del_log(20)
+        return f":\n{cola}" if cola else ""
 
 
 # ── el pod ──────────────────────────────────────────────────────────

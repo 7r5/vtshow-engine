@@ -19,6 +19,7 @@
     vtshow escenas servir --personaje <slug> [--puerto 8773] [--puerto-avatar 8772] [--sin-avatar]
     vtshow escenas traer --personaje <slug> --desde <carpeta> [--registrar]
     vtshow escenas verificar --personaje <slug>
+    vtshow escenas ir "<ESCENA>" [--url http://127.0.0.1:8773]        (cambia la escena del show que ya está sirviendo)
     vtshow memoria importar <MEMORIA-STREAMS.md> --personaje <slug> [--revisar]
     vtshow cerebro --api http://nucleo:8770 --personaje <slug>
     vtshow cerebro llave [--proveedor meta]
@@ -200,8 +201,42 @@ def cmd_escenas_servir(args) -> int:
         _en_un_hilo(avatar, args.host, args.puerto_avatar)
         print(f"avatar en {url_avatar}")
     print(f"escenas de «{paquete.slug}» en http://{args.host}:{args.puerto}/")
-    uvicorn.run(app, host=args.host, port=args.puerto, log_level="info")
+    # Sin registro de accesos: la página del show reporta su estado cada 250 ms, y en un pod que lleva horas al aire
+    # eso llenaría el registro (y el disco del contenedor) de líneas que nadie lee.
+    uvicorn.run(app, host=args.host, port=args.puerto, log_level="info", access_log=False)
     return 0
+
+
+def cmd_escenas_ir(args) -> int:
+    """Pide una escena al servidor que ya está sirviendo el show y espera a que la PÁGINA diga que la muestra:
+    una orden mandada no es una orden cumplida (igual que `EscenaWeb`). 0 = la página la muestra, 1 = el servidor
+    la rechazó o la página no lo confirmó a tiempo, 2 = no se pudo hablar con el servidor."""
+    import httpx
+    base = args.url.rstrip("/")
+    try:
+        r = httpx.post(f"{base}/v1/ordenes", json={"tipo": "escena", "nombre": args.escena}, timeout=5.0)
+    except httpx.HTTPError as e:
+        print(f"✗ no llegó la orden a {base}: {type(e).__name__}: {e}")
+        return 2
+    if r.status_code != 200:
+        print(f"✗ {base} no aceptó la escena «{args.escena}» (HTTP {r.status_code}): {r.text[:300]}")
+        return 1
+    fin = time.monotonic() + args.espera
+    while True:
+        try:
+            foto = httpx.get(f"{base}/v1/estado", timeout=3.0).json()
+        except (httpx.HTTPError, ValueError):
+            foto = {}
+        estado, edad = foto.get("estado") or {}, foto.get("edad_ms")
+        if estado.get("escena") == args.escena and edad is not None and edad <= 3000:
+            print(f"✓ la página muestra «{args.escena}»")
+            return 0
+        if time.monotonic() >= fin:
+            break
+        time.sleep(0.4)
+    visto = "no reporta" if edad is None or edad > 3000 else f"muestra «{estado.get('escena')}»"
+    print(f"✗ la orden llegó, pero en {args.espera:g} s la página {visto} (¿hay una página abierta en {base}/?)")
+    return 1
 
 
 def _montaje(args):
@@ -489,8 +524,7 @@ def cmd_cerebro(args) -> int:
     return servicio.servir(datos=_datos(args), api=args.api, slug=args.personaje, token_archivo=args.token_archivo)
 
 
-def main(argv: list[str] | None = None) -> int:
-    _consola_utf8()
+def crear_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="vtshow", description="Motor de shows en vivo para VTubers de IA")
     ap.add_argument("--datos", help="carpeta de datos (por defecto $VTSHOW_DATOS o ./datos)")
     ap.add_argument("--personajes", help="carpeta de paquetes (por defecto $VTSHOW_PERSONAJES o ./personajes)")
@@ -557,6 +591,11 @@ def main(argv: list[str] | None = None) -> int:
     s = esc.add_parser("verificar", help="revisa que datos/ coincida con el manifiesto de las escenas")
     s.add_argument("--personaje", required=True)
     s.set_defaults(f=cmd_escenas_verificar)
+    s = esc.add_parser("ir", help="cambia a una escena el show que ya está sirviendo y confirma que la página la muestra")
+    s.add_argument("escena", help="el nombre de la escena (EN VIVO, CANTO…), no su id")
+    s.add_argument("--url", default="http://127.0.0.1:8773", help="el servidor de las escenas (dentro del pod: el de por defecto)")
+    s.add_argument("--espera", type=float, default=15.0, help="segundos para que la página lo confirme")
+    s.set_defaults(f=cmd_escenas_ir)
     coc = sub.add_parser("cocina", help="la cocina de canciones en la PC").add_subparsers(dest="sub", required=True)
     s = coc.add_parser("servir", help="toma trabajos de la API y los cocina, uno a la vez")
     s.add_argument("--config", required=True, help="cocina-pc.yaml (ver despliegue/cocina-pc.ejemplo.yaml)")
@@ -631,8 +670,12 @@ def main(argv: list[str] | None = None) -> int:
     registrar_voz(sub, _datos, _personajes)
     from .pod.cli import registrar as registrar_pod
     registrar_pod(sub)
+    return ap
 
-    args = ap.parse_args(argv)
+
+def main(argv: list[str] | None = None) -> int:
+    _consola_utf8()
+    args = crear_parser().parse_args(argv)
     if args.cmd == "cerebro" and args.sub != "llave" and not args.personaje:
         print("falta --personaje")
         return 2

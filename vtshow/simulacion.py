@@ -74,6 +74,23 @@ class Reporte:
         return not self.problemas
 
 
+def _norm(texto: str) -> str:
+    return " ".join(texto.split())
+
+
+class _VozObservada:
+    """El servicio de voz de la simulación, anotando qué le pidió precalentar el Cerebro: así se comprueba que una
+    línea precalentada nunca se sintetiza dos veces."""
+
+    def __init__(self, fuente):
+        self.fuente = fuente
+        self.textos: set[str] = set()
+
+    def precalentar(self, lineas) -> int:
+        self.textos.update(_norm(t) for t, _, _ in lineas)
+        return self.fuente.precalentar(lineas)
+
+
 class Simulacion:
     def __init__(self, nucleo: Nucleo, slug: str, escenario: Escenario | None = None, llm: LLMFalso | None = None,
                  voz=None):
@@ -95,12 +112,15 @@ class Simulacion:
         self.rechazos: Counter = Counter()
         self.proveedor_falso: OpenAIFalso | MetaFalso | None = None     # el servidor de mentiras (cualquiera de los dos)
         self.cerebro_real: Cerebro | None = None
+        self.precalentadas: _VozObservada | None = None
         if self.e.cerebro in ("openai-falso", "meta-falso"):
             meta = self.e.cerebro == "meta-falso"
             self.proveedor_falso = MetaFalso() if meta else OpenAIFalso()
             config = self.p.paquete.cerebro.para("meta" if meta else "openai")
-            self.cerebro_real = Cerebro(BackendLocal(self.p, cerebro=config), self.proveedor_falso.cliente(),
-                                        self.reloj, slug=slug)
+            # Con la voz de verdad, el Cerebro le pide precalentar cada línea que el Núcleo le acepta.
+            self.precalentadas = _VozObservada(self.voz.fuente) if isinstance(self.voz, VozReal) else None
+            self.cerebro_real = Cerebro(BackendLocal(self.p, cerebro=config, voz=self.precalentadas),
+                                        self.proveedor_falso.cliente(), self.reloj, slug=slug)
         self.cocina_concurrencia_max = 0
         self._trabajo: dict | None = None
         self._fin_trabajo = 0
@@ -361,10 +381,27 @@ class Simulacion:
         dichos_en_pasos = sum(1 for t in hechas if t["tipo"] != "cancion")
         if dichos_en_pasos and not dichas:
             problemas.append("se hicieron tareas habladas y la voz no dijo nada")
+        precalentadas = self._revisar_precalentado(problemas, dichas)
         estado = self.voz.fuente.estado()
-        return {"proveedor": estado["proveedor"], "de_pruebas": estado["de_pruebas"], "lineas": len(dichas),
+        return {"proveedor": estado["proveedor"], "precalentadas": precalentadas, "de_pruebas": estado["de_pruebas"], "lineas": len(dichas),
                 "con_filtro": sum(1 for d in dichas if d.filtro), "tramos_de_sonidero": len(sonideros), "sintetizadas": estado["llamadas_al_proveedor"],
                 "aciertos_de_cache": estado["aciertos_de_cache"], "cortadas": len(cortadas)}
+
+    def _revisar_precalentado(self, problemas: list[str], dichas: list) -> int | None:
+        """Con el Cerebro real y la voz de verdad: lo que el Cerebro entregó se precalentó sin fallas, y una línea
+        precalentada llegó a la voz con su audio ya en la caché (no se sintetizó otra vez al decirla)."""
+        if self.cerebro_real is None or self.precalentadas is None:
+            return None
+        m = self.cerebro_real.metricas
+        if m["voz_fallo"] or m["voz_error_interno"]:
+            problemas.append(f"el Cerebro no pudo precalentar la voz {m['voz_fallo'] + m['voz_error_interno']} veces")
+        if m["hablo"] + m["redacciones_escritas"] and not self.precalentadas.textos:
+            problemas.append("el Cerebro entregó líneas y ninguna se precalentó")
+        pedidas = self.precalentadas.textos
+        otra_vez = [d for d in dichas if _norm(d.texto) in pedidas and d.dicho is not None and not d.dicho.desde_cache]
+        if otra_vez:
+            problemas.append(f"{len(otra_vez)} líneas precalentadas se sintetizaron otra vez al decirlas")
+        return len(pedidas)
 
     def correr(self) -> Reporte:
         self.correr_hasta(None)

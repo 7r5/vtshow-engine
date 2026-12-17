@@ -169,7 +169,7 @@ Prefijo `/v1/personajes/{slug}`. Detalle en `vtshow/api/app.py` y en `/docs`
 |---|---|---|
 | Conductor | `fila`, `voz` | `voz/audio`, `voz/precalentar`, `voz/estado`, `fila/tomar` (long-poll ≤ 25 s), `tareas/{id}/latido`, `…/pasos/{n}/empezar\|verificar\|saltar\|fallar`, `…/terminar` |
 | Ingesta | `eventos`, `chat` | `eventos`, `audiencia` (espectadores por red), `chat/tomar` (long-poll), `chat/{id}/enviado\|fallido`, `latido` |
-| Cerebro | `cerebro` | `contexto`, `propuestas` (con `continua`), `respuestas_texto` (mientras canta), `redacciones` (long-poll ≤ 25 s), `redacciones/{id}`, `cerebro/config`, `presupuesto` (¿puedo llamar?), `consumo` (el libro del gasto), `cerebro/alarmas[/resolver]` |
+| Cerebro | `cerebro`, `voz_precalentar` | `contexto`, `propuestas` (con `continua`), `respuestas_texto` (mientras canta), `redacciones` (long-poll ≤ 25 s), `redacciones/{id}`, `cerebro/config`, `presupuesto` (¿puedo llamar?), `consumo` (el libro del gasto), `cerebro/alarmas[/resolver]`, y de la voz solo `voz/precalentar` (con tope duro de letras por hora) |
 | Muse | `comandos`, `comunidad`, `observar` | `comandos`, `comandos/{id}/confirmar`, `interacciones`, `personas`, `vinculos`, `fila`, `alarmas`, `gasto` (lo que va del Cerebro, sin texto de nadie) |
 | Cocina | `cocina` | `/v1/cocina/tomar` (trae título, artista y link), `GET /v1/cocina/{id}`, `/v1/cocina/{id}/latido`, `/v1/cocina/{id}/resultado` (mezcla, guía, envolvente de la boca, BPM, género o etiquetas de género, letra en ms, avisos) |
 
@@ -230,6 +230,15 @@ busca con SQLite FTS5, sin vectores. Todo el gasto pasa por el libro `consumo_ll
    libro y los nombres de los campos de uso que devolvió la API. Con `--completo` hace dos y se ve que la segunda
    viene casi toda de la caché. Si el proveedor responde distinto a lo que el falso supone, aquí es donde se ve; la
    prueba no gasta más que un turno.
+
+**Precalentar la voz.** Cada línea que el Núcleo le acepta (un turno o una redacción) el Cerebro se la pasa a la voz
+(`voz/precalentar`) para que su audio ya esté en la caché cuando el Conductor llegue a ella: contesta más rápido y paga
+lo mismo, porque la voz se iba a pagar de todos modos. Es una ayuda y nunca un paso: sale por un hilo propio con una cola
+corta, y si la voz falla, tarda o el token no puede, la línea ya está entregada y suena igual (sintetizada al decirla).
+Topes propios en `cerebro.yaml` (`voz:` líneas y letras por hora, circuito que se abre con alarma al manager) y un tope
+duro aparte en el Núcleo para este token (`voz.precalentar_max_caracteres_hora` en `personaje.yaml`). Se apaga con
+`voz: {activo: false}`. Un token del Cerebro creado antes de que existiera el alcance `voz_precalentar` recibe 403:
+el Cerebro lo avisa una vez y deja de intentar; se arregla con un token nuevo (ver `docs/despliegue-nas.md`).
 
 La memoria se importa con `vtshow memoria importar <MEMORIA-STREAMS.md> --personaje <slug>` (primero con
 `--revisar`, que no guarda nada). Ese archivo vive en el NAS, nunca en el repo.
@@ -320,8 +329,8 @@ página de escena y qué se probó y qué no: [`docs/pod-pc.md`](docs/pod-pc.md)
 ## Siguiente
 
 - **Hito 2:** el pod de stream está construido y probado; falta la medición de 2 horas en la PC con la cocina trabajando, que decide si el video vive en Docker (plan B: OBS nativo).
-- **Hito 3:** avatar web: hecho y probado con un modelo sintético (ver «El avatar web»); falta calibrarlo contra el modelo real y llevarlo dentro del pod (ver «El pod de stream»). La voz de ElevenLabs con caché ya está (ver «La voz»).
-- **Hito 4:** las escenas como rutas web están hechas y probadas (ver «Las escenas web»); falta montar `personajes/` y `datos/` en el pod y la canción completa ahí.
+- **Hito 3:** avatar web: hecho y probado con un modelo sintético (ver «El avatar web»); falta calibrarlo contra el modelo real. Dentro del pod ya se sirve (con arte de mentiras; ver «El pod de stream»): falta probarlo con el arte real y medir con esa página. La voz de ElevenLabs con caché ya está (ver «La voz»).
+- **Hito 4:** las escenas como rutas web están hechas y probadas (ver «Las escenas web»); dentro del pod se montan `personajes/` y `datos/arte` (`compose.escenas.yaml`, con arte de mentiras); falta probarlo con el arte real, medir con esa página y la canción completa ahí.
 - **Hito 5:** ingesta real de Twitch/YouTube e importar `fans.json`. (El Cerebro con OpenAI o Meta ya está; falta su primer test con la key real.)
 - **Hito 6:** asistente de setup y segundo personaje. **Hito 7:** primer stream real.
 

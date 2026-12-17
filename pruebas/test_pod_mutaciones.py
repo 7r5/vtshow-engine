@@ -616,3 +616,45 @@ def test_se_nota_que_una_burbuja_del_navegador_pase_por_pantalla_limpia(tmp_path
         pytest.skip("falta ffmpeg")
     detecta_en_carpetas(lambda mp: mp.setattr(medir, "ESQUINAS", {}),
                         lambda d: med.test_una_burbuja_del_navegador_se_ve_en_su_esquina(d, (1100, 20, 150, 90), "arriba a la derecha"), tmp_path)
+
+
+# ── las escenas y el avatar dentro del pod (hito 3) ──────────────────
+
+def test_se_nota_que_el_arte_o_los_personajes_entren_con_permiso_de_escritura():
+    for montaje in desp.ESCENAS["services"]["pod"]["volumes"]:
+        detecta(lambda mp, m=montaje: mp.setitem(m, "read_only", False), desp.verificar_personajes_y_arte_entran_solo_de_lectura_y_deben_existir)
+
+
+def test_se_nota_que_una_ruta_que_falta_se_cree_vacia_en_vez_de_fallar():
+    for montaje in desp.ESCENAS["services"]["pod"]["volumes"]:
+        detecta(lambda mp, m=montaje: mp.setitem(m["bind"], "create_host_path", True), desp.verificar_personajes_y_arte_entran_solo_de_lectura_y_deben_existir)
+
+
+def test_se_nota_que_se_monte_todo_datos_con_sus_secretos():
+    def monta_datos(mp):
+        mp.setitem(desp.ESCENAS["services"]["pod"]["volumes"][1], "target", "/datos")
+    detecta(monta_datos, desp.verificar_del_disco_de_datos_solo_entra_el_arte_y_nunca_los_secretos)
+    detecta(lambda mp: mp.setattr(desp, "TEXTO_ESCENAS", desp.TEXTO_ESCENAS + "\n      - ${VTSHOW_DATOS_HOST}/secretos/openai.yaml:/run/secretos/openai.yaml:ro"),
+            desp.verificar_del_disco_de_datos_solo_entra_el_arte_y_nunca_los_secretos)
+
+
+def test_se_nota_que_la_pagina_apunte_a_un_puerto_que_nadie_sirve_o_pierda_la_marca_de_desfase():
+    entorno = desp.ESCENAS["services"]["pod"]["environment"]
+    original = entorno["VTSHOW_POD_ESCENA_URL"]
+    detecta(lambda mp: mp.setitem(entorno, "VTSHOW_POD_ESCENA_URL", original.replace("8773", "8772")),
+            desp.verificar_el_pod_transmite_la_pagina_que_sirve_el_motor_y_con_la_marca_de_desfase)
+    detecta(lambda mp: mp.setitem(entorno, "VTSHOW_POD_ESCENA_URL", original.replace("?medir=1", "")),
+            desp.verificar_el_pod_transmite_la_pagina_que_sirve_el_motor_y_con_la_marca_de_desfase)
+
+
+@pytest.mark.parametrize("limite, valor", [("cpus", 2.0), ("mem_limit", "2g"), ("cpu_shares", 512)])
+def test_se_nota_que_las_escenas_le_pongan_un_tope_al_pod(limite, valor):
+    detecta(lambda mp: mp.setitem(desp.ESCENAS["services"]["pod"], limite, valor), desp.verificar_el_compose_de_las_escenas_no_pone_limites_que_falseen_la_medicion)
+
+
+@posix
+def test_se_nota_que_el_motivo_de_un_arranque_fallido_no_traiga_lo_que_dijo_la_pieza(tmp_path):
+    detecta_en_carpetas(lambda mp: mp.setattr(Servicio, "_con_cola", lambda self: ""),
+                        arr.verificar_el_motivo_de_una_escena_que_se_cierra_al_arrancar_trae_lo_ultimo_que_dijo, tmp_path)
+    detecta_en_carpetas(lambda mp: mp.setattr(Servicio, "_con_cola", lambda self: ""),
+                        arr.verificar_el_motivo_de_una_pieza_que_no_queda_lista_trae_lo_ultimo_que_dijo, tmp_path)
