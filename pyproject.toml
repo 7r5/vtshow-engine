@@ -20,7 +20,7 @@ dependencies = [
 
 [project.optional-dependencies]
 pc = ["psutil>=5.9"]                # el adaptador de la cocina, en la PC
-dev = ["pytest>=8", "psutil>=5.9"]
+dev = ["pytest>=8", "psutil>=5.9", "playwright>=1.45"]
 
 [project.scripts]
 vtshow = "vtshow.cli:main"
@@ -30,6 +30,7 @@ include = ["vtshow*"]
 
 [tool.setuptools.package-data]
 "vtshow.db" = ["migraciones/*/*.sql"]
+"vtshow.avatar" = ["web/*"]
 "vtshow.pod" = ["escena/*"]
 
 [tool.pytest.ini_options]

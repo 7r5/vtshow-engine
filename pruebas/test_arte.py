@@ -10,57 +10,9 @@ import yaml
 from vtshow.arte import remix
 from vtshow.cli import main
 
-# ── un .pngRemix mínimo, escrito con el mismo formato de Godot ────
+# ── un .pngRemix mínimo, escrito con el mismo formato de Godot (ver modelo_falso.py) ────
 
-
-def _png(ancho: int, alto: int) -> bytes:
-    def trozo(tipo: bytes, datos: bytes) -> bytes:
-        return struct.pack(">I", len(datos)) + tipo + datos + struct.pack(">I", zlib.crc32(tipo + datos))
-    filas = b"".join(b"\x00" + b"\x00\x00\x00\x00" * ancho for _ in range(alto))
-    return (b"\x89PNG\r\n\x1a\n" + trozo(b"IHDR", struct.pack(">IIBBBBB", ancho, alto, 8, 6, 0, 0, 0))
-            + trozo(b"IDAT", zlib.compress(filas)) + trozo(b"IEND", b""))
-
-
-class V2(tuple):
-    pass
-
-
-class Obj:
-    def __init__(self, clase, props):
-        self.clase, self.props = clase, props
-
-
-def _var(v) -> bytes:
-    def s(x: str) -> bytes:
-        b = x.encode()
-        return struct.pack("<I", len(b)) + b + b"\0" * (-len(b) % 4)
-    if v is None:
-        return struct.pack("<I", 0)
-    if isinstance(v, bool):
-        return struct.pack("<II", 1, int(v))
-    if isinstance(v, int):
-        return struct.pack("<Ii", 2, v) if -2**31 <= v < 2**31 else struct.pack("<Iq", 2 | 1 << 16, v)
-    if isinstance(v, float):
-        return struct.pack("<If", 3, v)
-    if isinstance(v, str):
-        return struct.pack("<I", 4) + s(v)
-    if isinstance(v, V2):
-        return struct.pack("<Iff", 5, *v)
-    if isinstance(v, bytes):
-        return struct.pack("<II", 29, len(v)) + v + b"\0" * (-len(v) % 4)
-    if isinstance(v, Obj):
-        out = struct.pack("<I", 24) + s(v.clase) + struct.pack("<I", len(v.props))
-        for k, x in v.props.items():
-            out += s(k) + _var(x)
-        return out
-    if isinstance(v, dict):
-        out = struct.pack("<II", 27, len(v))
-        for k, x in v.items():
-            out += _var(k) + _var(x)
-        return out
-    if isinstance(v, list):
-        return struct.pack("<II", 28, len(v)) + b"".join(_var(x) for x in v)
-    raise TypeError(type(v))
+from modelo_falso import Obj, V2, png as _png, var as _var  # noqa: E402
 
 
 def _proyecto(estados=("feliz", "bailando"), extra_estado: dict | None = None) -> dict:

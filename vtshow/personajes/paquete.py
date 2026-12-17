@@ -25,7 +25,7 @@ from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
-from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from ..errores import Rechazado
 from ..recetas import Receta, RecetaInvalida, cargar as cargar_receta, validar as validar_receta, variables_de
@@ -366,6 +366,57 @@ class EscenasYaml(BaseModel):
     escenas: dict[str, str]
 
 
+class _Estricto(BaseModel):
+    """Una clave que no se conoce es un error de dedo, no algo que se ignore en silencio."""
+    model_config = ConfigDict(extra="forbid")
+
+
+class RespiracionYaml(_Estricto):
+    amplitud_px: float = Field(4, ge=0, le=40)       # hasta dónde sube y baja (± desde su sitio)
+    periodo_ms: int = Field(3800, ge=500, le=30000)
+
+
+class BocaYaml(_Estricto):
+    """Boca binaria (abierta/cerrada). Al cantar sigue la ENVOLVENTE que mide la cocina (0 a 1, relativo a la voz más
+    fuerte de la canción: `umbral_envolvente`); la voz que habla (y una canción sin envolvente) sigue el volumen RMS
+    absoluto (0 a 1: `umbral`)."""
+    umbral: float = Field(0.08, gt=0, lt=1)          # abre al llegar a este volumen
+    histeresis: float = Field(0.02, ge=0, lt=1)      # cierra por debajo de umbral − histeresis
+    suavizado_ms: int = Field(60, ge=0, le=500)      # no cambia más seguido que esto (sin parpadeo)
+    umbral_envolvente: float = Field(0.12, gt=0, lt=1)       # lo mismo, sobre la envolvente de la cocina (255 = 1.0)
+    histeresis_envolvente: float = Field(0.04, ge=0, lt=1)
+
+    @model_validator(mode="after")
+    def _coherente(self):
+        if self.histeresis >= self.umbral:
+            raise ValueError("boca: la histéresis tiene que ser menor que el umbral")
+        if self.histeresis_envolvente >= self.umbral_envolvente:
+            raise ValueError("boca: la histéresis de la envolvente tiene que ser menor que su umbral")
+        return self
+
+
+class BalanceoAvatarYaml(_Estricto):
+    """Perfil de reserva: el que usa el avatar si una cara llega sin perfil propio en el plan de la canción."""
+    amplitud_px: float = Field(12, ge=0, le=80)
+    rebote_px: float = Field(4, ge=0, le=40)
+    golpes_por_tiempo: float = Field(1, gt=0, le=4)
+
+
+class EncuadreYaml(_Estricto):
+    """Encuadre fijo (si no se pone, todo el modelo cabe centrado): pantalla = centro + (x, y) + modelo × escala."""
+    escala: float = Field(gt=0, le=10)
+    x: float = 0
+    y: float = 0
+
+
+class MemoriaYaml(_Estricto):
+    presupuesto_mb: int = Field(256, ge=32, le=4096)   # imágenes decodificadas que el avatar guarda a la vez
+
+
+class SincroniaYaml(_Estricto):
+    ajuste_ms: int = Field(0, ge=-500, le=500)         # lo que tarda el video en salir respecto al audio (se calibra en el pod)
+
+
 class AvatarYaml(BaseModel):
     """Los estados REALES del modelo y cómo llega a ellos cada emoción del Cerebro.
 
@@ -375,9 +426,12 @@ class AvatarYaml(BaseModel):
     base: str
     estados: list[str] = Field(min_length=1)
     emociones: dict[str, str] = {}
-    respiracion: dict = {}
-    boca: dict = {}
-    balanceo: dict = {}
+    respiracion: RespiracionYaml = RespiracionYaml()
+    boca: BocaYaml = BocaYaml()
+    balanceo: BalanceoAvatarYaml = BalanceoAvatarYaml()
+    encuadre: EncuadreYaml | None = None
+    memoria: MemoriaYaml = MemoriaYaml()
+    sincronia: SincroniaYaml = SincroniaYaml()
 
     @model_validator(mode="after")
     def _coherente(self):
