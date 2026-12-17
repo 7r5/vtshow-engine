@@ -115,6 +115,9 @@ class Voz(BaseModel):
     secreto_voz_id: str = Field(description="Nombre de la clave en el archivo de secretos")
     ajustes: AjustesVoz | None = None
     pronunciaciones: dict[str, str] = {}      # «como está escrito» → «como se dice»; se aplica antes de sintetizar
+    # Tope duro del Núcleo para lo que le pide precalentar quien NO es el Conductor (el Cerebro): letras por hora.
+    # Lo que pasa del tope no se sintetiza (suena igual, solo que se sintetiza al decirlo). Ver docs/decisiones.md.
+    precalentar_max_caracteres_hora: int = Field(15_000, ge=1)
 
     @field_validator("pronunciaciones")
     @classmethod
@@ -294,6 +297,27 @@ class CortaCircuitoYaml(BaseModel):
     pausa_maxima_s: int = Field(900, ge=1)
 
 
+class PrecalentarVozYaml(BaseModel):
+    """Que el Cerebro deje listo el audio de cada línea que el Núcleo acepta, antes de que la voz llegue a ella.
+
+    Solo adelanta lo que de todos modos se iba a pagar al decirla, así que lo único que puede costar de más es una
+    línea aceptada que nunca se llegue a decir. Por eso tiene sus propios topes (además del tope duro del Núcleo) y su
+    corta-circuito, y nada de esto detiene al Cerebro: precalentar es una ayuda, no un paso."""
+    activo: bool = True
+    lineas_por_hora: int = Field(120, ge=1)
+    caracteres_por_hora: int = Field(7_500, ge=1)
+    cola_max: int = Field(8, ge=1, le=100)            # lo que espera su turno; lo que sobra se descarta
+    fallas_seguidas: int = Field(3, ge=1)
+    pausa_s: int = Field(120, ge=1)
+    pausa_maxima_s: int = Field(1_800, ge=1)
+
+    @model_validator(mode="after")
+    def _coherente(self):
+        if self.pausa_maxima_s < self.pausa_s:
+            raise ValueError("cerebro.yaml, voz: la pausa máxima no puede ser menor que la inicial")
+        return self
+
+
 class MemoriaYaml(BaseModel):
     """Memoria de streams y de fans: qué se importa, cuándo se consulta y cuánto le llega al LLM."""
     activa: bool = True
@@ -373,6 +397,7 @@ class CerebroYaml(BaseModel):
     }
     presupuesto: PresupuestoYaml = PresupuestoYaml()
     corta_circuito: CortaCircuitoYaml = CortaCircuitoYaml()
+    voz: PrecalentarVozYaml = PrecalentarVozYaml()    # precalentar el audio de cada línea aceptada
     memoria: MemoriaYaml = MemoriaYaml()
 
     _crudo: dict = PrivateAttr(default_factory=dict)  # lo que había en el archivo, antes de elegir perfil
