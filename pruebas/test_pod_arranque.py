@@ -132,6 +132,44 @@ def test_una_pieza_que_se_cierra_al_arrancar_dice_su_codigo(tmp_path):
     assert "a se cerró al arrancar (código 3)" in json.loads(pod.cfg.ruta_estado.read_text())["motivo"]
 
 
+def verificar_el_motivo_de_una_escena_que_se_cierra_al_arrancar_trae_lo_ultimo_que_dijo(tmp_path):
+    """Con las escenas de un personaje, la causa (un archivo de arte que falta) la dice el programa en su registro: el pod
+    que Docker reinicia solo no deja tiempo de ir a buscarla, así que va en el motivo."""
+    codigo = "import sys; print('✗ no se puede salir al aire:\\n  - falta cuadro.png', file=sys.stderr); sys.exit(1)"
+    a = Servicio("escena", py(codigo), listo=lambda: False, log=tmp_path / "escena.log")
+    pod = pod_de(tmp_path, [a])
+    assert pod.correr() == arranque.SALIDA_NO_ARRANCO
+    motivo = json.loads(pod.cfg.ruta_estado.read_text())["motivo"]
+    assert motivo.startswith("escena se cerró al arrancar (código 1)") and "falta cuadro.png" in motivo
+
+
+def test_el_motivo_de_una_escena_que_se_cierra_al_arrancar_trae_lo_ultimo_que_dijo(tmp_path):
+    verificar_el_motivo_de_una_escena_que_se_cierra_al_arrancar_trae_lo_ultimo_que_dijo(tmp_path)
+
+
+def verificar_el_motivo_de_una_pieza_que_no_queda_lista_trae_lo_ultimo_que_dijo(tmp_path):
+    a = Servicio("escena", py("import sys, time; print('cargando el arte…', file=sys.stderr, flush=True); time.sleep(120)"),
+                 listo=lambda: False, espera_s=1.0, log=tmp_path / "escena.log")
+    pod = pod_de(tmp_path, [a])
+    try:
+        assert pod.correr() == arranque.SALIDA_NO_ARRANCO
+        motivo = json.loads(pod.cfg.ruta_estado.read_text())["motivo"]
+        assert motivo.startswith("escena no quedó listo en 1 s") and "cargando el arte…" in motivo
+    finally:
+        a.detener()
+
+
+def test_el_motivo_de_una_pieza_que_no_queda_lista_trae_lo_ultimo_que_dijo(tmp_path):
+    verificar_el_motivo_de_una_pieza_que_no_queda_lista_trae_lo_ultimo_que_dijo(tmp_path)
+
+
+def test_una_pieza_sin_registro_da_el_motivo_sin_cola(tmp_path):
+    a = Servicio("a", py("import sys; sys.exit(3)"), listo=lambda: False)
+    pod = pod_de(tmp_path, [a])
+    assert pod.correr() == arranque.SALIDA_NO_ARRANCO
+    assert json.loads(pod.cfg.ruta_estado.read_text())["motivo"] == "a se cerró al arrancar (código 3)"
+
+
 def test_un_programa_que_no_existe_es_un_error_de_arranque(tmp_path):
     pod = pod_de(tmp_path, [Servicio("a", ["/no/existe/nada"], log=tmp_path / "a.log")])
     assert pod.correr() == arranque.SALIDA_NO_ARRANCO

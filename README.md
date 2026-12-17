@@ -329,8 +329,8 @@ está pendiente: hasta entonces el pod no está aprobado.**
 ## Siguiente
 
 - **Hito 2:** el pod de stream está construido y probado; falta la medición de 2 horas en la PC con la cocina trabajando, que decide si el video vive en Docker (plan B: OBS nativo).
-- **Hito 3:** avatar web: hecho y probado con un modelo sintético (ver «El avatar web»); falta calibrarlo contra el modelo real y llevarlo dentro del pod (ver «El pod de stream»). La voz de ElevenLabs con caché ya está (ver «La voz»).
-- **Hito 4:** las escenas como rutas web están hechas y probadas (ver «Las escenas web»); falta montar `personajes/` y `datos/` en el pod y la canción completa ahí.
+- **Hito 3:** avatar web: hecho y probado con un modelo sintético (ver «El avatar web»); falta calibrarlo contra el modelo real. Dentro del pod ya se sirve (con arte de mentiras; ver «El pod de stream»): falta probarlo con el arte real y medir con esa página. La voz de ElevenLabs con caché ya está (ver «La voz»).
+- **Hito 4:** las escenas como rutas web están hechas y probadas (ver «Las escenas web»); dentro del pod se montan `personajes/` y `datos/arte` (`compose.escenas.yaml`, con arte de mentiras); falta probarlo con el arte real, medir con esa página y la canción completa ahí.
 - **Hito 5:** ingesta real de Twitch/YouTube e importar `fans.json`. (El Cerebro con OpenAI o Meta ya está; falta su primer test con la key real.)
 - **Hito 6:** asistente de setup y segundo personaje. **Hito 7:** primer stream real.
 
