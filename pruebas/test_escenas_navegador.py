@@ -164,6 +164,7 @@ def test_cambiar_de_escena_espera_el_punto_de_la_transicion(show):
 
 
 def test_en_vivo_capas_en_espejo_giro_video_y_avatar_encuadrado(show, avatar):
+    desde = time.time() * 1000
     pagina = show.abrir()
     show.ir("EN VIVO")
     cerca(caja(pagina, "cuadro"), [900 * K - 200 * K, 300 * K, 200 * K, 150 * K])
@@ -176,12 +177,15 @@ def test_en_vivo_capas_en_espejo_giro_video_y_avatar_encuadrado(show, avatar):
     z = dict((n, v) for n, v in z)
     assert z["sticker"] < z["avatar"] < z["chat"], z
 
-    def encuadre():
+    def encuadre_de_la_escena():
+        # El servidor del avatar dura todo el módulo y el avatar arranca con su propio encuadre, que ya cae en el
+        # centro (la misma `ox`): solo vale un reporte de esta página y con la altura que pide la escena.
         f = httpx.get(avatar[0] + "/v1/estado").json()["estado"]
-        return f and f["pagina"].get("encuadre")
-    esperar(lambda: encuadre() and abs(encuadre()["ox"] - 960 * K) < 1, 8, f"el avatar no tomó el encuadre: {encuadre()}")
-    cerca([encuadre()["ox"], encuadre()["oy"]], [960 * K, 700 * K])
-    assert abs(encuadre()["escala"] - 0.5 * K) < 1e-6
+        e = f and f["t_ms"] >= desde and f["pagina"].get("encuadre")
+        return e if e and abs(e["oy"] - 700 * K) < 1 else None
+    e = esperar(encuadre_de_la_escena, 8, "el avatar no tomó el encuadre")
+    cerca([e["ox"], e["oy"]], [960 * K, 700 * K])
+    assert abs(e["escala"] - 0.5 * K) < 1e-6
     avatar_frame = marco(pagina, "incrustado=1")
     assert avatar_frame.evaluate("getComputedStyle(document.querySelector('#letra')).visibility") == "hidden"
     assert show.foto()["pagina"]["avatar_listo"] is True
