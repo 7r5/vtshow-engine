@@ -728,7 +728,7 @@ def validar(ruta: Path) -> list[str]:
 
     manifiesto = ruta / "arte" / "manifiesto.yaml"
     for archivo in ruta.rglob("*"):
-        if archivo == manifiesto:
+        if archivo == manifiesto or archivo == ruta / "escenas" / "manifiesto.yaml":
             continue  # sus hashes SHA-256 no son secretos
         if archivo.is_file() and archivo.suffix in {".yaml", ".yml", ".md", ".txt", ".json"}:
             texto = archivo.read_text(encoding="utf-8", errors="ignore")
