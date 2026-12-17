@@ -91,6 +91,7 @@ vtshow/            el motor (genérico, sin nombres de personaje)
   adaptadores/     falsos (OBS, voz, avatar, LLM y un OpenAI y un Meta que exigen el contrato de su API); los reales llegan en hitos 2–5
   avatar/          el avatar web: web/ (motor.js puro, avatar.js, index.html), servidor FastAPI,
                    AvatarWeb (adaptador del puerto Escena/Avatar) y la revisión del arte
+  escenas/         las escenas web (lo que eran las de OBS): web/ (motor.js, escenario.js), servidor y EscenaWeb
   cerebro/         el servicio del Cerebro (OpenAI o Meta): prompt, un cliente por proveedor, presupuesto, corta-circuito,
                    secretos. Habla solo con la API del Núcleo (token «cerebro») y con su proveedor; no abre ninguna base
   arte/            lee modelos de PNGTuber Remix y saca sus capas (sin binarios en el repo)
@@ -102,11 +103,11 @@ vtshow/            el motor (genérico, sin nombres de personaje)
   simulacion.py    shows completos sobre un reloj falso (con el Cerebro real contra un OpenAI o un Meta de mentiras: `--cerebro openai-falso` / `meta-falso`)
 personajes/
   _plantilla/      base para una VTuber nueva
-  pixela/          personaje de EJEMPLO (inventado): personaje.yaml, biblia/, frases, límites, escenas, avatar, chat, recetas/
+  pixela/          personaje de EJEMPLO (inventado): personaje.yaml, biblia/, frases, límites, escenas, escenas/ (web), avatar, chat, recetas/
                    Los personajes reales viven en su propio repo privado y se cargan con VTSHOW_PERSONAJES (ver más abajo)
 despliegue/        Dockerfile, compose.yaml para el NAS; pod/ = la imagen del pod, su compose, MediaMTX y .wslconfig para la PC
 pruebas/           invariantes, fila, caos, saludos, privacidad, comandos, API, aceptación;
-                   avatar/ (Node: motor y simulación de una canción completa)
+                   avatar/ (Node: motor y simulación de una canción completa); escenas/ (Node: motor)
 datos/             (fuera del repo) anfitrion.db, personajes/<slug>/nucleo.db, secretos/, arte/
 ```
 
@@ -128,6 +129,8 @@ vtshow cocina servir --config cocina-pc.yaml            # toma trabajos de la AP
 vtshow arte extraer Modelo.pngRemix --personaje <slug>   # capas del avatar a datos/, SHA-256 al repo
 vtshow arte verificar --personaje <slug>                 # que datos/ tenga exactamente esas capas
 vtshow avatar --personaje <slug>         # el avatar web en http://127.0.0.1:8772 (hay que extraer el arte antes)
+vtshow escenas traer --personaje <slug> --desde <carpeta>   # arte de las escenas a datos/ (solo lee el origen)
+vtshow escenas servir --personaje <slug>   # las escenas en http://127.0.0.1:8773 y el avatar en :8772
 vtshow voz estado                        # qué voz suena y por qué (real o de pruebas)
 vtshow voz decir "Hola" --emocion sonidera   # dice una frase aquí mismo (--local: sin gastar créditos)
 vtshow voz probar                        # una frase normal, una larga y una por cada filtro de voz
@@ -293,6 +296,12 @@ Conductor ── EscenaConAvatarWeb ──► AvatarWeb ──POST /v1/ordenes�
 
 Lo que falta calibrar con el modelo real y el oído de 7r5 está en `docs/decisiones.md` («Avatar web»).
 
+## Las escenas web
+
+`vtshow escenas servir --personaje pixela` sirve las 16 escenas que antes eran de OBS, en una página que cambia
+de escena con su transición, toca la música, incrusta el avatar y reporta lo que de verdad se ve y suena. Cómo
+se usan, qué no es igual que en OBS y qué falta: [`docs/escenas.md`](docs/escenas.md).
+
 ## La cocina en la PC
 
 `vtshow cocina servir` envuelve a `cocina_completa.py` en la PC de la cocina. Cómo funciona, cómo se instala y
@@ -312,7 +321,7 @@ está pendiente: hasta entonces el pod no está aprobado.**
 
 - **Hito 2:** el pod de stream está construido y probado; falta la medición de 2 horas en la PC con la cocina trabajando, que decide si el video vive en Docker (plan B: OBS nativo).
 - **Hito 3:** avatar web: hecho y probado con un modelo sintético (ver «El avatar web»); falta calibrarlo contra el modelo real y llevarlo dentro del pod (ver «El pod de stream»). La voz de ElevenLabs con caché ya está (ver «La voz»).
-- **Hito 4:** escenas como rutas web y canción completa en el pod.
+- **Hito 4:** las escenas como rutas web están hechas y probadas (ver «Las escenas web»); falta montar `personajes/` y `datos/` en el pod y la canción completa ahí.
 - **Hito 5:** ingesta real de Twitch/YouTube e importar `fans.json`. (El Cerebro con OpenAI o Meta ya está; falta su primer test con la key real.)
 - **Hito 6:** asistente de setup y segundo personaje. **Hito 7:** primer stream real.
 

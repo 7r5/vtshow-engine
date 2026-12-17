@@ -1,0 +1,32 @@
+html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; cursor: none; }
+#escenario { position: fixed; inset: 0; overflow: hidden; }
+
+/* Cada capa se coloca desde su esquina superior izquierda, como en OBS. */
+.capa { position: absolute; left: 0; top: 0; transform-origin: 0 0; border: 0; margin: 0; padding: 0; display: block; max-width: none; }
+.capa.suma { mix-blend-mode: plus-lighter; }
+iframe.capa { background: transparent; color-scheme: normal; }
+/* Lo que está vivo pero no se ve se queda detrás (no `display: none`: Chromium frenaría su reloj). */
+.capa.oculta { z-index: -1 !important; opacity: 0; pointer-events: none; }
+.capa.esperando { visibility: hidden; }
+#avatar { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+#transicion, .medio { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+#transicion { z-index: 100000; }
+.medio { z-index: 90000; }
+
+#letra {
+  position: absolute; left: 0; top: 0; transform-origin: 0 0; box-sizing: border-box; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 6px; text-align: center; background: rgba(0, 0, 0, .65);
+  font-family: "Segoe UI", "Trebuchet MS", system-ui, sans-serif; font-weight: 700; line-height: 1.15; color: #fff;
+  --lleno: #ffd84a;
+}
+#letra[hidden] { display: none; }
+#letra .actual { position: relative; display: inline-block; max-width: 100%; }
+#letra .base, #letra .lleno { white-space: pre-wrap; }
+/* El relleno del karaoke: la misma línea encima, recortada hasta donde lleva cantada (--p de 0 a 1). */
+#letra .lleno { position: absolute; left: 0; top: 0; right: 0; color: var(--lleno); clip-path: inset(0 calc((1 - var(--p, 0)) * 100%) 0 0); }
+#letra .siguiente { font-size: .65em; color: rgba(255, 255, 255, .72); }
+#letra .siguiente:empty { display: none; }
+
+/* La marca para medir el desfase de audio y video (solo con ?medir=1). */
+#destello { position: absolute; left: 0; top: 0; width: 64px; height: 64px; background: #000; z-index: 100001; }
+#destello[hidden] { display: none; }

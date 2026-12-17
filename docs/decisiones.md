@@ -475,3 +475,17 @@ ya esté cuando la voz llegue a la línea (hoy se sintetiza al reproducir, ~1 s 
 | Comentario tras la canción | Confirmado: 90 caracteres | `personajes/pixela/recetas/cancion.md` (`[largo: 90]`) |
 | Historial con el nombre real del creador | Reescrito el 2026-12-17 (`git filter-repo`): el nombre de pila del creador pasó a «el manager» en prosa y a un nombre ficticio en fixtures, y los commits van con el autor `7r5` y su correo `noreply` de GitHub; las ramas abiertas se rebasaron sobre el historial nuevo | `pruebas/test_personajes_externos.py`, historial de `main` |
 | Personajes reales fuera del repo | El motor trae la plantilla y un personaje de ejemplo (`pixela`, inventado); la Biblia, los prompts, los límites y el arte de un personaje real viven en su propio repo privado y se cargan con `VTSHOW_PERSONAJES` | para que el motor pueda ser público sin mostrar cómo funciona un personaje por dentro; `despliegue/compose.yaml` (`VTSHOW_PERSONAJES_HOST`), `docs/despliegue-nas.md` |
+
+## Escenas web (hito 4) (2026-12-16)
+
+1. **Copia, no rediseño.** el manager pidió copiar lo que tienen las escenas actuales de OBS: se usan sus
+   coordenadas (1920×1080), sus capas en el mismo orden, sus páginas, stickers, música y transición.
+2. **Una sola página para todas las escenas**, no una navegación por escena: así el avatar, el chat y las
+   páginas persistentes siguen vivos y la transición tapa el cambio. `/escena/<id>` es para revisar una.
+3. **Los nombres de escena son los de OBS.** Tres de `escenas.yaml` no coincidían con la colección real
+   («YA CASI ESTAMOS EN VIVO», «DESPEDIDA», «DIFICULTADES TÉCNICAS»): quedaron «YA COMENZAMOS», «GRACIAS» y
+   «DIFICULTADES TECNICAS».
+4. **Nada binario en el repo**, tampoco las láminas (pueden traer nombres de fans): manifiesto con SHA-256 y
+   los archivos en `datos/`, como el arte del avatar.
+5. **No se hicieron** la encuesta propia (cancelada), la piñata (de única vez), el dueto con Nube (fuera de los
+   hitos), las alertas de StreamElements ni la captura del juego. Ver [`escenas.md`](escenas.md).

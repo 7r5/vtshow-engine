@@ -1,0 +1,90 @@
+# Las escenas web
+
+Las escenas que antes eran de OBS, como páginas: la copia de la colección «LunikaTV» (2026-12-16) para el
+navegador del stream. El motor (`vtshow/escenas/`) no sabe de personajes; lo de Pixela está en
+`personajes/pixela/escenas/`.
+
+```text
+personajes/<slug>/escenas/escenario.yaml    escenas, capas (de abajo hacia arriba), música y transición
+personajes/<slug>/escenas/manifiesto.yaml   cada archivo binario con su SHA-256
+personajes/<slug>/escenas/paginas/          las páginas que van encima (marcos, cuentas, chat, luces)
+datos/arte/<slug>/escenas/                  los binarios (fuera del repo)
+```
+
+## Usarlas
+
+```bash
+vtshow escenas traer --personaje pixela --desde <carpeta de los archivos de OBS>   # copia a datos/ (solo lee el origen)
+vtshow escenas verificar --personaje pixela                                        # datos/ coincide con el manifiesto
+vtshow escenas servir --personaje pixela                                           # escenas en :8773 y avatar en :8772
+```
+
+`servir` necesita también el arte del avatar (`vtshow arte extraer …`); sin él, `--sin-avatar`.
+
+- `http://127.0.0.1:8773/` es el show: una sola página que cambia de escena cuando se lo piden.
+- `http://127.0.0.1:8773/escena/<id>` muestra una escena quieta y en silencio, para revisarla (`en-vivo`, `canto`, `brb`…).
+
+Si un archivo cambia a propósito en el origen: `vtshow escenas traer … --registrar` vuelve a calcular el manifiesto.
+
+## Las escenas
+
+Las coordenadas son las de OBS (lienzo de 1920×1080); la página las escala a 1280×720.
+
+| Escena | Nombre lógico | Avatar | Música |
+|---|---|---|---|
+| YA COMENZAMOS | `ESPERA` | | fondo |
+| EN VIVO | `EN_VIVO` | sí | fondo |
+| CANTO | `CANTO` | sí, con letra | la canción |
+| SONIDERA | `SONIDERA` | sí | la cama que pide la receta |
+| REACCION | `REACCION` | sí | el video |
+| MODO GAMER | `GAMER` | sí | |
+| BRB | `BRB` | | chill |
+| DIFICULTADES TECNICAS | `DIFICULTADES` | | técnica |
+| GRACIAS | `DESPEDIDA` | | chill |
+| FUNDADORES, MODERADORES | igual | | |
+| PRESENTACION-1 a 5 | `PRESENTACION_1` a `_5` | | presentación |
+
+`escenas.yaml` usa ya los nombres reales; `vtshow validar` falla si uno apunta a una escena que no existe.
+
+## Cómo se habla con ellas
+
+`EscenaWeb` (`vtshow/escenas/cliente.py`) es el adaptador real del puerto `Escena`: manda órdenes a
+`/v1/ordenes` y solo da por cierto lo que la página reporta en `/v1/estado` (cada ~250 ms; un reporte de más
+de 3 s no cuenta). El canto se lo pasa al avatar.
+
+- Órdenes: `escena`, `medio`, `detener_medio`, `efecto`, `musica`, `volumen`, `detener_musica`, `chat`, `evento`.
+  Una escena o un sonido que no existen se rechazan (409).
+- El avatar va incrustado en la misma página: cada escena le dice dónde ponerse y ella pinta la letra del karaoke.
+- El chat y las páginas `persistente: true` siguen vivas entre escenas (como una fuente de OBS que no se apaga).
+- Igual que el avatar: van en 127.0.0.1, sin tokens; no se exponen fuera de la máquina.
+
+## En el pod
+
+```text
+VTSHOW_POD_ESCENA_CMD="vtshow escenas servir --personaje pixela"
+VTSHOW_POD_ESCENA_URL="http://127.0.0.1:8773/"          # con ?medir=1 marca destello y pitido para medir el desfase
+```
+
+La imagen del pod de hoy **no trae `personajes/` ni `datos/`**: falta montarlos (con `VTSHOW_PERSONAJES` y
+`VTSHOW_DATOS`) en su compose. Tampoco hay todavía un proceso del Conductor que use `EscenaWeb` en vivo.
+
+## Lo que no es igual que en OBS
+
+| En OBS | Aquí |
+|---|---|
+| MODO GAMER captura el juego y la pantalla | No hay juego dentro de un contenedor: quedan el fondo, el marco, las barras y el avatar |
+| Alertas de StreamElements | No están (piden internet). Las ventanas de eventos muestran subs, raids, bits y follows cuando la ingesta (hito 5) los mande |
+| Chat unido | La misma ventana; los mensajes llegan con la ingesta (hito 5). Los emotes salen con su nombre |
+| Encuesta propia, piñata, dueto con Nube | No se hicieron: cancelada, de única vez y fuera de estos hitos |
+| Letra del karaoke en Segoe UI | En Linux no existe: sale en la letra del sistema |
+| La cama sonidera baja sola cuando se habla (compresor) | La receta sube y baja el volumen |
+| Micrófono y audio de escritorio | No son de una escena: la voz sale por el avatar |
+
+La posición del avatar se midió contra capturas de OBS (diferencia de tamaño ≤ 4 %). La cuenta de YA
+COMENZAMOS apunta a las 19:05 de la zona del personaje (`paginas/config-geek.js`, `horaInicio`).
+
+## Pruebas
+
+`node --test pruebas/escenas/*.test.mjs` (las cuentas), `pytest pruebas/test_escenas*.py` (configuración,
+servidor y adaptador, y Chromium, incluidas las 16 escenas de Pixela con arte de mentiras) y
+`pytest -m mutacion` (cada regla rota a propósito).
