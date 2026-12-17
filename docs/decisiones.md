@@ -350,6 +350,13 @@ duración (≥ 2 h evaluadas) y cocina se evalúan desde la hora 1; los reinicio
 ≥ 5 % de CPU de la máquina de promedio en ≥ 50 % de las ventanas de 10 min (`cocina_ventana_s`); el porcentaje por muestras
 sueltas sigue en el informe. Los umbrales del documento de diseño no cambian. **Sigue sin aprobarse nada** hasta que corra.
 
+**Hallazgo de la segunda medición, a las 2 h (2026-12-17):** el registro de la PC (`vtshow pod anfitrion`) quedó **sin
+encabezado** porque el archivo ya existía (vacío) al arrancar y el código solo lo escribía si no existía; el informe
+tomaba la primera fila de datos por los nombres de las columnas y decía «no hay registro de la PC» con el registro delante.
+Ahora `registrar` escribe el encabezado también en un archivo vacío y `informe.cargar_cocina` lee un registro sin
+encabezado (la primera celda es un número) y uno con BOM. Los datos de esa corrida no cambian: solo se vuelve a correr
+`vtshow pod informe` con el mismo archivo. Pruebas y 4 mutaciones lo cuidan.
+
 ## Las escenas y el avatar dentro del pod (hito 3) (2026-12-17)
 
 El pod transmite el show de un personaje: `despliegue/pod/compose.escenas.yaml` + `vtshow escenas servir`. Guía y lo que no
