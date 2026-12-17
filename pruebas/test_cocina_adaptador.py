@@ -357,6 +357,38 @@ def test_si_no_se_puede_verificar_que_no_hay_otra_cocina_no_se_toma_nada(nucleo,
     assert trabajo_de(nucleo, cid)["estado"] == "pendiente"
 
 
+from test_cocina_pc import procesos_ciegos_en as procesos_ciegos  # noqa: E402
+
+
+def test_un_python_que_no_veo_y_una_carpeta_de_trabajo_que_se_mueve_frenan_la_cocina(nucleo, p, raiz, cliente, monkeypatch):
+    """Lo que vio la PC real: la cocina lanzada por SSH corría en otra sesión y el adaptador no la veía."""
+    from test_cocina_pc import archivo_de_hace
+    cid = pedir(p)
+    archivo_de_hace(raiz / "trabajo" / "cancion-77", 20)
+    procesos_ciegos(monkeypatch, "python.exe")
+    assert adaptador(raiz, cliente).ciclo() is False
+    assert trabajo_de(nucleo, cid)["estado"] == "pendiente" and not (raiz / "recibido.txt").exists()
+    archivo_de_hace(raiz / "trabajo" / "cancion-77", 4000)          # lleva más de sin_progreso_s quieta: ya no
+    assert adaptador(raiz, cliente).ciclo() is True
+
+
+def test_la_cocina_propia_no_se_frena_a_si_misma_aunque_haya_pythons_que_no_veo(nucleo, p, raiz, cliente, monkeypatch):
+    procesos_ciegos(monkeypatch, "python.exe")
+    c1, c2 = pedir(p, titulo="Primera"), pedir(p, titulo="Segunda")
+    a = adaptador(raiz, cliente)
+    assert a.ciclo() is True, "sin actividad ajena conocida, se cocina"
+    assert a.ciclo() is True, "lo que dejó su propia cocina en la carpeta de trabajo no es una cocina ajena"
+    assert [cancion(p, c)["estado"] for c in (c1, c2)] == ["lista", "lista"]
+
+
+def test_la_letra_cortada_o_en_bloques_se_entrega_y_se_avisa_al_manager(nucleo, p, raiz, cliente):
+    """La cocina falsa deja una letra que acaba en 0:30 de una canción de 3:00."""
+    cid = pedir(p)
+    adaptador(raiz, cliente).servir(una_vez=True)
+    assert cancion(p, cid)["estado"] == "lista" and p.db.valor("SELECT COUNT(*) FROM letras WHERE cancion_id = ?", (cid,)) == 3
+    assert any("termina en 0:30" in a and "dura 3:00" in a for a in alarmas(p)), alarmas(p)
+
+
 # ── cocina atorada ──────────────────────────────────────────────────
 
 def atorar(nucleo, reloj):
@@ -501,6 +533,32 @@ def test_si_el_nucleo_rechaza_la_entrega_se_reporta_como_falla_y_no_se_pierde_en
     adaptador(raiz, r).servir(una_vez=True)
     assert r.intentos == 2 and cancion(p, cid)["estado"] == "fallida"
     assert "letra_en_orden" in trabajo_de(nucleo, cid)["error"]
+
+
+def test_un_error_inesperado_al_entregar_falla_con_su_causa_y_no_se_repite_en_bucle(nucleo, p, raiz, cliente, monkeypatch):
+    """En la PC real el copiado dio PermissionError al final de una canción cocinada de 11 min: el adaptador lo trató
+    como «error del ciclo», reintentó para siempre y la canción nunca se reportó. Ahora falla con la causa a la vista."""
+    from vtshow.cocina.adaptador import Adaptador
+    llamadas = []
+
+    def se_traba(self, tr, res):
+        llamadas.append(tr.id)
+        raise PermissionError(13, "El proceso no tiene acceso al archivo")
+
+    monkeypatch.setattr(Adaptador, "_verificar", se_traba)
+    cid, otra = pedir(p), pedir(p, titulo="La siguiente")
+    a = adaptador(raiz, cliente)
+    with EnHilo(a, una_vez=True):
+        esperar(lambda: cancion(p, cid)["estado"] == "fallida", timeout=8)
+    t = trabajo_de(nucleo, cid)
+    assert t["estado"] == "fallida" and "falló la entrega (PermissionError" in t["error"] and "queda en disco" in t["error"]
+    assert llamadas == [t["id"]], "una sola vez: nada de bucles"
+    assert not (raiz / "estado" / "trabajo-en-curso.json").exists(), "el diario no queda apuntando a un trabajo cerrado"
+    assert (raiz / "canciones" / f"cancion-{1000 + t['id']}-completa.mp3").is_file(), "lo cocinado no se borra"
+    monkeypatch.undo()
+    monkeypatch.setenv("COCINA_FALSA_RAIZ", str(raiz))
+    monkeypatch.setenv("COCINA_FALSA", "ok")
+    assert adaptador(raiz, cliente).ciclo() is True and cancion(p, otra)["estado"] == "lista", "la siguiente sí sale"
 
 
 def test_si_ya_no_es_mio_al_reportar_no_se_insiste(nucleo, p, raiz, cliente):

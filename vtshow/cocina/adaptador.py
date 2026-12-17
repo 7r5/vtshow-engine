@@ -94,13 +94,15 @@ class Adaptador:
     def __init__(self, cfg: ConfigPC, cliente: ClienteCocina, metadatos: fuente.Metadatos, *,
                  tiempos: Tiempos = Tiempos(), candado: Candado | None = None,
                  duracion: Callable[[Path], float | None] | None = None,
-                 procesos_vivos: Callable = cocinas_vivas, generos: genero.Generos | None = None):
+                 procesos_vivos: Callable | None = None, generos: genero.Generos | None = None,
+                 diario: Diario | None = None):
         self.cfg, self.cliente, self.metadatos, self.t = cfg, cliente, metadatos, tiempos
         self.generos = generos
         self.candado = candado or Candado(cfg.estado / "cocina.lock", cfg.mutex)
-        self.diario = Diario(cfg.estado / "trabajo-en-curso.json")
+        self.diario = diario or Diario(cfg.estado / "trabajo-en-curso.json")
         self.duracion = duracion or self._ffprobe
-        self.procesos_vivos = procesos_vivos
+        self.procesos_vivos = procesos_vivos or self._cocinas_vivas
+        self._fin_propio = 0.0                        # hora (epoch) en que esta instancia terminó su último trabajo
         self.parar = threading.Event()
         self.actual: Latidor | None = None            # el latidor del trabajo en curso (para diagnóstico y pruebas)
         self._dicho: dict[str, float] = {}
@@ -138,14 +140,22 @@ class Adaptador:
                 self.parar.wait(espera)
         return cocinados
 
+    def _cocinas_vivas(self, patrones) -> list:
+        """Las cocinas vivas, y también la sospecha de una que no se puede mirar (otra sesión o nivel de permisos):
+        solo cuenta lo que cambió en la carpeta de trabajo después de que esta instancia terminó lo suyo."""
+        return cocinas_vivas(patrones, carpetas=[self.cfg.trabajo], ventana_s=self.cfg.sin_progreso_s,
+                             desde=self._fin_propio)
+
     def ciclo(self) -> bool:
         """Un intento: retoma el trabajo en curso o toma uno nuevo. True si cocinó algo."""
         previo = self.diario.leer()
         if not self.candado.tomar():
             self._aviso("candado", "hay otra cocina viva en esta PC (candado): no tomo nada")
             return False
+        corrio = False
         try:
             if previo:
+                corrio = True
                 return self._retomar(previo)
             try:
                 ajenas = self.procesos_vivos(self.cfg.procesos_de_cocina)
@@ -158,9 +168,12 @@ class Adaptador:
             t = self.cliente.tomar(self.cfg.dueno)
             if not t:
                 return False
+            corrio = True
             self._cocinar(self._trabajo(t))
             return True
         finally:
+            if corrio:
+                self._fin_propio = time.time()
             self.candado.soltar()
 
     def _trabajo(self, t: dict) -> Trabajo:
@@ -261,6 +274,10 @@ class Adaptador:
             datos = self._verificar(tr, res)
         except entrega.EntregaRota as e:
             return self._cerrar(tr, lat, ok=False, error=f"entrega no verificada: {e}"[:500])
+        except Exception as e:           # un error mío al entregar: se dice (falla con su causa), no se reintenta en bucle
+            log.exception("trabajo %s: falló la entrega", tr.id)
+            return self._cerrar(tr, lat, ok=False,
+                                error=f"falló la entrega ({e.__class__.__name__}: {e}); lo cocinado queda en disco"[:500])
         self._cerrar(tr, lat, ok=True, **datos)
 
     # ── la entrega ─────────────────────────────────────────────────

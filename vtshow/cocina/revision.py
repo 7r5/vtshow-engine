@@ -8,7 +8,7 @@ from pathlib import Path
 
 from . import fuente, genero
 from .cliente import ClienteHttp, ErrorRed
-from .pc import Candado, ConfigPC, cocinas_vivas
+from .pc import Candado, ConfigPC, sondear
 
 Linea = tuple[bool, str]
 
@@ -47,8 +47,13 @@ def revisar(cfg: ConfigPC, cliente: ClienteHttp | None, metadatos: fuente.Metada
     c.soltar()
     ok(libre, "el candado de la PC está libre", "otra cocina tiene el candado de la PC (¿otro adaptador, o el lanzador viejo?)")
     try:
-        vivas = cocinas_vivas(cfg.procesos_de_cocina)
+        sonda = sondear(cfg.procesos_de_cocina, carpetas=[cfg.trabajo], ventana_s=cfg.sin_progreso_s)
+        vivas = sonda.lista()
         ok(not vivas, "no hay ninguna cocina viva", f"hay una cocina viva (pid {vivas[0][0] if vivas else '?'}): no se tomará nada")
+        if sonda.ciegos and not sonda.sospechosa:
+            r.append((True, f"ojo: no puedo mirar {len(sonda.ciegos)} proceso(s) de python (otro nivel de permisos, p. ej. una "
+                            "sesión de administrador por SSH); la carpeta de trabajo lleva rato quieta, así que no se toma "
+                            "como cocina viva. Corre el adaptador con los mismos permisos para que los vea"))
     except Exception as e:
         ok(False, "", f"no puedo mirar los procesos de la PC: {e}")
     if not os.environ.get(cfg.token_env):

@@ -164,11 +164,28 @@ def _generos(cfg):
     return GenerosMusicBrainz(contacto=cfg.contacto) if cfg.genero_por_internet else None
 
 
+def _log_a_archivo(cfg, nombre: str):
+    """Además de la consola, un archivo en `estado` (1 MB × 3 copias): lo que pasó mientras nadie miraba la ventana.
+    Regresa el manejador (para quitarlo en las pruebas), o None si no se pudo abrir: el log nunca tumba a la cocina."""
+    import logging
+    from logging.handlers import RotatingFileHandler
+    try:
+        cfg.estado.mkdir(parents=True, exist_ok=True)
+        h = RotatingFileHandler(cfg.estado / nombre, maxBytes=1_000_000, backupCount=3, encoding="utf-8")
+    except OSError as e:
+        logging.getLogger("vtshow.cocina").warning("no puedo escribir el log en %s: %s", cfg.estado, e)
+        return None
+    h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    logging.getLogger().addHandler(h)
+    return h
+
+
 def cmd_cocina_servir(args) -> int:
     import logging
     from .cocina.adaptador import Adaptador
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     cfg, cliente, metadatos = _cocina_pc(args)
+    _log_a_archivo(cfg, "adaptador.log")
     if cliente is None or metadatos is None:
         print(f"✗ falta el token en {cfg.token_env} o yt_dlp en la configuración; corre `vtshow cocina revisar`")
         return 2
@@ -186,6 +203,7 @@ def cmd_cocina_probar(args) -> int:
     from .cocina.prueba import probar
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     cfg, _, metadatos = _cocina_pc(args)
+    _log_a_archivo(cfg, "probar.log")
     if metadatos is None:
         print("✗ falta yt_dlp en la configuración; corre `vtshow cocina revisar`")
         return 2

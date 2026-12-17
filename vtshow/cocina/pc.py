@@ -106,20 +106,30 @@ class Candado:
         return True
 
     def _tomar_windows(self) -> bool:                       # pragma: no cover - lo cubre la CI de Windows
+        """Dos mutex: el de la SESIÓN (sin prefijo; es el que usa el lanzador viejo, así que se cuidan entre sí) y el
+        GLOBAL (`Global\\`; sin él, una cocina lanzada por SSH, que corre en otra sesión de Windows, no se ve).
+        Si el global existe pero otro nivel de permisos no deja abrirlo, tampoco se toma: no se cocina a ciegas."""
         import ctypes
         k = ctypes.WinDLL("kernel32", use_last_error=True)
         k.CreateMutexW.restype = ctypes.c_void_p
         k.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
         k.CloseHandle.argtypes = [ctypes.c_void_p]
-        nombre = self.mutex or "vtshow-cocina-" + hashlib.sha1(str(self.ruta).lower().encode()).hexdigest()[:12]
-        h = k.CreateMutexW(None, False, nombre)
-        if not h:
+        k.ReleaseMutex.argtypes = [ctypes.c_void_p]
+        base = self.mutex or "vtshow-cocina-" + hashlib.sha1(str(self.ruta).lower().encode()).hexdigest()[:12]
+        tomados = []
+        for nombre in (base, "Global\\" + base):
+            h = k.CreateMutexW(None, False, nombre)
+            if h and k.WaitForSingleObject(h, 0) in (0x0, 0x80):   # WAIT_OBJECT_0, WAIT_ABANDONED (el dueño murió: es nuestro)
+                tomados.append((k, h))
+                continue
+            if h:
+                k.CloseHandle(h)
+            for k_, h_ in tomados:
+                k_.ReleaseMutex(h_)
+                k_.CloseHandle(h_)
             return False
-        if k.WaitForSingleObject(h, 0) in (0x0, 0x80):      # WAIT_OBJECT_0, WAIT_ABANDONED (el dueño murió: es nuestro)
-            self._h = (k, h)
-            return True
-        k.CloseHandle(h)
-        return False
+        self._h = tomados
+        return True
 
     def soltar(self) -> None:
         if self._fd is not None:
@@ -130,31 +140,82 @@ class Candado:
                 os.close(self._fd)
                 self._fd = None
         if self._h is not None:                            # pragma: no cover
-            k, h = self._h
-            k.ReleaseMutex.argtypes = [__import__("ctypes").c_void_p]
-            k.ReleaseMutex(h)
-            k.CloseHandle(h)
+            for k, h in self._h:
+                k.ReleaseMutex(h)
+                k.CloseHandle(h)
             self._h = None
 
 
 # ── procesos ───────────────────────────────────────────────────────
 
-def _cmd(p: psutil.Process) -> list[str]:
-    try:
-        return p.cmdline()
-    except (psutil.Error, OSError):
-        return []
+HOLGURA_RELOJ_S = 2.0       # la hora de un archivo y la del reloj no coinciden al milisegundo (ni en todos los sistemas)
 
 
-def cocinas_vivas(patrones, excepto: set[int] = frozenset()) -> list[tuple[int, str]]:
-    """Procesos de cocina vivos en la PC (pid, línea de comando). Si no se puede mirar, levanta: nada se lanza a ciegas."""
+def _es_interprete(nombre: str) -> bool:
+    n = (nombre or "").lower().removesuffix(".exe")
+    return n.startswith("python") or n in ("py", "pythonw")
+
+
+def ultima_actividad(carpetas) -> float:
+    """La hora (epoch) del archivo más reciente bajo `carpetas`; 0.0 si no hay ninguno."""
+    mtime = 0.0
+    for c in carpetas:
+        try:
+            for raiz, _, archivos in os.walk(c):
+                for a in archivos:
+                    try:
+                        mtime = max(mtime, os.stat(os.path.join(raiz, a)).st_mtime)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return mtime
+
+
+@dataclass
+class Sonda:
+    """Lo que se ve de la PC antes de lanzar una cocina."""
+    vivas: list[tuple[int, str]]            # cocinas que SÍ se ven (pid, línea de comando)
+    ciegos: list[tuple[int, str]]           # intérpretes de python cuya línea de comando no se puede leer (otro nivel de
+                                            # permisos: p. ej. una cocina lanzada por SSH como administrador)
+    ajena_hace_s: float | None              # hace cuánto cambió un archivo de trabajo que no es de esta instancia
+    ventana_s: float
+
+    @property
+    def sospechosa(self) -> bool:
+        """Hay intérpretes que no se pueden mirar Y la carpeta de trabajo se movió hace poco: puede ser una cocina ahí."""
+        return bool(self.ciegos) and self.ajena_hace_s is not None and self.ajena_hace_s < self.ventana_s
+
+    @property
+    def ocupada(self) -> bool:
+        return bool(self.vivas) or self.sospechosa
+
+    def lista(self) -> list[tuple[int, str]]:
+        out = list(self.vivas)
+        if self.sospechosa:
+            out.append((self.ciegos[0][0], f"{len(self.ciegos)} proceso(s) de python que no puedo mirar (permisos) y la carpeta "
+                                           f"de trabajo cambió hace {self.ajena_hace_s:.0f} s: puede ser una cocina de otra sesión"))
+        return out
+
+
+def sondear(patrones, excepto: set[int] = frozenset(), *, carpetas=(), ventana_s: float = 0.0, desde: float = 0.0,
+            ahora=time.time) -> Sonda:
+    """Mira los procesos de la PC. `desde`: la actividad en `carpetas` anterior a esa hora (epoch) es de esta instancia
+    y no cuenta como ajena. Lo que no se puede mirar se dice en `ciegos`; nunca se da por «no hay nada»."""
     patrones = {x.lower() for x in patrones}
-    vivas = []
+    vivas, ciegos = [], []
     yo = os.getpid()
-    for p in psutil.process_iter(["pid"]):
+    for p in psutil.process_iter(["pid", "name"]):
         if p.pid in excepto or p.pid == yo:
             continue
-        cmd = _cmd(p)
+        try:
+            cmd = p.cmdline()
+        except (psutil.AccessDenied, PermissionError):
+            if _es_interprete(p.info.get("name") or ""):
+                ciegos.append((p.pid, p.info.get("name") or ""))
+            continue
+        except (psutil.Error, OSError):
+            continue
         if any(os.path.basename(a).lower() in patrones for a in cmd):
             try:
                 if p.status() == psutil.STATUS_ZOMBIE:
@@ -162,7 +223,13 @@ def cocinas_vivas(patrones, excepto: set[int] = frozenset()) -> list[tuple[int, 
             except psutil.Error:
                 pass
             vivas.append((p.pid, " ".join(cmd)[:200]))
-    return vivas
+    ultima = ultima_actividad(carpetas) if carpetas else 0.0
+    return Sonda(vivas, ciegos, ahora() - ultima if ultima > desde + HOLGURA_RELOJ_S else None, ventana_s)
+
+
+def cocinas_vivas(patrones, excepto: set[int] = frozenset(), **kw) -> list[tuple[int, str]]:
+    """Procesos de cocina vivos en la PC (pid, texto), incluida la sospecha de una que no se puede ver (ver `Sonda`)."""
+    return sondear(patrones, excepto, **kw).lista()
 
 
 @dataclass
@@ -280,17 +347,7 @@ class Pulso:
     _desde: float = field(default=0.0)
 
     def _medir(self) -> tuple:
-        mtime = 0.0
-        for c in self.carpetas:
-            try:
-                for raiz, _, archivos in os.walk(c):
-                    for a in archivos:
-                        try:
-                            mtime = max(mtime, os.stat(os.path.join(raiz, a)).st_mtime)
-                        except OSError:
-                            pass
-            except OSError:
-                pass
+        mtime = ultima_actividad(self.carpetas)
         try:
             tam = self.salida.stat().st_size
         except OSError:

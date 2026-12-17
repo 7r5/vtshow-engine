@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import time
 import unicodedata
 import uuid
 from dataclasses import dataclass
@@ -18,6 +19,19 @@ from pathlib import Path
 _PROHIBIDOS = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f]')
 _RESERVADOS = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
 MAX_TITULO = 80
+
+
+def reemplazar(origen: Path, destino: Path, intentos: int = 8, espera_s: float = 0.4, dormir=None) -> None:
+    """`os.replace` con paciencia: en Windows un antivirus, el indexador o un reproductor pueden tener el archivo
+    abierto un instante (PermissionError) y soltarlo enseguida. Si no se suelta, el error sale tal cual."""
+    for i in range(intentos):
+        try:
+            os.replace(origen, destino)
+            return
+        except PermissionError:
+            if i == intentos - 1:
+                raise
+            (dormir or time.sleep)(espera_s * (i + 1))
 
 
 class EntregaRota(Exception):
@@ -56,7 +70,7 @@ def copiar_atomico(origen: Path, destino: Path) -> None:
                 b.write(bloque)
             b.flush()
             os.fsync(b.fileno())
-        os.replace(tmp, destino)
+        reemplazar(tmp, destino)
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -81,7 +95,7 @@ def entregar_mezcla(sistema: Path, con_nombre_dir: Path, kid: int, titulo: str |
     con_nombre_dir.mkdir(parents=True, exist_ok=True)
     if copia_previa and copia_previa.is_file() and copia_previa.parent == con_nombre_dir \
             and copia_previa.name.startswith(f"{kid:02d} - ") and copia_previa != destino:
-        os.replace(copia_previa, destino)          # la hizo la cocina de este trabajo con otro nombre
+        reemplazar(copia_previa, destino)          # la hizo la cocina de este trabajo con otro nombre
     elif not destino.is_file():
         copiar_atomico(sistema, destino)
     return verificar_mezcla(sistema, destino, kid, titulo, origen=origen, rehacer=True)

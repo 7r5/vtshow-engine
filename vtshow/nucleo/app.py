@@ -60,6 +60,13 @@ class Nucleo:
         self.comandos[slug] = Comandos(p)
         return p
 
+    def cerrar(self) -> None:
+        """Cierra todas las bases. En Windows una base abierta no se puede borrar: hace falta antes de limpiar
+        una carpeta temporal (las pruebas con un Núcleo efímero)."""
+        for p in self.personajes.values():
+            p.db.cerrar()
+        self.anfitrion.db.cerrar()
+
     def alta_personaje(self, slug: str) -> NucleoPersonaje:
         """Valida el paquete, crea su base y lo registra en el anfitrión."""
         paquete = cargar_paquete(self.personajes_dir / slug)
