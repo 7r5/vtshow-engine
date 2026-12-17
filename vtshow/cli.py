@@ -15,6 +15,7 @@
     vtshow simular --horas 2 [--voz local]
     vtshow arte extraer <modelo.pngRemix> --personaje <slug>
     vtshow arte verificar --personaje <slug>
+    vtshow avatar --personaje <slug> [--puerto 8772]
     vtshow memoria importar <MEMORIA-STREAMS.md> --personaje <slug> [--revisar]
     vtshow cerebro --api http://nucleo:8770 --personaje <slug>
     vtshow cerebro llave
@@ -130,6 +131,21 @@ def cmd_mcp(args) -> int:
     import uvicorn
     from .mcp.servidor import crear_app_mcp
     uvicorn.run(crear_app_mcp(args.api), host=args.host, port=args.puerto, log_level="info")
+    return 0
+
+
+def cmd_avatar(args) -> int:
+    import uvicorn
+    from .avatar.servidor import ArteIncompleto, desde_paquete
+    from .personajes import cargar
+    paquete = cargar(_personajes(args) / args.personaje)
+    try:
+        app = desde_paquete(paquete, _datos(args), audio=Path(args.audio) if args.audio else None)
+    except ArteIncompleto as e:
+        print("✗ el avatar no se puede dibujar completo:\n  - " + "\n  - ".join(e.problemas))
+        return 1
+    print(f"avatar de «{paquete.slug}» en http://{args.host}:{args.puerto}/  ({len(paquete.avatar.estados)} estados)")
+    uvicorn.run(app, host=args.host, port=args.puerto, log_level="info")
     return 0
 
 
@@ -379,6 +395,12 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--puerto", type=int, default=8771)
     s.set_defaults(f=cmd_mcp)
 
+    s = sub.add_parser("avatar", help="sirve la página del avatar (para el navegador del stream)")
+    s.add_argument("--personaje", required=True)
+    s.add_argument("--host", default="127.0.0.1", help="solo esta máquina: la página no tiene tokens")
+    s.add_argument("--puerto", type=int, default=8772)
+    s.add_argument("--audio", help="carpeta de las canciones (por defecto datos/personajes/<slug>)")
+    s.set_defaults(f=cmd_avatar)
     coc = sub.add_parser("cocina", help="la cocina de canciones en la PC").add_subparsers(dest="sub", required=True)
     s = coc.add_parser("servir", help="toma trabajos de la API y los cocina, uno a la vez")
     s.add_argument("--config", required=True, help="cocina-pc.yaml (ver despliegue/cocina-pc.ejemplo.yaml)")

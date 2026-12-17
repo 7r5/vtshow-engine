@@ -17,6 +17,13 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: pip install -e ".[dev]"
       - run: python -c "import sqlite3; print('SQLite', sqlite3.sqlite_version)"
+      # El avatar web se prueba en un Chromium de verdad y con Node: sin ellos las pruebas FALLAN, no se saltan.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: playwright install --with-deps chromium
+      - name: Motor del avatar (Node)
+        run: node --test pruebas/avatar/*.test.mjs
       - name: Paquetes de personaje válidos
         run: |
           for p in personajes/*/; do
@@ -24,6 +31,8 @@ jobs:
             vtshow validar "$p"
           done
       - run: pytest
+        env:
+          VTSHOW_EXIGIR_NAVEGADOR: "1"
       - name: Show simulado de 2 horas
         run: vtshow simular --horas 2
       - name: Show simulado de 2 horas con el Cerebro real (contra un OpenAI de mentiras)
@@ -41,7 +50,14 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -e ".[dev]"
+      # Las del avatar web rompen el motor y la página y miran que Node y Chromium se enteren.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: playwright install --with-deps chromium
       - run: pytest -m mutacion
+        env:
+          VTSHOW_EXIGIR_NAVEGADOR: "1"
 
   # La cocina corre en una PC con Windows: su candado (mutex), sus procesos y sus rutas se prueban ahí también.
   cocina-windows:
@@ -61,6 +77,14 @@ jobs:
       # La imagen oficial de Python desde el espejo de Google: el inicio de sesión
       # anónimo de Docker Hub falla a veces en los runners (401) y no es de vtshow.
       - run: docker build -f despliegue/Dockerfile --build-arg BASE=mirror.gcr.io/library/python:3.12-slim -t vtshow-nucleo .
+      - name: La página del avatar viaja en la imagen (package-data)
+        run: |
+          docker run --rm vtshow-nucleo python -c "
+          from importlib.resources import files
+          web = files('vtshow.avatar') / 'web'
+          faltan = [n for n in ('index.html', 'avatar.js', 'motor.js', 'estilo.css') if not (web / n).is_file()]
+          assert not faltan, faltan
+          print('avatar web en la imagen: ok')"
       - name: Salud del contenedor
         run: |
           mkdir -p tmp-datos && chmod 777 tmp-datos
