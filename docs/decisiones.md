@@ -350,6 +350,33 @@ duración (≥ 2 h evaluadas) y cocina se evalúan desde la hora 1; los reinicio
 ≥ 5 % de CPU de la máquina de promedio en ≥ 50 % de las ventanas de 10 min (`cocina_ventana_s`); el porcentaje por muestras
 sueltas sigue en el informe. Los umbrales del documento de diseño no cambian. **Sigue sin aprobarse nada** hasta que corra.
 
+## Las escenas y el avatar dentro del pod (hito 3) (2026-12-17)
+
+El pod transmite el show de un personaje: `despliegue/pod/compose.escenas.yaml` + `vtshow escenas servir`. Guía y lo que no
+se probó: `docs/pod-pc.md`, «Las escenas y el avatar de un personaje dentro del pod».
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| Un compose que se suma, no uno nuevo | `compose.escenas.yaml` solo agrega variables y montajes al servicio `pod`; el compose del hito 2 queda igual y sigue siendo la medición con la página de prueba | La medición de 2 h y su calibración son de ese pod; las escenas son opcionales y exigen variables (`VTSHOW_PERSONAJE`, `VTSHOW_ARTE_HOST`) en vez de adivinarlas |
+| Solo `datos/arte`, nunca `datos/` | Se monta únicamente la carpeta del arte, en solo lectura | `datos/` lleva las bases, la voz y las API keys; el pod muestra páginas web y no tiene por qué verlas |
+| Si falta una ruta, no arranca | Los montajes llevan `create_host_path: false` | Con la opción por defecto Docker crea una carpeta vacía donde falta la ruta, y el pod transmitiría una escena sin arte como si nada |
+| El arte se verifica al arrancar | Nada nuevo: `vtshow escenas servir` compara cada archivo con su SHA-256 y no se levanta con uno que falta o cambió; lo nuevo es que el motivo del arranque fallido del pod **trae las últimas 20 líneas del registro de la pieza** | El pod que Docker reinicia solo no deja tiempo de entrar a buscar la causa; la causa real (un archivo de arte) estaba solo en `escena.log` |
+| La marca de desfase va por defecto | `VTSHOW_POD_ESCENA_URL` = `http://127.0.0.1:8773/?medir=1` | Hoy el único uso del pod es medirlo (el destino tiene que ser local); sin la marca el veredicto queda «no concluyente». Para ver el show sin destello ni pitido se quita del `.env` |
+| `vtshow escenas ir` | Pide una escena al show que ya sirve y espera a que **la página** la reporte (reporte de menos de 3 s). Código 0 / 1 / 2 | Hace falta para medir con el avatar en pantalla (el show abre en la escena `inicial`) y para revisar las escenas en el stream; una orden mandada no es una orden cumplida |
+| Sin registro de accesos | `escenas servir` corre uvicorn con `access_log=False` | La página reporta su estado cada 250 ms: en un pod que lleva horas al aire son ~4 líneas por segundo que nadie lee y llenan el disco del contenedor |
+| Sin puertos publicados | El show (8773) y el avatar (8772) siguen en 127.0.0.1 dentro del pod | No llevan tokens (igual que antes); cuando algo de fuera tenga que mandarle órdenes (el Conductor, hito 5-6) se decide cómo, con autenticación |
+
+**Pruebas.** Con arte de mentiras (un personaje de ejemplo con sus escenas y su avatar de 40 estados, todo generado, con manifiestos
+reales): el e2e (`pruebas/test_pod_escenas_e2e.py`: Xvfb, PulseAudio, Chromium, FFmpeg y MediaMTX de verdad) mira cada capa de la escena en
+una captura del stream, la música sin silencios, el desfase medible, el cambio de escena, la caída del servidor y el arte incompleto o
+cambiado; las comprobaciones de la imagen y de la página se prueban a sí mismas (`pruebas/test_pod_escenas_comprobaciones.py`) y las reglas
+del compose y del arranque se rompen a propósito (`pytest -m mutacion pruebas/test_pod_mutaciones.py`). En el CI de la imagen
+(`pod.yml`) lo mismo con Docker de verdad, más: el Chromium de la imagen reproduce webm (vp8 y vp9), mp3 y mp4 con H.264 y AAC, y una ruta de arte
+que no existe no se crea vacía.
+**Sin medir ni probar con el arte real.** Con el de verdad (los archivos de las 16 escenas, un modelo de 133 capas, un videoclip de reacción
+con sonido) falta: CPU/memoria/fotogramas con esta página (la medición de 2 h fue con la de prueba), lectura desde una carpeta de Windows
+montada en Docker Desktop (el show manda `no-store`), y la letra del karaoke (en Linux, la del sistema). **Nada de esto está aprobado.**
+
 ## Pendientes de verificar antes del primer stream real
 
 - Los nombres reales de las escenas de OBS en `personajes/pixela/escenas.yaml`.
