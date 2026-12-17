@@ -1,0 +1,449 @@
+"""Cada regla del pod se rompe a propósito para ver que su prueba lo nota.
+
+Una prueba que nunca ha fallado no demuestra nada. Aquí cada regla se rompe con un parche (la «mutación») y se
+vuelve a correr la verificación que la cuida: sin parche pasa y con la regla rota tiene que fallar. Si una
+mutación sobrevive, la prueba no cuidaba nada. Corre aparte: `pytest -m mutacion pruebas/test_pod_mutaciones.py`.
+"""
+import dataclasses
+import os
+from pathlib import Path
+import shutil
+import signal
+import time
+
+import pytest
+
+import test_pod_arranque as arr
+import test_pod_comandos as comandos
+import test_pod_config as conf
+import test_pod_criterio as crit
+import test_pod_despliegue as desp
+import test_pod_desfase as des
+import test_pod_informe as inf
+import test_pod_medir as med
+from pod_comun import posix
+from vtshow.pod import arranque, config, criterio, desfase, informe
+from vtshow.pod import comandos as cmd
+from vtshow.pod import medir
+from vtshow.pod.arranque import Pod, Servicio
+
+pytestmark = pytest.mark.mutacion
+
+
+def detecta(parche, verificacion, *args):
+    """La verificación pasa sola, y con la regla rota (el parche) falla."""
+    verificacion(*args)
+    with pytest.MonkeyPatch.context() as mp:
+        parche(mp)
+        with pytest.raises((AssertionError, pytest.fail.Exception)):    # falla la comprobación, no el parche
+            verificacion(*args)
+
+
+def detecta_en_carpetas(parche, verificacion, tmp_path, *args):
+    """Lo mismo, para verificaciones que escriben en una carpeta: cada corrida usa la suya."""
+    detecta_con(parche, verificacion, tmp_path / "limpio", tmp_path / "roto", *args)
+
+
+def detecta_con(parche, verificacion, limpio, roto, *args):
+    limpio.mkdir(parents=True, exist_ok=True)
+    roto.mkdir(parents=True, exist_ok=True)
+    verificacion(limpio, *args)
+    with pytest.MonkeyPatch.context() as mp:
+        parche(mp)
+        with pytest.raises((AssertionError, pytest.fail.Exception)):
+            verificacion(roto, *args)
+
+
+# ── el destino: nunca Twitch ─────────────────────────────────────────
+
+def test_se_nota_que_cualquier_destino_valga():
+    detecta(lambda mp: mp.setattr(config, "es_destino_local", lambda url: True), conf.verificar_destino_local_o_nunca)
+
+
+def test_se_nota_que_rtmps_o_cualquier_esquema_valga():
+    original = config.es_destino_local
+    detecta(lambda mp: mp.setattr(config, "es_destino_local", lambda url: original(url.replace("rtmps://", "rtmp://").replace("http://", "rtmp://"))),
+            conf.verificar_destino_local_o_nunca)
+
+
+def test_se_nota_que_un_nombre_con_puntos_valga_como_servicio_local():
+    def solo_esquema(url):
+        return config.urlsplit(url).scheme == "rtmp"
+    detecta(lambda mp: mp.setattr(config, "es_destino_local", solo_esquema), conf.verificar_destino_local_o_nunca)
+
+
+def test_se_nota_que_la_clave_de_transmision_salga_en_el_error():
+    detecta(lambda mp: mp.setattr(config, "_sin_clave", lambda url: url), conf.verificar_el_error_no_filtra_la_clave)
+
+
+@posix
+def test_se_nota_que_la_clave_quede_en_el_estado_del_pod(tmp_path):
+    detecta_en_carpetas(lambda mp: mp.setattr(arranque, "_sin_clave", lambda url: url), arr.verificar_el_estado_no_guarda_la_clave, tmp_path)
+
+
+# ── el perfil de codificación y de captura ───────────────────────────
+
+def _sin_opcion(*nombres):
+    """Una versión de `argv_ffmpeg` a la que le falta (con su valor) cada opción de `nombres`."""
+    original = cmd.argv_ffmpeg
+
+    def argv(c):
+        a, salida, i = original(c), [], 0
+        while i < len(a):
+            if a[i] in nombres:
+                i += 2
+                continue
+            salida.append(a[i]); i += 1
+        return salida
+    return argv
+
+
+@pytest.mark.parametrize("opcion", ["-g", "-keyint_min", "-sc_threshold", "-minrate", "-maxrate", "-bufsize", "-fps_mode", "-x264-params", "-preset", "-ar"])
+def test_se_nota_que_falte_una_opcion_del_perfil(opcion):
+    detecta(lambda mp: mp.setattr(cmd, "argv_ffmpeg", _sin_opcion(opcion)), comandos.verificar_perfil_de_codificacion)
+
+
+def test_se_nota_que_se_codifique_con_otro_bitrate():
+    original = cmd.argv_ffmpeg
+    detecta(lambda mp: mp.setattr(cmd, "argv_ffmpeg", lambda c: [x.replace("3000k", "6000k") if x == "3000k" else x for x in original(c)]),
+            comandos.verificar_perfil_de_codificacion)
+
+
+def test_se_nota_que_se_grabe_un_microfono_en_vez_del_monitor():
+    original = cmd.argv_ffmpeg
+    detecta(lambda mp: mp.setattr(cmd, "argv_ffmpeg", lambda c: ["default" if x == "escena.monitor" else x for x in original(c)]),
+            comandos.verificar_captura_de_pantalla_y_sumidero)
+
+
+def test_se_nota_que_el_raton_salga_en_el_stream():
+    original = cmd.argv_ffmpeg
+    detecta(lambda mp: mp.setattr(cmd, "argv_ffmpeg", lambda c: ["1" if x == "0" and a == "-draw_mouse" else x
+                                                                  for a, x in zip(["", *original(c)], original(c))]),
+            comandos.verificar_captura_de_pantalla_y_sumidero)
+
+
+def test_se_nota_que_falte_el_progreso_para_el_supervisor():
+    detecta(lambda mp: mp.setattr(cmd, "argv_ffmpeg", _sin_opcion("-progress")), comandos.verificar_captura_de_pantalla_y_sumidero)
+
+
+@pytest.mark.parametrize("bandera", ["--autoplay-policy=no-user-gesture-required", "--kiosk", "--lang=es-MX", "--no-sandbox"])
+def test_se_nota_que_falte_una_bandera_de_chromium(bandera):
+    original = cmd.argv_chromium
+    detecta(lambda mp: mp.setattr(cmd, "argv_chromium", lambda c: [x for x in original(c) if x != bandera]),
+            comandos.verificar_chromium_suena_solo_y_sin_navegador)
+
+
+def test_se_nota_que_chromium_arranque_silenciado():
+    original = cmd.argv_chromium
+    detecta(lambda mp: mp.setattr(cmd, "argv_chromium", lambda c: [*original(c), "--mute-audio=false"]),
+            comandos.verificar_chromium_suena_solo_y_sin_navegador)
+
+
+def test_se_nota_que_se_pueda_traducir_la_pagina():
+    original = cmd.argv_chromium
+    detecta(lambda mp: mp.setattr(cmd, "argv_chromium", lambda c: [x for x in original(c) if not x.startswith("--disable-features=")]),
+            comandos.verificar_chromium_suena_solo_y_sin_navegador)
+
+
+# ── el supervisor ────────────────────────────────────────────────────
+
+@posix
+def test_se_nota_que_una_pieza_arranque_sin_esperar_a_la_anterior(tmp_path):
+    detecta_en_carpetas(lambda mp: mp.setattr(Servicio, "esperar_listo", lambda self, *a, **k: None),
+                        arr.verificar_arranca_en_orden_y_espera_a_cada_pieza, tmp_path)
+
+
+@posix
+def test_se_nota_que_no_haya_reposo_antes_de_ffmpeg(tmp_path):
+    def sin_reposo(self):
+        for s in self.servicios:
+            s.iniciar()
+            s.esperar_listo(self.dormir, self.ahora)
+            if s.preparar:
+                s.preparar()
+            self.escribir_estado()
+    detecta_en_carpetas(lambda mp: mp.setattr(Pod, "arrancar", sin_reposo), arr.verificar_el_reposo_entre_chromium_y_ffmpeg, tmp_path)
+
+
+@posix
+def test_se_nota_que_el_pod_siga_vivo_con_una_pieza_muerta(tmp_path):
+    detecta_en_carpetas(lambda mp: mp.setattr(Pod, "_caida", lambda self: None), arr.verificar_si_una_pieza_cae_cae_todo, tmp_path)
+
+
+@posix
+def test_se_nota_que_se_ignore_a_ffmpeg_congelado(tmp_path):
+    def solo_muertes(self):
+        for s in self.servicios:
+            if not s.vivo():
+                return f"{s.nombre} se cerró"
+        return None
+    detecta_en_carpetas(lambda mp: mp.setattr(Pod, "_caida", solo_muertes), arr.verificar_ffmpeg_que_no_avanza_tira_el_pod, tmp_path)
+
+
+@posix
+def test_se_nota_que_la_caida_se_declare_sin_apagar_el_resto(tmp_path):
+    def sin_apagar(self):
+        self.fase = "detenido" if self.fase != "caido" else "caido"
+        self.escribir_estado()
+    detecta_en_carpetas(lambda mp: mp.setattr(Pod, "detener", sin_apagar), arr.verificar_si_una_pieza_cae_cae_todo, tmp_path)
+
+
+@posix
+def test_se_nota_que_ffmpeg_reciba_sigterm_en_vez_de_sigint(tmp_path):
+    original = Servicio._senal
+    detecta_en_carpetas(lambda mp: mp.setattr(Servicio, "_senal", lambda self, s: original(self, signal.SIGTERM if s == signal.SIGINT else s)),
+                        arr.verificar_cierre_ordenado_con_sigint_para_ffmpeg, tmp_path)
+
+
+@posix
+def test_se_nota_que_se_cierre_en_el_orden_en_que_se_arranco(tmp_path):
+    def al_derecho(self):
+        if self.fase != "caido":
+            self.fase = "parando"
+        for s in self.servicios:
+            s.detener(self.dormir, self.ahora)
+        if self.fase == "parando":
+            self.fase = "detenido"
+        self.escribir_estado()
+    detecta_en_carpetas(lambda mp: mp.setattr(Pod, "detener", al_derecho), arr.verificar_cierre_ordenado_con_sigint_para_ffmpeg, tmp_path)
+
+
+@posix
+def test_se_nota_que_solo_se_mate_al_proceso_principal(tmp_path):
+    detecta_en_carpetas(lambda mp: mp.setattr(Servicio, "_senal", lambda self, s: os.kill(self.proc.pid, s) if self.proc.poll() is None else None),
+                        arr.verificar_el_cierre_mata_a_los_nietos, tmp_path)
+
+
+@posix
+def test_se_nota_que_un_fallo_al_arrancar_deje_lo_arrancado_vivo(tmp_path):
+    original = Pod.correr
+
+    def correr_sin_apagar(self):
+        try:
+            self.arrancar()
+        except arranque.ErrorArranque as e:
+            self.fase, self.motivo = "caido", str(e)
+            self.escribir_estado()
+            return arranque.SALIDA_NO_ARRANCO
+        return arranque.SALIDA_OK
+    detecta_en_carpetas(lambda mp: mp.setattr(Pod, "correr", correr_sin_apagar), arr.verificar_una_falla_al_arrancar_apaga_lo_arrancado, tmp_path)
+
+
+@posix
+def test_se_nota_que_chromium_ofrezca_traducir_la_pagina(tmp_path):
+    original = cmd.preferencias_chromium
+    detecta_en_carpetas(lambda mp: mp.setattr(cmd, "preferencias_chromium", lambda c: {**original(c), "translate": {"enabled": True}}),
+                        arr.verificar_chromium_arranca_sin_traduccion, tmp_path)
+
+
+@posix
+def test_se_nota_que_el_perfil_no_se_escriba_antes_de_abrir_chromium(tmp_path):
+    detecta_en_carpetas(lambda mp: mp.setattr(arranque, "escribir_perfil_chromium", lambda c: None),
+                        arr.verificar_chromium_arranca_sin_traduccion, tmp_path)
+
+
+@posix
+def test_se_nota_que_un_candado_viejo_de_chromium_se_quede(tmp_path):
+    original = arranque.escribir_perfil_chromium
+
+    def sin_candados(c):
+        original(c)
+        (Path(c.ejecucion) / "chromium" / "SingletonLock").write_text("x")
+    detecta_en_carpetas(lambda mp: mp.setattr(arranque, "escribir_perfil_chromium", sin_candados),
+                        arr.verificar_chromium_arranca_sin_traduccion, tmp_path)
+
+
+@posix
+def test_se_nota_que_ffmpeg_arranque_sin_esperar_al_destino(tmp_path):
+    detecta_en_carpetas(lambda mp: mp.setattr(arranque, "esperar_destino", lambda *a, **k: None),
+                        arr.verificar_ffmpeg_no_arranca_si_el_destino_no_responde, tmp_path)
+
+
+@posix
+def test_se_nota_que_la_salud_ignore_la_frescura(tmp_path):
+    detecta_en_carpetas(lambda mp: mp.setattr(arranque.salud, "__defaults__", (time.time, 1e12)), arr.verificar_la_salud_exige_que_ffmpeg_avance, tmp_path)
+
+
+# ── lo que se lee del sistema ────────────────────────────────────────
+
+def test_se_nota_que_la_cache_inactiva_cuente_como_memoria_del_pod(tmp_path):
+    original = medir._clave
+    detecta_en_carpetas(lambda mp: mp.setattr(medir, "_clave", lambda ruta, clave: None if "inactive" in clave else original(ruta, clave)),
+                        med.verificar_la_memoria_no_cuenta_la_cache_inactiva, tmp_path)
+
+
+@posix
+def test_se_nota_que_la_medicion_se_cuente_como_parte_del_pod(tmp_path):
+    original = medir.leer_procesos
+    detecta_en_carpetas(lambda mp: mp.setattr(medir, "leer_procesos", lambda proc="/proc", excluir_desde=None: original(proc, None)),
+                        med.verificar_la_medicion_no_cuenta_como_pod, tmp_path)
+
+
+# ── el desfase ───────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("ms", [+150, -150])
+def test_se_nota_que_el_signo_del_desfase_se_invierta(ms):
+    original = desfase.emparejar
+    detecta(lambda mp: mp.setattr(desfase, "emparejar", lambda v, a, pulso_s: [-x for x in original(v, a, pulso_s)]), des.verificar_signo_y_tamano, ms)
+
+
+def test_se_nota_que_el_audio_se_mida_desde_el_principio_de_la_ventana():
+    """Sin el medio-fotograma y la media-ventana del cálculo, todas las medidas salen sesgadas igual."""
+    original = desfase.inicios_de_video
+    detecta(lambda mp: mp.setattr(desfase, "inicios_de_video", lambda m: [t + 0.1 for t in original(m)]), des.verificar_signo_y_tamano, 0)
+
+
+def test_se_nota_que_cualquier_pitido_valga_para_cualquier_destello():
+    detecta(lambda mp: mp.setattr(desfase, "emparejar", lambda v, a, pulso_s: [(min(a, key=lambda x: abs(x - d)) - d) * 1000 for d in v]),
+            lambda: des.test_un_pitido_a_mas_de_medio_pulso_no_es_el_de_ese_destello())
+
+
+# ── el veredicto ─────────────────────────────────────────────────────
+
+def _con_resumen(cambio):
+    """Un `evaluar` que antes de evaluar cambia el resumen (así se rompe una regla de las condiciones)."""
+    original = criterio.evaluar
+
+    def evaluar(r, u=criterio.Umbrales()):
+        r = {**r}
+        cambio(r)
+        return original(r, u)
+    return evaluar
+
+
+def test_se_nota_que_una_prueba_corta_cuente_como_completa(tmp_path):
+    detecta_en_carpetas(lambda mp: mp.setattr(informe, "evaluar", _con_resumen(lambda r: r.update(duracion_s=7200.0))),
+                        lambda d: inf.test_una_prueba_corta_no_es_la_medicion_del_hito(d), tmp_path)
+
+
+def test_se_nota_que_se_apruebe_sin_saber_si_la_cocina_corria(tmp_path):
+    activa = {"activa_pct_tiempo": 100.0, "cpu_media_pct": 40.0, "muestras": 1}
+    detecta_en_carpetas(lambda mp: mp.setattr(informe, "evaluar", _con_resumen(lambda r: r.update(cocina=activa))),
+                        lambda d: inf.test_sin_el_registro_de_la_pc_no_se_sabe_si_la_cocina_corria(d), tmp_path)
+
+
+def test_se_nota_que_un_reinicio_no_cuente(tmp_path):
+    detecta_en_carpetas(lambda mp: mp.setattr(informe, "_reinicios", lambda m: (0, [])),
+                        lambda d: inf.test_un_reinicio_a_media_medicion_no_deja_aprobar(d), tmp_path)
+
+
+def test_se_nota_que_cualquier_perfil_del_stream_valga(tmp_path):
+    bueno = {"problemas": [], "resumen": "", "esperado": "", "sondas": 1, "buenas": 1}
+    detecta_en_carpetas(lambda mp: mp.setattr(informe, "_perfil", lambda s, m, u: bueno),
+                        lambda d: inf.test_un_stream_con_otro_perfil_no_se_aprueba(d), tmp_path)
+
+
+def test_se_nota_que_la_falta_de_datos_cuente_como_aprobada(tmp_path):
+    original = criterio._sin
+    detecta_en_carpetas(lambda mp: mp.setattr(criterio, "_sin", lambda n, l, que, clase="medida": dataclasses.replace(original(n, l, que, clase), estado=criterio.OK)),
+                        lambda d: inf.test_sin_desfase_al_final_no_se_aprueba(d), tmp_path)
+
+
+def test_se_nota_que_la_cpu_se_ignore_en_el_veredicto(tmp_path):
+    detecta_en_carpetas(lambda mp: mp.setattr(informe, "evaluar", _con_resumen(lambda r: r.update(cpu=None if not r.get("cpu") else {**r["cpu"], "peor_ventana_pct": 1.0}))),
+                        lambda d: inf.test_un_pico_corto_no_es_cpu_sostenida_pero_uno_largo_si(d), tmp_path)
+
+
+def test_se_nota_que_se_promedie_en_vez_de_mirar_la_peor_ventana(tmp_path):
+    def media(intervalos, ventana_s):
+        total = intervalos[-1][1] - intervalos[0][0]
+        return sum(i[2] for i in intervalos) / 1e6 / total, total
+    detecta_en_carpetas(lambda mp: mp.setattr(informe, "peor_ventana", media),
+                        lambda d: inf.test_la_media_de_dos_horas_no_esconde_un_tramo_malo(d), tmp_path)
+
+
+def test_se_nota_que_la_cpu_de_la_medicion_se_le_cargue_al_pod(tmp_path):
+    original = informe._cpu
+    detecta_en_carpetas(lambda mp: mp.setattr(informe, "_cpu", lambda ms, t0, u, h: original([{**m, "propia_us": 0} for m in ms], t0, u, h)),
+                        lambda d: inf.test_la_cpu_de_la_propia_medicion_no_se_le_carga_al_pod(d), tmp_path)
+
+
+def test_se_nota_que_una_fuga_de_memoria_pase(tmp_path):
+    detecta_en_carpetas(lambda mp: mp.setattr(informe, "pendiente", lambda xs, ys: 0.0),
+                        lambda d: inf.test_una_fuga_de_memoria_no_se_aprueba(d), tmp_path)
+
+
+def test_se_nota_que_el_calentamiento_se_cuente_como_fuga(tmp_path):
+    original = informe._memoria
+    detecta_en_carpetas(lambda mp: mp.setattr(informe, "_memoria", lambda m, t0, u: original(m, t0, dataclasses.replace(u, memoria_calentamiento_s=0.0))),
+                        lambda d: inf.test_lo_que_crece_al_calentar_no_es_una_fuga(d), tmp_path)
+
+
+def test_se_nota_que_los_fotogramas_perdidos_no_cuenten_los_descartados(tmp_path):
+    original = informe._fotogramas
+
+    def sin_descartados(m, t0, u):
+        r = original(m, t0, u)
+        if r:
+            r["perdidos_pct"] = r["duplicados"] / r["total"] * 100
+        return r
+    detecta_en_carpetas(lambda mp: mp.setattr(informe, "_fotogramas", sin_descartados),
+                        lambda d: inf.test_los_fotogramas_perdidos_al_filo(d), tmp_path)
+
+
+def test_se_nota_que_el_desfase_que_vale_sea_el_del_principio(tmp_path):
+    original = informe._desfase
+
+    def del_principio(ds):
+        r = original(ds)
+        if r and r.get("inicial_ms") is not None:
+            r["final_ms"] = r["inicial_ms"]
+        return r
+    detecta_en_carpetas(lambda mp: mp.setattr(informe, "_desfase", del_principio),
+                        lambda d: inf.test_el_audio_que_se_va_atrasando_se_nota_al_final(d), tmp_path)
+
+
+@pytest.mark.parametrize("umbral, flojo", [("cpu_max_pct", 26.0), ("perdidos_max_pct", 0.6), ("desfase_max_ms", 110.0),
+                                            ("memoria_crecimiento_max_pct_h", 6.0)])
+def test_se_nota_que_un_umbral_del_documento_se_afloje(umbral, flojo):
+    original = crit.evaluar
+    detecta(lambda mp: mp.setattr(crit, "evaluar", lambda r, u=criterio.Umbrales(): original(r, dataclasses.replace(u, **{umbral: flojo}))),
+            crit.verificar_los_umbrales_al_filo)
+
+
+def test_se_nota_que_una_condicion_que_falta_se_ignore():
+    original = crit.evaluar
+
+    def sin_condiciones(r, u=criterio.Umbrales()):
+        v = original(r, u)
+        if v.resultado == criterio.NO_CONCLUYENTE:
+            v.resultado = criterio.APROBADO
+        return v
+    detecta(lambda mp: mp.setattr(crit, "evaluar", sin_condiciones), crit.verificar_cada_condicion_que_falta_bloquea)
+
+
+def test_se_nota_que_la_falta_de_datos_se_apruebe():
+    original = crit.evaluar
+
+    def optimista(r, u=criterio.Umbrales()):
+        v = original(r, u)
+        if v.resultado == criterio.NO_CONCLUYENTE and not any(p.estado == criterio.FALLA for p in v.pruebas):
+            v.resultado = criterio.APROBADO
+        return v
+    detecta(lambda mp: mp.setattr(crit, "evaluar", optimista), crit.verificar_una_medida_sin_datos_no_se_aprueba)
+
+
+def test_se_nota_que_lo_que_falta_tape_a_una_medida_que_falla():
+    original = crit.evaluar
+
+    def cauto(r, u=criterio.Umbrales()):
+        v = original(r, u)
+        if v.resultado == criterio.NO_APROBADO and any(p.estado == criterio.SIN_DATOS or p.nombre == "duracion" and p.estado == criterio.FALLA
+                                                        for p in v.pruebas):
+            v.resultado = criterio.NO_CONCLUYENTE
+        return v
+    detecta(lambda mp: mp.setattr(crit, "evaluar", cauto), crit.verificar_una_medida_que_falla_manda)
+
+
+# ── el despliegue ────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("limite, valor", [("cpus", 2.0), ("mem_limit", "2g"), ("cpu_shares", 512)])
+def test_se_nota_que_se_le_ponga_un_tope_al_pod(limite, valor):
+    detecta(lambda mp: mp.setitem(desp.COMPOSE["services"]["pod"], limite, valor), desp.verificar_el_pod_no_tiene_limites_que_falseen_la_medicion)
+
+
+def test_se_nota_que_una_burbuja_del_navegador_pase_por_pantalla_limpia(tmp_path):
+    if not shutil.which("ffmpeg"):
+        pytest.skip("falta ffmpeg")
+    detecta_en_carpetas(lambda mp: mp.setattr(medir, "ESQUINAS", {}),
+                        lambda d: med.test_una_burbuja_del_navegador_se_ve_en_su_esquina(d, (1100, 20, 150, 90), "arriba a la derecha"), tmp_path)

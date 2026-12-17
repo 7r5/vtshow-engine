@@ -1,0 +1,356 @@
+"""El medidor del hito 2: corre dentro del pod, mientras transmite, y deja los datos crudos en una carpeta.
+
+    vtshow pod medir --horas 2 --carpeta /medicion/2026-12-17
+
+Cada cuánto, qué (todo ajustable):
+
+    10 s    CPU y memoria del contenedor (cgroup), por programa (Chromium, FFmpeg…), lo que dice FFmpeg
+            (fotogramas, duplicados, descartados, bitrate) y lo que dice MediaMTX (bytes, desde cuándo está lista)
+     5 min  ffprobe del stream: códec, tamaño, fps, audio, e intervalo entre fotogramas clave
+    30 min  desfase de audio y video (14 s leyendo el stream), y uno más al terminar
+     1 min  una captura de la pantalla (JPEG)
+
+Solo guarda datos crudos (JSON por líneas): el veredicto lo calcula `informe`, así los umbrales se pueden
+ajustar después sin volver a medir 2 horas. La CPU de la propia medición (este programa y sus ffprobe/ffmpeg)
+se resta de la del pod, para no medirse a sí misma.
+"""
+from __future__ import annotations
+
+import json
+import os
+import platform
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Protocol
+
+from ..reloj import MINUTO, SEGUNDO, Reloj, RelojReal
+from . import comandos as cmd
+from . import desfase as modulo_desfase
+from .config import Config
+
+GRUPOS = (("chrom", "chromium"), ("ffmpeg", "ffmpeg"), ("xvfb", "xvfb"), ("pulseaudio", "pulseaudio"),
+          ("mediamtx", "mediamtx"), ("python", "python"), ("vtshow", "python"))
+
+
+def grupo_de(comm: str) -> str:
+    bajo = comm.lower()
+    return next((g for prefijo, g in GRUPOS if bajo.startswith(prefijo)), "otros")
+
+
+# ── lecturas del sistema (cada una se prueba con archivos de muestra) ───────
+
+def _clave(ruta: Path, clave: str) -> int | None:
+    try:
+        for linea in ruta.read_text().splitlines():
+            nombre, _, valor = linea.partition(" ")
+            if nombre == clave:
+                return int(valor)
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def leer_cgroup(raiz: str = "/sys/fs/cgroup") -> dict[str, Any] | None:
+    """CPU acumulada (µs) y memoria de trabajo (bytes) del contenedor. cgroup v2 o v1 (Docker Desktop usa uno u otro).
+
+    Memoria de trabajo = uso − caché inactiva de archivos: lo mismo que muestra `docker stats`.
+    """
+    r = Path(raiz)
+    try:
+        if (r / "cpu.stat").exists() and (r / "memory.current").exists():                       # v2
+            uso = int((r / "memory.current").read_text())
+            inactivo = _clave(r / "memory.stat", "inactive_file") or 0
+            cpu = _clave(r / "cpu.stat", "usage_usec")
+            if cpu is None:
+                return None
+            return {"version": 2, "cpu_us": cpu, "mem_bytes": max(uso - inactivo, 0)}
+        if (r / "cpuacct" / "cpuacct.usage").exists() and (r / "memory" / "memory.usage_in_bytes").exists():   # v1
+            uso = int((r / "memory" / "memory.usage_in_bytes").read_text())
+            inactivo = _clave(r / "memory" / "memory.stat", "total_inactive_file") or 0
+            return {"version": 1, "cpu_us": int((r / "cpuacct" / "cpuacct.usage").read_text()) // 1000,
+                    "mem_bytes": max(uso - inactivo, 0)}
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def leer_procesos(proc: str = "/proc", excluir_desde: int | None = None) -> dict[str, dict[str, int]]:
+    """Por programa: procesos, CPU acumulada (ticks de reloj) y memoria residente (bytes).
+
+    `excluir_desde`: el pid de la medición; ella y todo lo que lanzó (ffprobe, ffmpeg) no cuentan como pod.
+    """
+    pagina = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
+    filas: dict[int, tuple[str, int, int, int]] = {}
+    for d in Path(proc).iterdir():
+        if not d.name.isdigit():
+            continue
+        try:
+            texto = (d / "stat").read_text()
+            fin = texto.rindex(")")
+            comm = texto[texto.index("(") + 1:fin]
+            resto = texto[fin + 2:].split()
+            filas[int(d.name)] = (comm, int(resto[1]), int(resto[11]) + int(resto[12]), int(resto[21]) * pagina)
+        except (OSError, ValueError, IndexError):
+            continue                      # el proceso murió mientras se leía
+    propios: set[int] = set()
+    if excluir_desde is not None:
+        propios = {excluir_desde}
+        crecio = True
+        while crecio:
+            crecio = False
+            for pid, (_, ppid, _, _) in filas.items():
+                if ppid in propios and pid not in propios:
+                    propios.add(pid)
+                    crecio = True
+    grupos: dict[str, dict[str, int]] = {}
+    for pid, (comm, _, ticks, rss) in filas.items():
+        if pid in propios:
+            continue
+        g = grupos.setdefault(grupo_de(comm), {"n": 0, "cpu_ticks": 0, "rss_bytes": 0})
+        g["n"] += 1
+        g["cpu_ticks"] += ticks
+        g["rss_bytes"] += rss
+    return grupos
+
+
+def cpu_propia_us() -> int:
+    """CPU que ha gastado este programa y todo lo que terminó de lo que lanzó (µs)."""
+    import resource
+    a, b = resource.getrusage(resource.RUSAGE_SELF), resource.getrusage(resource.RUSAGE_CHILDREN)
+    return int((a.ru_utime + a.ru_stime + b.ru_utime + b.ru_stime) * 1_000_000)
+
+
+def leer_estado_pod(ruta: Path) -> dict[str, Any] | None:
+    try:
+        return json.loads(Path(ruta).read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def leer_mediamtx(api: str, ruta: str, timeout: float = 3.0) -> dict[str, Any]:
+    """Lo que MediaMTX dice de la transmisión: si está lista, desde cuándo, cuántos bytes ha recibido."""
+    import urllib.error
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"{api.rstrip('/')}/v3/paths/get/{ruta}", timeout=timeout) as r:
+            d = json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return {"error": f"MediaMTX respondió {e.code}"}
+    except (OSError, ValueError) as e:
+        return {"error": f"{type(e).__name__}: {e}"}
+    if not isinstance(d, dict):
+        return {"error": "MediaMTX no respondió un objeto JSON"}
+    # 1.22 trae los nombres nuevos (online/onlineTime) junto a los viejos (ready/readyTime, ya marcados como obsoletos):
+    # se prefieren los nuevos y los viejos quedan por si se usa una versión anterior.
+    return {"listo": bool(d["online"] if "online" in d else d.get("ready")), "listo_desde": d.get("onlineTime") or d.get("readyTime"),
+            "bytes": d.get("inboundBytes", d.get("bytesReceived")),
+            "lectores": d.get("readerCount", len(d.get("readers") or [])),
+            "fotogramas_con_error": d.get("inboundFramesInError")}
+
+
+def sonda_ffprobe(url: str, *, ffprobe: str = "ffprobe", ventana_s: int = 10) -> dict[str, Any]:
+    """Lo que ve quien abre el stream: códecs, tamaño, fps y cada cuánto hay un fotograma clave."""
+    argv = [ffprobe, "-v", "error", "-read_intervals", f"%+{ventana_s}", "-show_entries",
+            "stream=codec_type,codec_name,profile,width,height,avg_frame_rate,sample_rate,channels:"
+            "packet=codec_type,pts_time,flags", "-of", "json", url]
+    try:
+        r = subprocess.run(argv, capture_output=True, timeout=ventana_s + 30)
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": "ffprobe no terminó a tiempo"}
+    except OSError as e:
+        return {"ok": False, "error": f"no se pudo ejecutar ffprobe: {e}"}
+    if r.returncode != 0:
+        return {"ok": False, "error": r.stderr.decode("utf-8", "replace").strip()[-300:] or f"código {r.returncode}"}
+    try:
+        d = json.loads(r.stdout)
+    except ValueError:
+        return {"ok": False, "error": "ffprobe no entregó JSON"}
+    video = next((s for s in d.get("streams", []) if s.get("codec_type") == "video"), None)
+    audio = next((s for s in d.get("streams", []) if s.get("codec_type") == "audio"), None)
+    if not video or not audio:
+        return {"ok": False, "error": "el stream no trae " + ("video" if not video else "audio")}
+    claves = sorted(float(p["pts_time"]) for p in d.get("packets", [])
+                    if p.get("codec_type") == "video" and "K" in p.get("flags", "") and "pts_time" in p)
+    num, _, den = str(video.get("avg_frame_rate", "0/1")).partition("/")
+    fps = float(num) / float(den or 1) if float(den or 1) else 0.0
+    return {"ok": True, "video": {"codec": video.get("codec_name"), "perfil": video.get("profile"),
+                                   "ancho": video.get("width"), "alto": video.get("height"), "fps": round(fps, 2)},
+            "audio": {"codec": audio.get("codec_name"), "frecuencia": int(audio.get("sample_rate", 0)),
+                      "canales": audio.get("channels")},
+            "claves_s": [round(b - a, 3) for a, b in zip(claves, claves[1:])]}
+
+
+def capturar(c: Config, destino: Path) -> bool:
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        r = subprocess.run(cmd.argv_captura_pantalla(c, destino=str(destino)), capture_output=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0 and destino.exists()
+
+
+# Las esquinas donde la escena de prueba no dibuja nada (fondo oscuro), en una pantalla de 1280×720: x, y, ancho, alto.
+# Ahí aparecería una burbuja o una barra del navegador (traducir, restaurar sesión, descargas…).
+ESQUINAS = {"arriba a la derecha": (1000, 0, 280, 140), "abajo a la izquierda": (0, 560, 300, 160),
+            "abajo a la derecha": (980, 560, 300, 160)}
+
+
+def esquinas_con_navegador(imagen: Path | str, *, ffmpeg: str = "ffmpeg", luma_max: int = 80) -> list[str]:
+    """Las esquinas de una captura que tienen algo claro donde la escena de prueba es oscura. Vacío = pantalla limpia.
+
+    Solo vale para la escena de prueba del pod (en una escena real, esas esquinas pueden tener cosas). Si no se puede
+    leer la imagen levanta OSError: no saber no es lo mismo que estar limpia.
+    """
+    import numpy as np
+    r = subprocess.run([ffmpeg, "-v", "error", "-i", str(imagen), "-vf", "scale=1280:720,format=gray", "-f", "rawvideo", "-"],
+                       capture_output=True, timeout=30)
+    if r.returncode != 0 or len(r.stdout) != 1280 * 720:
+        raise OSError(f"no se pudo leer {imagen}: {r.stderr.decode('utf-8', 'replace').strip()[-200:]}")
+    cuadro = np.frombuffer(r.stdout, dtype=np.uint8).reshape(720, 1280)
+    return [nombre for nombre, (x, y, w, h) in ESQUINAS.items() if int(cuadro[y:y + h, x:x + w].max()) > luma_max]
+
+
+# ── las fuentes: lo único que toca el mundo, para poder simularlo ──────────
+
+class Fuentes(Protocol):
+    def cgroup(self) -> dict[str, Any] | None: ...
+    def procesos(self) -> dict[str, dict[str, int]]: ...
+    def propia_us(self) -> int: ...
+    def estado_pod(self) -> dict[str, Any] | None: ...
+    def mediamtx(self) -> dict[str, Any]: ...
+    def sonda(self) -> dict[str, Any]: ...
+    def captura(self, destino: Path) -> bool: ...
+    def desfase(self) -> dict[str, Any]: ...
+
+
+@dataclass
+class FuentesReales:
+    cfg: Config
+    url: str
+    api_mediamtx: str | None
+    ruta_mediamtx: str
+    pulso_s: float = 2.0
+    ventana_desfase_s: float = 14.0
+    ffprobe: str = "ffprobe"
+
+    def cgroup(self): return leer_cgroup()
+    def procesos(self): return leer_procesos(excluir_desde=os.getpid())
+    def propia_us(self): return cpu_propia_us()
+    def estado_pod(self): return leer_estado_pod(self.cfg.ruta_estado)
+    def mediamtx(self): return leer_mediamtx(self.api_mediamtx, self.ruta_mediamtx) if self.api_mediamtx else {"error": "sin API"}
+    def sonda(self): return sonda_ffprobe(self.url, ffprobe=self.ffprobe)
+    def captura(self, destino): return capturar(self.cfg, destino)
+    def desfase(self): return modulo_desfase.medir(self.url, segundos=self.ventana_desfase_s, pulso_s=self.pulso_s, ffmpeg=self.cfg.ffmpeg)
+
+
+@dataclass
+class Opciones:
+    carpeta: Path
+    duracion_ms: int = 120 * MINUTO
+    muestra_ms: int = 10 * SEGUNDO
+    sonda_ms: int = 5 * MINUTO
+    captura_ms: int = 1 * MINUTO
+    desfase_ms: int = 30 * MINUTO
+    extra_meta: dict[str, Any] = field(default_factory=dict)
+
+
+class _Salida:
+    """Un archivo JSON por líneas que se vacía en cada línea: si se corta, lo medido hasta ahí queda."""
+
+    def __init__(self, ruta: Path):
+        self.f = open(ruta, "a", encoding="utf-8")
+
+    def escribir(self, d: dict) -> None:
+        self.f.write(json.dumps(d, ensure_ascii=False) + "\n")
+        self.f.flush()
+
+    def cerrar(self) -> None:
+        self.f.close()
+
+
+def metadatos(c: Config, op: Opciones, version_cgroup: int | None) -> dict[str, Any]:
+    def version(programa: str) -> str:
+        try:
+            return subprocess.run([programa, "-version"], capture_output=True, timeout=5).stdout.decode().splitlines()[0]
+        except (OSError, subprocess.TimeoutExpired, IndexError):
+            return "?"
+    return {
+        "hilos_visibles": os.cpu_count(), "clk_tck": os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100, "sistema": platform.platform(), "python": sys.version.split()[0],
+        "ffmpeg": version(c.ffmpeg), "cgroup": version_cgroup,
+        "perfil": {"ancho": c.ancho, "alto": c.alto, "fps": c.fps, "kbps": c.kbps, "audio_kbps": c.audio_kbps,
+                   "clave_cada_s": c.clave_cada_s, "preset": c.preset},
+        "plan": {"duracion_s": op.duracion_ms // 1000, "muestra_s": op.muestra_ms // 1000, "sonda_s": op.sonda_ms // 1000,
+                 "captura_s": op.captura_ms // 1000, "desfase_s": op.desfase_ms // 1000},
+        **op.extra_meta,
+    }
+
+
+def correr(op: Opciones, fuentes: Fuentes, reloj: Reloj, cfg: Config, *, detener: Callable[[], bool] = lambda: False,
+           avisar: Callable[[str], None] = lambda texto: None) -> int:
+    """Mide hasta que se cumple la duración (o `detener()`), y deja los datos crudos en la carpeta. Regresa las muestras."""
+    carpeta = Path(op.carpeta)
+    carpeta.mkdir(parents=True, exist_ok=True)
+    inicio = reloj.ahora()
+    primera = fuentes.cgroup()
+    (carpeta / "meta.json").write_text(json.dumps({"inicio_epoch_ms": inicio, **metadatos(cfg, op, (primera or {}).get("version"))},
+                                                  indent=2, ensure_ascii=False), "utf-8")
+    muestras, sondas, desfases = (_Salida(carpeta / n) for n in ("muestras.jsonl", "sondas.jsonl", "desfases.jsonl"))
+    n_captura = n_muestras = 0
+    proximo_aviso = inicio
+
+    def muestrear():
+        nonlocal n_muestras
+        n_muestras += 1
+        muestras.escribir({"epoch_ms": reloj.ahora(), "cgroup": fuentes.cgroup(), "propia_us": fuentes.propia_us(),
+                           "procesos": fuentes.procesos(), "pod": fuentes.estado_pod(), "mediamtx": fuentes.mediamtx()})
+
+    def sondear():
+        sondas.escribir({"epoch_ms": reloj.ahora(), **fuentes.sonda()})
+
+    def capturar_ahora():
+        nonlocal n_captura
+        n_captura += 1
+        ok = fuentes.captura(carpeta / "capturas" / f"{n_captura:04d}.jpg")
+        if not ok:
+            avisar(f"la captura {n_captura} falló")
+
+    def desfasar():
+        desfases.escribir({"epoch_ms": reloj.ahora(), **fuentes.desfase()})
+
+    tareas = [  # nombre, periodo, qué hacer. El orden es el de prioridad cuando coinciden.
+        ["muestra", op.muestra_ms, muestrear, inicio], ["captura", op.captura_ms, capturar_ahora, inicio],
+        ["sonda", op.sonda_ms, sondear, inicio], ["desfase", op.desfase_ms, desfasar, inicio],
+    ]
+    fin = inicio + op.duracion_ms
+    try:
+        while not detener():
+            ahora = reloj.ahora()
+            if ahora >= fin:
+                break
+            hecho = False
+            for t in tareas:
+                if ahora >= t[3]:
+                    t[2]()
+                    hecho = True
+                    ahora = reloj.ahora()
+                    while t[3] <= ahora:                 # si algo tardó, no se acumulan atrasos
+                        t[3] += t[1]
+            if hecho and reloj.ahora() >= proximo_aviso:
+                avisar(f"{(reloj.ahora() - inicio) // SEGUNDO} s de {op.duracion_ms // SEGUNDO} s · {n_muestras} muestras")
+                proximo_aviso += 10 * MINUTO
+            reloj.dormir(max(1, min(min(t[3] for t in tareas), fin) - reloj.ahora()))
+        # lo último: una muestra, una sonda, una captura y el desfase «al final» que pide el criterio
+        muestrear(); sondear(); capturar_ahora(); desfasar()
+    finally:
+        for s in (muestras, sondas, desfases):
+            s.cerrar()
+    return n_muestras
+
+
+def medir(op: Opciones, cfg: Config, *, url: str, api_mediamtx: str | None, ruta_mediamtx: str,
+          reloj: Reloj | None = None, detener: Callable[[], bool] = lambda: False) -> int:
+    fuentes = FuentesReales(cfg, url, api_mediamtx, ruta_mediamtx)
+    print(f"[medir] {op.duracion_ms // MINUTO} min en {op.carpeta} (stream {url})", flush=True)
+    return correr(op, fuentes, reloj or RelojReal(), cfg, detener=detener, avisar=lambda t: print(f"[medir] {t}", flush=True))

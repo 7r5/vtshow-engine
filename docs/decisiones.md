@@ -267,6 +267,50 @@ paquete la corre como proceso, no la importa). Código: `vtshow/cocina/`; guía 
 **Por confirmar:** 15 s entre latidos, 15 min sin avance, 45 s–12 min de duración; y que MusicBrainz responda
 como su documentación (se verifica en vivo con `vtshow cocina revisar --buscar … --artista …`).
 
+## Pod de stream (hito 2) (2026-12-17)
+
+`vtshow pod servir` es el contenedor que dibuja la escena y la manda a un RTMP **local**. Código: `vtshow/pod/`;
+guía de uso y de medición: `docs/pod-pc.md`; imagen y compose: `despliegue/pod/`.
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| Destino | Solo `rtmp://` a localhost, red privada o un nombre de servicio sin puntos (`mediamtx`). Otro destino: el pod no arranca (código 3) salvo `VTSHOW_POD_PERMITIR_REMOTO=1`; el error nunca escribe la clave | El hito 2 «nunca transmite a Twitch». Un nombre con puntos es de internet; `rtmps` es el de Twitch |
+| Un solo programa que supervisa | Un supervisor en Python (`vtshow pod servir`) arranca Xvfb → PulseAudio (sumidero virtual creado por código) → escena → Chromium → FFmpeg, y espera a que cada uno esté **listo**, no solo vivo | Un shell o supervisord no verifica que la pantalla mida lo pedido ni que el sumidero tenga monitor; y un entrypoint en shell se rompe con CRLF en Windows |
+| Si algo cae, cae todo | Cualquier pieza que muera, o FFmpeg sin avanzar 30 s, detiene el pod con código 1 y Docker lo reinicia | Un stream «vivo» sin imagen o sin audio es peor que un reinicio visible; y un reinicio descalifica la medición |
+| Codificación | x264 en CPU, `veryfast`, 1280×720 a 30 fps, 3000 kbps **fijos** (min = max, `nal-hrd=cbr`), fotograma clave cada 2 s sin claves extra (`sc_threshold 0`), AAC 160 kbps 48 kHz | Lo que pide el documento de diseño y lo que Twitch pide al ingestar |
+| Dónde corre el medidor | Corre **dentro** del pod (`docker compose exec`), escribe datos crudos y el veredicto sale de `informe` | Los umbrales se pueden ajustar sin repetir 2 horas; y el cgroup del contenedor es lo que cuesta de verdad |
+| Sin burbuja de traducir | El supervisor escribe el perfil de Chromium (`translate.enabled=false`, español nunca se ofrece traducir) antes de abrirlo, en cada arranque, y borra candados viejos | `--disable-features=Translate` no bastó: con la página del avatar web (español, sin `<meta name="google" content="notranslate">`) la burbuja «Choose Language to Translate to» salió sobre el stream. Una política administrada (`/etc/chromium/policies`) no hizo efecto en el Chromium de pruebas; el perfil sí |
+| Sin tope de CPU | El pod no lleva `cpus` ni `mem_limit` en el compose | Un tope falsearía el criterio; los límites de la máquina van en `.wslconfig` |
+| MediaMTX | Imagen fija `1.22.1`, solo RTMP; la API (9997) abierta a la red de Docker, sin publicar | Por defecto MediaMTX solo deja usar su API desde 127.0.0.1: el medidor corre en otro contenedor y recibía 401 (se comprobó con una IP no local) |
+
+**«Sostenida» y «estable» son definiciones mías** (el documento dice «CPU sostenida del pod ≤ 25 %» y «memoria
+estable, sin crecer hora tras hora»): sostenida = la **peor ventana de 5 min**, no el promedio (un promedio de 2 h
+esconde un tramo de una hora a 44 %); estable = pendiente de mínimos cuadrados ≤ 5 % por hora después de 10 min de
+calentamiento. Las dos son ajustables (`--cpu-max`, `--memoria-max-pct-h`, `Umbrales`).
+**Condiciones que agregué** a los cuatro umbrales, porque sin ellas un número no prueba nada: 2 h completas, sin
+reinicios, la cocina activa (≥ 5 % de CPU de la máquina durante ≥ 50 % del tiempo, según el registro de la PC) y el
+perfil del stream. Si falta alguna el resultado es «no concluyente», y **nunca se aprueba por falta de datos**.
+Por confirmar con el manager: esas definiciones, los 16 hilos por defecto (`VTSHOW_POD_HILOS_MAQUINA`) y los umbrales de «cocina activa».
+
+**El reposo.** Si FFmpeg empieza a capturar mientras Chromium todavía abre la escena, el desfase de audio y video
+queda en ≈ −770 ms (el audio sale antes que la imagen) y los primeros segundos duplican o descartan ~20 fotogramas.
+Con una espera de 8 s entre «Chromium ya pinta» y FFmpeg (`VTSHOW_POD_REPOSO_S`) el desfase baja a ≈ −120 ms y el
+arranque a 5/3 fotogramas. `-use_wallclock_as_timestamps 1` en la entrada de audio se probó y se descartó: cambió el
+signo del desfase (+810 ms) y causó «Non-monotonic DTS». Una captura sin Chromium (destello de la raíz de X + pitido
+de `pacat`) dio −71 ms, así que la tubería (x11grab, Pulse, FFmpeg, RTMP, MediaMTX) aporta poco y lo demás es la
+página y Chromium.
+**`VTSHOW_POD_AUDIO_RETARDO_MS`** (`-itsoffset` en la entrada de audio) corrige un desfase **constante**: con 120 ms
+el del sandbox pasó de −120 a ≈ −15 ms. Vale 0 por defecto porque el valor depende de la máquina: se ajusta con el
+número medido en la PC del manager (paso «Calibrar» de `docs/pod-pc.md`), no con el de un sandbox de 4 hilos. En el
+runner del CI, sin ajuste, salió −152 ms: el desfase del audio adelantado es **sistemático en los dos entornos**, así
+que sin calibrar es probable que el pod no pase el umbral de 100 ms aunque esté sano. En una observación de 14 minutos (una medida
+cada 90 s) el desfase osciló entre −39 y +20 ms sin tendencia, así que no se agregó ninguna corrección de deriva; la
+medición de 2 horas lo vuelve a mirar (al inicio, cada 30 min y al final).
+
+**Resolución del desfase:** ±20 ms (un fotograma de video dura 33 ms y el audio se mira en ventanas de 10 ms): sobra
+para el umbral de 100 ms y no sirve para afinar a 5 ms. El destello y el pitido son de la página de prueba; la del
+avatar tendrá que ofrecer los suyos (contrato en `docs/pod-pc.md`).
+
 ## Pendientes de verificar antes del primer stream real
 
 - Los nombres reales de las escenas de OBS en `personajes/pixela/escenas.yaml`.
@@ -274,6 +318,7 @@ como su documentación (se verifica en vivo con `vtshow cocina revisar --buscar 
 - Los *scopes* exactos de EventSub para canjes de puntos y mensajes retenidos por AutoMod (hito 5).
 - Que OpenAI responda como supone el falso (ver «Cerebro con OpenAI»): `vtshow cerebro probar --completo` con la key real.
 - Que Meta responda como supone el falso (ver «Meta (Muse Ember) como segundo proveedor»): `vtshow cerebro probar --perfil ember --completo` con su key real.
+- **Hito 2:** la medición de 2 horas en la PC del manager, con la cocina trabajando (`docs/pod-pc.md`). Hasta entonces el pod **no está aprobado**.
 
 ## Servidor MCP para Muse (2026-12-16)
 

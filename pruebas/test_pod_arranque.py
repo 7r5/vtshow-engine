@@ -1,0 +1,494 @@
+"""El supervisor del pod, con programas de mentira (procesos de Python): orden, comprobaciones, caídas y cierre."""
+import json
+import os
+import signal
+import stat
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from pod_comun import posix
+from vtshow.pod import arranque
+from vtshow.pod.arranque import ErrorArranque, EstadoPod, Pod, Servicio
+from vtshow.pod.config import Config
+
+pytestmark = posix
+
+DORMIR = "import time; time.sleep(120)"
+REGISTRA_SENAL = """
+import signal, sys, time
+nombre, ruta = sys.argv[1], sys.argv[2]
+def h(s, f):
+    open(ruta, 'a').write(f'{time.time():.4f} {nombre} {s}\\n'); sys.exit(0)
+signal.signal(signal.SIGINT, h); signal.signal(signal.SIGTERM, h)
+time.sleep(120)
+"""
+
+
+def py(codigo, *args):
+    return [sys.executable, "-c", codigo, *args]
+
+
+def cfg(tmp_path, **kw):
+    return Config(ejecucion=str(tmp_path / "run"), **kw)
+
+
+def pod_de(tmp_path, servicios, estado=None, **kw):
+    kw.setdefault("periodo_s", 0.05)
+    kw.setdefault("dormir", lambda s: time.sleep(min(s, 0.02)))
+    c = kw.pop("cfg", None) or cfg(tmp_path)
+    return Pod(c, servicios, estado, **kw)
+
+
+def vivo(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def arrancar_en_hilo(pod):
+    resultado = {}
+    h = threading.Thread(target=lambda: resultado.setdefault("codigo", pod.correr()), daemon=True)
+    h.start()
+    return h, resultado
+
+
+def parar_y_esperar(pod, hilo):
+    """Que una verificación que falla (con una regla rota a propósito) no deje procesos sueltos ni hilos colgados."""
+    pod.pedir_parar()
+    hilo.join(15)
+    for s in pod.servicios:
+        s.detener()
+
+
+def esperar(condicion, limite=10.0):
+    fin = time.time() + limite
+    while time.time() < fin:
+        if condicion():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+# ── arranque ────────────────────────────────────────────────────────
+
+def verificar_arranca_en_orden_y_espera_a_cada_pieza(tmp_path):
+    orden = tmp_path / "orden.txt"
+    visto_antes_de_tiempo = []
+
+    def marca(nombre):
+        return py(f"open({str(orden)!r}, 'a').write({nombre!r} + '\\n'); import time; time.sleep(120)")
+
+    sondeos = {"a": 0}
+
+    def a_listo():
+        sondeos["a"] += 1
+        visto_antes_de_tiempo.append("b" in (orden.read_text() if orden.exists() else ""))     # ¿ya arrancó b?
+        return sondeos["a"] >= 4
+
+    servicios = [Servicio("a", marca("a"), listo=a_listo, log=tmp_path / "a.log"),
+                 Servicio("b", marca("b"), listo=lambda: "b" in orden.read_text(), log=tmp_path / "b.log")]
+    pod = pod_de(tmp_path, servicios)
+    try:
+        pod.arrancar()
+        assert sondeos["a"] >= 4 and not any(visto_antes_de_tiempo), "b arrancó antes de que a estuviera lista"
+        assert orden.read_text().split() == ["a", "b"]
+    finally:
+        pod.detener()
+
+
+def test_cada_pieza_arranca_solo_cuando_la_anterior_esta_lista(tmp_path):
+    verificar_arranca_en_orden_y_espera_a_cada_pieza(tmp_path)
+
+
+def verificar_una_falla_al_arrancar_apaga_lo_arrancado(tmp_path):
+    a = Servicio("a", py(DORMIR), listo=lambda: True, log=tmp_path / "a.log")
+    b = Servicio("b", py(DORMIR), listo=lambda: False, espera_s=0.4, log=tmp_path / "b.log")
+    c = Servicio("c", py(DORMIR), listo=lambda: True, log=tmp_path / "c.log")
+    pod = pod_de(tmp_path, [a, b, c])
+    try:
+        assert pod.correr() == arranque.SALIDA_NO_ARRANCO
+        assert not a.vivo() and not b.vivo() and c.proc is None                   # c ni se intentó
+        estado = json.loads(pod.cfg.ruta_estado.read_text())
+        assert estado["estado"] == "caido" and "b no quedó listo" in estado["motivo"]
+    finally:
+        for s in (a, b, c):
+            s.detener()
+
+
+def test_una_pieza_que_no_queda_lista_apaga_lo_ya_arrancado_y_no_sigue(tmp_path):
+    verificar_una_falla_al_arrancar_apaga_lo_arrancado(tmp_path)
+
+
+def test_una_pieza_que_se_cierra_al_arrancar_dice_su_codigo(tmp_path):
+    a = Servicio("a", py("import sys; sys.exit(3)"), listo=lambda: False, log=tmp_path / "a.log")
+    pod = pod_de(tmp_path, [a])
+    assert pod.correr() == arranque.SALIDA_NO_ARRANCO
+    assert "a se cerró al arrancar (código 3)" in json.loads(pod.cfg.ruta_estado.read_text())["motivo"]
+
+
+def test_un_programa_que_no_existe_es_un_error_de_arranque(tmp_path):
+    pod = pod_de(tmp_path, [Servicio("a", ["/no/existe/nada"], log=tmp_path / "a.log")])
+    assert pod.correr() == arranque.SALIDA_NO_ARRANCO
+
+
+def test_una_comprobacion_que_revienta_cuenta_como_no_lista(tmp_path):
+    def mal():
+        raise RuntimeError("boom")
+    a = Servicio("a", py(DORMIR), listo=mal, espera_s=0.3, log=tmp_path / "a.log")
+    pod = pod_de(tmp_path, [a])
+    assert pod.correr() == arranque.SALIDA_NO_ARRANCO
+    assert "boom" in json.loads(pod.cfg.ruta_estado.read_text())["motivo"]
+
+
+# ── si algo cae, cae todo ───────────────────────────────────────────
+
+def verificar_si_una_pieza_cae_cae_todo(tmp_path):
+    a = Servicio("a", py(DORMIR), log=tmp_path / "a.log")
+    b = Servicio("b", py(DORMIR), log=tmp_path / "b.log")
+    c = Servicio("c", py(DORMIR), log=tmp_path / "c.log")
+    pod = pod_de(tmp_path, [a, b, c], vigilado="")
+    h, res = arrancar_en_hilo(pod)
+    try:
+        assert esperar(lambda: pod.fase == "transmitiendo")
+        os.kill(b.proc.pid, signal.SIGKILL)
+        h.join(10)
+        assert res.get("codigo") == arranque.SALIDA_CAIDA, "el pod tenía que caer con la pieza"
+        assert not a.vivo() and not c.vivo()
+        estado = json.loads(pod.cfg.ruta_estado.read_text())
+        assert estado["estado"] == "caido" and "b se cerró" in estado["motivo"]
+    finally:
+        parar_y_esperar(pod, h)
+
+
+def test_si_una_pieza_cae_el_pod_cae_con_la_causa(tmp_path):
+    verificar_si_una_pieza_cae_cae_todo(tmp_path)
+
+
+def test_la_causa_trae_el_final_del_registro_de_la_pieza(tmp_path):
+    a = Servicio("a", py("import sys, time; print('todo bien'); time.sleep(0.4); print('ERROR: se acabó el disco', flush=True); sys.exit(7)"),
+                 log=tmp_path / "a.log")
+    pod = pod_de(tmp_path, [a], vigilado="")
+    assert pod.correr() == arranque.SALIDA_CAIDA
+    assert "se acabó el disco" in json.loads(pod.cfg.ruta_estado.read_text())["motivo"]
+
+
+def verificar_ffmpeg_que_no_avanza_tira_el_pod(tmp_path):
+    estado = EstadoPod()
+    ff = Servicio("ffmpeg", py(DORMIR), log=tmp_path / "ff.log")
+    pod = pod_de(tmp_path, [ff], estado, cfg=cfg(tmp_path, silencio_ffmpeg_max_s=0.6))
+    h, res = arrancar_en_hilo(pod)
+    try:
+        h.join(10)
+        assert res.get("codigo") == arranque.SALIDA_CAIDA, "un FFmpeg congelado tenía que tirar el pod"
+        assert "sin avanzar" in json.loads(pod.cfg.ruta_estado.read_text())["motivo"]
+    finally:
+        parar_y_esperar(pod, h)
+
+
+def test_un_ffmpeg_congelado_tira_el_pod_aunque_siga_vivo(tmp_path):
+    verificar_ffmpeg_que_no_avanza_tira_el_pod(tmp_path)
+
+
+def test_un_ffmpeg_que_avanza_no_se_tira(tmp_path):
+    estado = EstadoPod()
+    ff = Servicio("ffmpeg", py(DORMIR), log=tmp_path / "ff.log")
+    pod = pod_de(tmp_path, [ff], estado, cfg=cfg(tmp_path, silencio_ffmpeg_max_s=0.5))
+    h, res = arrancar_en_hilo(pod)
+    assert esperar(lambda: pod.fase == "transmitiendo")
+    for i in range(12):                                                    # 1.2 s: más del doble del silencio permitido
+        for linea in (f"frame={i}", "progress=continue"):
+            estado.linea_progreso(linea)
+        time.sleep(0.1)
+    assert h.is_alive() and pod.fase == "transmitiendo"
+    pod.pedir_parar()
+    h.join(10)
+    assert res["codigo"] == arranque.SALIDA_OK
+
+
+# ── cierre ──────────────────────────────────────────────────────────
+
+def verificar_cierre_ordenado_con_sigint_para_ffmpeg(tmp_path):
+    reg = tmp_path / "senales.txt"
+    def rec(n):
+        return py(REGISTRA_SENAL, n, str(reg))
+    xv = Servicio("xvfb", rec("xvfb"), log=tmp_path / "x.log")
+    ch = Servicio("chromium", rec("chromium"), log=tmp_path / "c.log")
+    ff = Servicio("ffmpeg", rec("ffmpeg"), senal_de_cierre=signal.SIGINT, cierre_normal=(0, 255), log=tmp_path / "f.log")
+    estado = EstadoPod()
+    for i in range(2):                                                     # que FFmpeg parezca vivo
+        estado.linea_progreso("frame=1"); estado.linea_progreso("progress=continue")
+    pod = pod_de(tmp_path, [xv, ch, ff], estado)
+    h, res = arrancar_en_hilo(pod)
+    try:
+        assert esperar(lambda: pod.fase == "transmitiendo")
+        time.sleep(0.3)                                                     # que los programas instalen sus manejadores
+        pod.pedir_parar()
+        h.join(10)
+        assert res.get("codigo") == arranque.SALIDA_OK
+        filas = [l.split() for l in reg.read_text().splitlines()]
+        assert [(n, int(s)) for _, n, s in filas] == [("ffmpeg", signal.SIGINT), ("chromium", signal.SIGTERM), ("xvfb", signal.SIGTERM)], \
+            "al cerrar: FFmpeg primero y con SIGINT, luego el resto en orden inverso"
+    finally:
+        parar_y_esperar(pod, h)
+
+
+def test_el_cierre_es_ordenado_y_ffmpeg_recibe_sigint(tmp_path):
+    verificar_cierre_ordenado_con_sigint_para_ffmpeg(tmp_path)
+
+
+def verificar_el_cierre_mata_a_los_nietos(tmp_path):
+    pid_nieto = tmp_path / "nieto.pid"
+    codigo = f"""
+import subprocess, sys, time, signal
+n = subprocess.Popen(['sleep', '120'])
+open({str(pid_nieto)!r}, 'w').write(str(n.pid))
+signal.signal(signal.SIGTERM, signal.SIG_IGN)       # este no obedece
+time.sleep(120)
+"""
+    s = Servicio("terco", py(codigo), gracia_s=0.4, log=tmp_path / "t.log")
+    s.iniciar()
+    assert esperar(pid_nieto.exists)
+    nieto = int(pid_nieto.read_text())
+    try:
+        assert vivo(nieto)
+        inicio = time.time()
+        s.detener()
+        assert time.time() - inicio < 5
+        assert not s.vivo() and esperar(lambda: not vivo(nieto), 3), "el nieto quedó suelto"
+    finally:
+        s.detener()
+        if vivo(nieto):
+            os.kill(nieto, signal.SIGKILL)
+
+
+def test_el_cierre_mata_a_los_nietos_y_a_quien_ignora_la_senal(tmp_path):
+    verificar_el_cierre_mata_a_los_nietos(tmp_path)
+
+
+def test_cerrar_un_pod_que_nunca_arranco_no_falla(tmp_path):
+    pod_de(tmp_path, [Servicio("a", py(DORMIR), log=tmp_path / "a.log")]).detener()
+
+
+# ── estado en disco y salud ─────────────────────────────────────────
+
+def test_el_estado_en_disco_y_la_sonda_de_salud(tmp_path):
+    estado = EstadoPod()
+    ff = Servicio("ffmpeg", py(DORMIR), log=tmp_path / "ff.log")
+    c = cfg(tmp_path)
+    pod = pod_de(tmp_path, [ff], estado, cfg=c)
+    assert arranque.salud(c)[0] is False and "sin estado" in arranque.salud(c)[1]
+    h, res = arrancar_en_hilo(pod)
+    assert esperar(lambda: pod.fase == "transmitiendo")
+    for linea in ("frame=300", "dup_frames=2", "progress=continue"):
+        estado.linea_progreso(linea)
+    time.sleep(0.2)
+    d = json.loads(c.ruta_estado.read_text())
+    assert d["estado"] == "transmitiendo" and d["ffmpeg"]["frame"] == "300" and d["servicios"]["ffmpeg"]["pid"] == ff.proc.pid
+    assert d["destino"] == "rtmp://mediamtx/…"                              # sin la clave
+    ok, detalle = arranque.salud(c)
+    assert ok and "300" in detalle
+    assert arranque.salud(c, ahora=lambda: time.time() + 60)[0] is False    # nadie lo actualiza hace un minuto
+    pod.pedir_parar()
+    h.join(10)
+    assert arranque.salud(c)[0] is False and json.loads(c.ruta_estado.read_text())["estado"] == "detenido"
+
+
+def verificar_la_salud_exige_que_ffmpeg_avance(tmp_path):
+    c = cfg(tmp_path)
+    c.ruta_estado.parent.mkdir(parents=True)
+    ahora = time.time()
+    base = {"estado": "transmitiendo", "motivo": "", "actualizado_epoch": ahora, "ffmpeg": {"frame": "9"}}
+    c.ruta_estado.write_text(json.dumps({**base, "ffmpeg_actualizado_epoch": ahora - 60}))
+    ok, detalle = arranque.salud(c, ahora=lambda: ahora)
+    assert not ok and "FFmpeg no avanza" in detalle
+    c.ruta_estado.write_text(json.dumps({**base, "ffmpeg_actualizado_epoch": ahora - 1}))
+    assert arranque.salud(c, ahora=lambda: ahora)[0]
+    c.ruta_estado.write_text(json.dumps({**base, "estado": "caido", "ffmpeg_actualizado_epoch": ahora}))
+    assert not arranque.salud(c, ahora=lambda: ahora)[0]                    # caído no es sano aunque el estado sea reciente
+
+
+def verificar_el_estado_no_guarda_la_clave(tmp_path):
+    c = cfg(tmp_path, destino="rtmp://mediamtx:1935/escena/CLAVE_SECRETA_123")
+    pod = pod_de(tmp_path, [Servicio("a", py(DORMIR), log=tmp_path / "a.log")], cfg=c, vigilado="")
+    try:
+        pod.arrancar()
+        pod.escribir_estado()
+        assert "CLAVE_SECRETA" not in c.ruta_estado.read_text(), "el estado en disco (lo lee cualquiera) trae la clave de transmisión"
+    finally:
+        pod.detener()
+
+
+def test_el_estado_en_disco_no_trae_la_clave_de_transmision(tmp_path):
+    verificar_el_estado_no_guarda_la_clave(tmp_path)
+
+
+def test_la_salud_exige_que_ffmpeg_avance(tmp_path):
+    verificar_la_salud_exige_que_ffmpeg_avance(tmp_path)
+
+
+def test_el_estado_lee_los_bloques_de_progreso_de_ffmpeg():
+    e = EstadoPod(ahora=lambda: 42.0)
+    for linea in ["frame=10\n", "fps=30.0\n", "dup_frames=1\n", "progress=continue\n", "frame=20\n", "dup_frames=3\n"]:
+        e.linea_progreso(linea)
+    p, t, _ = e.foto()
+    assert p == {"frame": "10", "fps": "30.0", "dup_frames": "1", "progress": "continue"} and t == 42.0    # el bloque a medias no cuenta
+    e.linea_progreso("progress=end")
+    assert e.foto()[0]["frame"] == "20"
+    e.linea_advertencia("algo pasó"); e.linea_advertencia("otra vez")
+    assert e.foto()[2] == 2
+
+
+# ── cómo se arma el pod de verdad ───────────────────────────────────
+
+def test_el_pod_real_son_cinco_piezas_en_este_orden(tmp_path):
+    c = cfg(tmp_path)
+    s = arranque.construir_servicios(c, EstadoPod())
+    assert [x.nombre for x in s] == ["xvfb", "pulseaudio", "escena", "chromium", "ffmpeg"]
+    por = {x.nombre: x for x in s}
+    assert por["ffmpeg"].senal_de_cierre == signal.SIGINT and 255 in por["ffmpeg"].cierre_normal
+    assert por["chromium"].reposo_s == c.reposo_s == 8.0
+    assert por["pulseaudio"].entorno["PULSE_SERVER"].startswith("unix:") and por["chromium"].entorno["DISPLAY"] == ":99"
+    assert por["escena"].argv[:3] == ["python", "-m", "http.server"]
+    assert (tmp_path / "run" / "pulse").is_dir()
+
+
+def test_la_escena_la_puede_servir_otro_programa(tmp_path):
+    c = cfg(tmp_path, escena_cmd=("vtshow", "avatar", "--puerto", "8772"), escena_url="http://127.0.0.1:8772/")
+    por = {x.nombre: x for x in arranque.construir_servicios(c, EstadoPod())}
+    assert por["escena"].argv == ["vtshow", "avatar", "--puerto", "8772"]
+    assert "--app=http://127.0.0.1:8772/" in por["chromium"].argv
+
+
+def verificar_el_reposo_entre_chromium_y_ffmpeg(tmp_path):
+    dormidos = []
+    a = Servicio("chromium", py(DORMIR), reposo_s=7.0, log=tmp_path / "a.log")
+    b = Servicio("ffmpeg", py(DORMIR), log=tmp_path / "b.log")
+    pod = pod_de(tmp_path, [a, b], dormir=lambda s: dormidos.append(s))
+    try:
+        pod.arrancar()
+    finally:
+        pod.detener()
+    assert 7.0 in dormidos, "FFmpeg arrancó sin esperar a que Chromium se asentara"
+
+
+def test_el_reposo_se_respeta_entre_chromium_y_ffmpeg(tmp_path):
+    verificar_el_reposo_entre_chromium_y_ffmpeg(tmp_path)
+
+
+# ── las comprobaciones de «lista», con programas falsos en el PATH ──
+
+def programa_falso(tmp_path, monkeypatch, nombre, cuerpo):
+    carpeta = tmp_path / "bin"
+    carpeta.mkdir(exist_ok=True)
+    ruta = carpeta / nombre
+    ruta.write_text(f"#!/bin/sh\n{cuerpo}\n")
+    ruta.chmod(ruta.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", f"{carpeta}:{os.environ['PATH']}")
+
+
+def test_xvfb_esta_lista_solo_si_mide_lo_pedido(tmp_path, monkeypatch):
+    c = Config()
+    programa_falso(tmp_path, monkeypatch, "xdpyinfo", "echo '  dimensions:    1280x720 pixels (338x190 millimeters)'")
+    assert arranque.xvfb_listo(c)
+    programa_falso(tmp_path, monkeypatch, "xdpyinfo", "echo '  dimensions:    1024x768 pixels (338x190 millimeters)'")
+    assert not arranque.xvfb_listo(c)
+    programa_falso(tmp_path, monkeypatch, "xdpyinfo", "exit 1")
+    assert not arranque.xvfb_listo(c)
+
+
+def pactl_falso(tmp_path, monkeypatch, *, carga=0, defecto="escena", fuentes="1\tescena.monitor\tmodule-null-sink.c\ts16le 2ch 48000Hz\tIDLE"):
+    programa_falso(tmp_path, monkeypatch, "pactl", f"""
+case "$1" in
+  load-module) exit {carga};;
+  set-default-sink) exit 0;;
+  get-default-sink) echo {defecto};;
+  list) printf '%s\\n' '{fuentes}';;
+esac""")
+
+
+def test_el_sumidero_virtual_se_crea_y_se_comprueba(tmp_path, monkeypatch):
+    c = Config()
+    pactl_falso(tmp_path, monkeypatch)
+    arranque.crear_sumidero(c, {})                                           # no levanta nada
+    pactl_falso(tmp_path, monkeypatch, carga=1)
+    with pytest.raises(ErrorArranque, match="no se pudo crear"):
+        arranque.crear_sumidero(c, {})
+    pactl_falso(tmp_path, monkeypatch, defecto="otro")
+    with pytest.raises(ErrorArranque, match="salida por defecto"):
+        arranque.crear_sumidero(c, {})
+    pactl_falso(tmp_path, monkeypatch, fuentes="1\totra.monitor\tm\ts16le\tIDLE")
+    with pytest.raises(ErrorArranque, match="no tiene monitor"):
+        arranque.crear_sumidero(c, {})
+
+
+def test_chromium_esta_listo_cuando_la_pantalla_ya_pinta(tmp_path, monkeypatch):
+    c = Config(ancho=320, alto=180)
+    n = c.ancho * c.alto
+    programa_falso(tmp_path, monkeypatch, "ffmpeg", f"head -c {n} /dev/zero")                 # pantalla negra
+    assert not arranque.pantalla_pinta(c)
+    programa_falso(tmp_path, monkeypatch, "ffmpeg", f"head -c {n} /dev/urandom")              # algo dibujado
+    assert arranque.pantalla_pinta(c)
+    programa_falso(tmp_path, monkeypatch, "ffmpeg", f"head -c {n // 2} /dev/urandom")         # fotograma cortado
+    assert not arranque.pantalla_pinta(c)
+    programa_falso(tmp_path, monkeypatch, "ffmpeg", "exit 1")
+    assert not arranque.pantalla_pinta(c)
+
+
+# ── esperar al destino ──────────────────────────────────────────────
+
+def test_el_pod_espera_a_que_el_destino_acepte_conexiones():
+    import socket
+    srv = socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen()
+    arranque.esperar_destino(Config(destino=f"rtmp://127.0.0.1:{srv.getsockname()[1]}/escena", espera_arranque_s=2))
+    srv.close()
+
+
+def verificar_ffmpeg_no_arranca_si_el_destino_no_responde(tmp_path):
+    import socket
+    libre = socket.socket(); libre.bind(("127.0.0.1", 0)); puerto = libre.getsockname()[1]; libre.close()     # nadie escucha ahí
+    c = cfg(tmp_path, destino=f"rtmp://127.0.0.1:{puerto}/escena", espera_arranque_s=0.6)
+    with pytest.raises(ErrorArranque, match="no aceptó conexiones"):
+        arranque.esperar_destino(c, dormir=lambda s: time.sleep(0.05))
+    lanzado = tmp_path / "lanzado"
+    ff = Servicio("ffmpeg", py(f"open({str(lanzado)!r}, 'w').write('si'); import time; time.sleep(60)"), log=tmp_path / "ff.log",
+                  antes=lambda: arranque.esperar_destino(c, dormir=lambda s: time.sleep(0.05)))
+    pod = pod_de(tmp_path, [ff], cfg=c, vigilado="")
+    try:
+        assert pod.correr() == arranque.SALIDA_NO_ARRANCO
+        assert not lanzado.exists(), "FFmpeg se lanzó sin que el destino respondiera"
+    finally:
+        ff.detener()
+
+
+def test_ffmpeg_no_arranca_si_el_destino_no_responde(tmp_path):
+    verificar_ffmpeg_no_arranca_si_el_destino_no_responde(tmp_path)
+
+
+def test_antes_de_lanzar_solo_ffmpeg_espera_al_destino_y_solo_chromium_prepara_su_perfil(tmp_path):
+    por = {x.nombre: x for x in arranque.construir_servicios(cfg(tmp_path), EstadoPod())}
+    assert [n for n, s in por.items() if s.antes] == ["chromium", "ffmpeg"]
+
+
+def verificar_chromium_arranca_sin_traduccion(tmp_path):
+    """El perfil se escribe ANTES de abrir Chromium, aunque haya uno viejo (de otra vida del pod) que dice otra cosa."""
+    c = cfg(tmp_path)
+    perfil = Path(c.ejecucion) / "chromium"
+    (perfil / "Default").mkdir(parents=True)
+    (perfil / "Default" / "Preferences").write_text('{"translate": {"enabled": true}}')
+    (perfil / "SingletonLock").write_text("de un Chromium que murió")
+    por = {x.nombre: x for x in arranque.construir_servicios(c, EstadoPod())}
+    por["chromium"].antes()
+    p = json.loads((perfil / "Default" / "Preferences").read_text())
+    assert p["translate"]["enabled"] is False, "Chromium ofrecería traducir la página (la burbuja sale en el stream)"
+    assert "es" in p["translate_blocked_languages"] and p["profile"]["exit_type"] == "Normal"
+    assert not (perfil / "SingletonLock").exists(), "un candado viejo hace que Chromium se pase la ventana a otro proceso y salga"
+
+
+def test_chromium_arranca_sin_traduccion_y_sin_candados_viejos(tmp_path):
+    verificar_chromium_arranca_sin_traduccion(tmp_path)
