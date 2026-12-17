@@ -30,6 +30,11 @@ class Tiempos:
     reintento_max_s: float = 30.0   # espera máxima entre reintentos de red
 
 
+class NucleoDesactualizado(Exception):
+    """El Núcleo respondió «tomar» sin el bloque `cancion`: es de una versión anterior a este adaptador. Cerrar el
+    trabajo como fallido (y seguir tomando) quemaría los pedidos uno por uno por algo que no es de ellos."""
+
+
 @dataclass(frozen=True)
 class Trabajo:
     id: int
@@ -129,6 +134,11 @@ class Adaptador:
                 raise SystemExit(f"la API rechazó el token de la cocina: {e}") from e
             except DiarioDanado:
                 raise
+            except NucleoDesactualizado as e:
+                raise SystemExit(
+                    f"el Núcleo es de una versión anterior a este adaptador: al tomar el trabajo {e} no mandó los datos "
+                    "de la canción. No lo cierro como fallido ni sigo tomando pedidos. Actualiza el Núcleo "
+                    "(docs/despliegue-nas.md); el trabajo quedará atorado y se repone con «destrabar_cocina» (reintentar)") from e
             except ErrorRed as e:
                 hizo, espera = False, min(max(espera * 2, self.cfg.espera_s), 60.0)
                 log.warning("sin red hacia la API (%s); reintento en %.0f s", e, espera)
@@ -179,7 +189,9 @@ class Adaptador:
             self.candado.soltar()
 
     def _trabajo(self, t: dict) -> Trabajo:
-        c = t.get("cancion") or {}
+        if "cancion" not in t:                              # no «sin datos»: el Núcleo ni sabe pedirlos
+            raise NucleoDesactualizado(t.get("id"))
+        c = t["cancion"] or {}
         return Trabajo(t["id"], t["personaje_slug"], t["cancion_ref"], self.cfg.kid(t["id"]),
                        c.get("titulo") or "", c.get("artista"), c.get("fuente_url"),
                        (c.get("genero") or None))
