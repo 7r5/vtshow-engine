@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Estudio · Volvemos pronto</title>
+<link rel="stylesheet" href="tema.css">
+<style>
+  #visor { left: 56px; top: 36px; width: 1204px; height: 721px; }
+  #term { left: 56px; top: 775px; width: 1204px; height: 235px; }
+  .hero { color: var(--nube); text-shadow: 0 0 22px rgba(141,203,238,.35); font-size: 88px; margin: 8px 0 14px; }
+  .bateria { display: flex; align-items: center; gap: 10px; }
+  .bateria .segs { padding: 4px; border: 2px solid var(--borde); border-radius: 7px; position: relative; }
+  .bateria .segs::after { content: ""; position: absolute; right: -8px; top: 8px; width: 5px; height: 10px; background: var(--borde); border-radius: 0 3px 3px 0; }
+  .bateria .segs i { width: 13px; }
+  .rayo { color: var(--oro); font-size: 22px; margin-left: 8px; }
+</style>
+</head>
+<body>
+  <div class="wallpaper" id="wallpaper"></div>
+  <section class="win" id="visor"></section>
+
+  <section class="win" id="term">
+    <div class="win-bar">
+      <div class="dots"><i></i><i></i><i></i></div>
+      <div class="win-title">pixela@ejemplo: <b>~/pausa</b> — bash</div>
+      <div class="win-tag">brb <span class="t-rosa">♡</span></div>
+    </div>
+    <div class="term-body dos">
+      <div class="log" id="log"></div>
+      <div class="cuenta">
+        <div class="rotulo" id="rotulo"><span class="t-dim">//</span> recargando a pixela</div>
+        <div class="hero">volvemos</div>
+        <div class="bateria"><div class="segs" id="segs"></div><span class="rayo">⚡</span><span class="pct" id="pct">0%</span></div>
+      </div>
+    </div>
+  </section>
+
+<script src="config-geek.js"></script>
+<script src="iconos.js"></script>
+<script src="comun.js"></script>
+<script>
+(function () {
+  "use strict";
+  var CFG = window.ESTUDIO_GEEK, UI = window.EstudioUI, q = UI.q;
+
+  UI.fondo(document.getElementById("wallpaper"));
+  UI.barraEstado({ estado: "en pausa", vivo: false });
+  UI.visor(document.getElementById("visor"));
+
+  // La batería tarda CFG.brbSegundos en llenarse (la URL manda: ?seg=120)
+  var dur = parseInt(q.get("seg"), 10); if (!(dur > 0)) dur = CFG.brbSegundos || 180;
+  var inicio = Date.now() - (parseFloat(q.get("skip")) || 0) * 1000;
+  var llena = UI.segmentos(document.getElementById("segs"), 20, "#8ee6b8", "#8dcbee");
+  var pct = document.getElementById("pct"), rotulo = document.getElementById("rotulo");
+  var prompt = '<div><span class="t-rosa">pixela@ejemplo</span> <span class="t-oro">♡</span> <span class="t-nube">~/pausa</span> <span class="t-dim">$</span> ./volver.sh --pronto</div>';
+  var pinta = UI.bitacora(document.getElementById("log"), prompt, CFG.bitacoraBRB || [], UI.comentarios(CFG.comentariosBRB, CFG.comentarioSegundos));
+  var completa = false;
+
+  function tick() {
+    var frac = Math.min(1, (Date.now() - inicio) / 1000 / dur);
+    llena(Math.max(0.05, frac));
+    pct.textContent = Math.floor(frac * 100) + "%";
+    if (frac >= 1 && !completa) { completa = true; rotulo.innerHTML = '<span class="t-dim">//</span> carga completa <span class="t-rosa">✧</span>'; }
+    pinta(frac);
+  }
+  tick(); setInterval(tick, 500);
+})();
+</script>
+</body>
+</html>

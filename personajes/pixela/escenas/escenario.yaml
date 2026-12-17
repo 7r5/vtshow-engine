@@ -1,0 +1,204 @@
+# Las escenas web de Pixela: copia de la colección de OBS «EstudioTV» (2026-12-16), en sus coordenadas 1920×1080.
+# Cada capa va de abajo hacia arriba. `nombre` es el del elemento en OBS. Los archivos, en manifiesto.yaml.
+#
+# No está (ver docs/escenas.md): piñata (fue de única vez), encuesta propia (cancelada), dueto con Nube (fuera de
+# estos hitos), las alertas de StreamElements (necesitan internet) y la captura del juego (no hay en un contenedor).
+
+inicial: YA COMENZAMOS
+transicion: {"archivo": "transiciones/pixela-stinger.webm", "corte_ms": 850}
+chat: {archivo: chat.html, ancho: 560, alto: 968}
+
+musica:
+  fondo:
+    volumen: 0.042
+    azar: true
+    archivos:
+      - musica/happy-time.mp3
+      - musica/retro-party.mp3
+      - musica/lovely-flower.mp3
+  chill:
+    volumen: 0.243
+    azar: true
+    archivos:
+      - musica/local-forecast-elevator.mp3
+      - musica/pamgaea.mp3
+      - musica/two-finger-johnny.mp3
+      - musica/wallpaper.mp3
+  tecnica:
+    volumen: 0.08
+    azar: true
+    archivos:
+      - musica/fluffing-a-duck.mp3
+      - musica/sneaky-snitch.mp3
+      - musica/mischief-maker.mp3
+  presentacion:
+    volumen: 0.038
+    azar: false
+    archivos:
+      - musica/plastic-love.mp3
+
+# Lo que piden las recetas y los efectos, por su nombre. La «música» de una receta se repite hasta que se detiene.
+medios:
+  "celebracion": {"archivo": "sonidos/celebracion-canto.mp3", "volumen": 1}
+  "sonidero-fondo.mp3": {"archivo": "musica/cama-sonidera.mp3", "volumen": 0.9}
+
+escenas:
+  - nombre: YA COMENZAMOS
+    id: ya-comenzamos
+    musica: fondo
+    capas:
+      - {"tipo": "pagina", "nombre": "Pantalla Ya Comenzamos", "archivo": "empieza-en.html", "x": 0, "y": 0}
+      - {"tipo": "chat", "x": 1323, "y": 51, "escala": 0.971}
+      - {"tipo": "video", "nombre": "Pixela saludando", "archivo": "stickers/s1.webm", "x": 376.001, "y": 573.851, "escala": 0.5, "rot": -6}
+      - {"tipo": "video", "nombre": "Nube saludando", "archivo": "stickers/s2.webm", "x": 862, "y": 530.027, "escala": 0.545, "rot": 6}
+      - {"tipo": "video", "nombre": "Pixela corazon", "archivo": "stickers/s3.webm", "x": 678, "y": 847.027, "escala": [0.315, 0.317], "rot": -8}
+      - {"tipo": "video", "nombre": "Pixela elote", "archivo": "stickers/s6.webm", "x": -8, "y": 928.942, "escala": 0.412, "rot": -8}
+      - {"tipo": "video", "nombre": "Pixela guino", "archivo": "stickers/s7.webm", "x": 1222.856, "y": 850.027, "escala": [0.404, 0.402], "rot": 8}
+      - {"tipo": "video", "nombre": "Estrella", "archivo": "stickers/star.webm", "x": 606, "y": 99.5, "escala": 0.489}
+  - nombre: EN VIVO
+    id: en-vivo
+    musica: fondo
+    capas:
+      - {"tipo": "imagen", "nombre": "Placa Oficina", "archivo": "fondos/placa-oficina-v1.png", "caja": [0, 0, 1920, 1080]}
+      - {"tipo": "chat", "x": 1269, "y": 34, "escala": 0.973}
+      - {"tipo": "video", "nombre": "Pixela saludando", "archivo": "stickers/s1.webm", "x": 8.866, "y": 58.445, "escala": 0.493, "rot": -6}
+      - {"tipo": "video", "nombre": "Nube saludando", "archivo": "stickers/s2.webm", "x": 1057.618, "y": 34, "escala": [0.99, 0.993], "rot": 6}
+      - {"tipo": "video", "nombre": "Mascota dormida", "archivo": "stickers/s4.webm", "x": 769.763, "y": 701.389, "escala": 0.493, "rot": 4}
+      - {"tipo": "video", "nombre": "Pixela corazon", "archivo": "stickers/s3.webm", "x": 1754.5, "y": 605.611, "escala": 0.513, "rot": -8}
+      - {"tipo": "video", "nombre": "Mascota alegre", "archivo": "stickers/s5.webm", "x": 942.761, "y": 697.191, "escala": [0.873, 0.875], "rot": -4}
+      - {"tipo": "video", "nombre": "Pixela elote", "archivo": "stickers/s6.webm", "x": 0, "y": 801.573, "escala": [0.913, 0.911], "rot": -8}
+      - {"tipo": "video", "nombre": "Pixela guino", "archivo": "stickers/s7.webm", "x": 1793.507, "y": 831.225, "escala": [0.741, 0.742], "rot": 8}
+      - {"tipo": "video", "nombre": "Texto de ejemplo", "archivo": "stickers/p1.webm", "x": 879.283, "y": 11.325, "escala": 0.422, "rot": 8.526}
+      - {"tipo": "video", "nombre": "Estrella", "archivo": "stickers/star.webm", "x": 1700.318, "y": 0, "escala": 1.181}
+      - {"tipo": "avatar", "x": 664, "y": 1042, "escala": 0.908}
+      - {"tipo": "pagina", "nombre": "Overlay EN VIVO", "archivo": "en-vivo.html", "x": 0, "y": 0}
+  - nombre: MODERADORES
+    id: moderadores
+    capas:
+      - {"tipo": "imagen", "nombre": "Lamina Moderadores", "archivo": "laminas/moderadores.png", "x": 0, "y": 0}
+  - nombre: FUNDADORES
+    id: fundadores
+    capas:
+      - {"tipo": "imagen", "nombre": "Lamina Fundadores", "archivo": "laminas/fundadores.png", "x": 0, "y": 0}
+  - nombre: BRB
+    id: brb
+    musica: chill
+    capas:
+      - {"tipo": "imagen", "nombre": "Placa Oficina", "archivo": "fondos/placa-oficina-v1.png", "caja": [0, 0, 1920, 1080]}
+      - {"tipo": "pagina", "nombre": "Pantalla Volvemos", "archivo": "volvemos.html", "x": 0, "y": 0}
+      - {"tipo": "chat", "x": 1325, "y": 41}
+      - {"tipo": "video", "nombre": "Pixela saludando", "archivo": "stickers/s1.webm", "x": 1239.537, "y": 287, "escala": [0.363, 0.36], "rot": -6}
+      - {"tipo": "video", "nombre": "Nube saludando", "archivo": "stickers/s2.webm", "x": 1257.433, "y": 56, "escala": [0.399, 0.402], "rot": 6}
+      - {"tipo": "video", "nombre": "Mascota dormida", "archivo": "stickers/s4.webm", "x": 1246.192, "y": 892.027, "escala": [0.256, 0.259], "rot": 4}
+      - {"tipo": "video", "nombre": "Pixela corazon", "archivo": "stickers/s3.webm", "x": 1233.826, "y": 478.027, "escala": [0.332, 0.335], "rot": -8}
+      - {"tipo": "video", "nombre": "Mascota alegre", "archivo": "stickers/s5.webm", "x": 180, "y": 627.5, "escala": [0.449, 0.451], "rot": -4}
+      - {"tipo": "video", "nombre": "Pixela elote", "archivo": "stickers/s6.webm", "x": 628.001, "y": 897.117, "escala": [0.49, 0.491], "rot": -8}
+      - {"tipo": "video", "nombre": "Pixela guino", "archivo": "stickers/s7.webm", "x": 1251, "y": 655.027, "escala": 0.39, "rot": 8}
+  - nombre: DIFICULTADES TECNICAS
+    id: dificultades
+    musica: tecnica
+    capas:
+      - {"tipo": "imagen", "nombre": "Placa Oficina", "archivo": "fondos/placa-oficina-v1.png", "caja": [0, 0, 1920, 1080]}
+      - {"tipo": "pagina", "nombre": "Pantalla Dificultades", "archivo": "dificultades.html", "x": 0, "y": 0}
+      - {"tipo": "imagen", "nombre": "Pixela Cables Dificultades", "archivo": "fondos/pixela-cables-dificultades-parada.png", "x": 1189, "y": 371.5, "escala": [-0.294, 0.294], "mezcla": "suma"}
+      - {"tipo": "chat", "x": 1282, "y": 37, "escala": [0.913, 0.98]}
+      - {"tipo": "video", "nombre": "Pixela saludando", "archivo": "stickers/s1.webm", "x": 12, "y": -11.08, "escala": 0.5, "rot": -6}
+      - {"tipo": "video", "nombre": "Nube saludando", "archivo": "stickers/s2.webm", "x": 59, "y": 777.611, "escala": [0.793, 0.797], "rot": 6}
+      - {"tipo": "video", "nombre": "Mascota dormida", "archivo": "stickers/s4.webm", "x": 122.232, "y": 907.469, "escala": 0.341, "rot": 4}
+      - {"tipo": "video", "nombre": "Pixela corazon", "archivo": "stickers/s3.webm", "x": 1774.904, "y": 1.867, "escala": [0.441, 0.442], "rot": -8}
+      - {"tipo": "video", "nombre": "Mascota alegre", "archivo": "stickers/s5.webm", "x": 1180.769, "y": 849.07, "escala": [-0.364, 0.364], "rot": -4}
+      - {"tipo": "video", "nombre": "Pixela guino", "archivo": "stickers/s7.webm", "x": 1809.562, "y": 841.72, "escala": [0.454, 0.451], "rot": 8}
+      - {"tipo": "video", "nombre": "Texto de ejemplo", "archivo": "stickers/p1.webm", "x": 997.946, "y": 280.866, "escala": [0.22, 0.224], "rot": 8.526}
+      - {"tipo": "video", "nombre": "Estrella", "archivo": "stickers/star.webm", "x": 888, "y": 247.84, "escala": 0.349}
+  - nombre: CANTO
+    id: canto
+    capas:
+      - {"tipo": "imagen", "nombre": "Placa Cantando Plaza", "archivo": "fondos/placa-cantando-plaza-base-v3.png", "x": 0, "y": 0}
+      - {"tipo": "avatar", "x": 652, "y": 602, "escala": 0.382}
+      - {"tipo": "pagina", "nombre": "Overlay EN VIVO", "archivo": "en-vivo.html", "x": 0, "y": 0}
+      - {"tipo": "chat", "x": 1046, "y": 58.5, "escala": 0.973}
+      - {"tipo": "video", "nombre": "Pixela saludando", "archivo": "stickers/s1.webm", "x": 36, "y": 261.73, "escala": [0.698, 0.699], "rot": -6}
+      - {"tipo": "video", "nombre": "Nube saludando", "archivo": "stickers/s2.webm", "x": 63.588, "y": 668.288, "escala": [1.005, 1.008], "rot": 6}
+      - {"tipo": "video", "nombre": "Mascota dormida", "archivo": "stickers/s4.webm", "x": 303, "y": 558.987, "escala": [0.347, 0.345], "rot": 4}
+      - {"tipo": "video", "nombre": "Pixela corazon", "archivo": "stickers/s3.webm", "x": 1597, "y": 98.987, "escala": 0.697, "rot": -8}
+      - {"tipo": "video", "nombre": "Mascota alegre", "archivo": "stickers/s5.webm", "x": 1624, "y": 665.089, "escala": 0.761, "rot": -4}
+      - {"tipo": "imagen", "nombre": "Microfono Cantando", "archivo": "fondos/microfono-cantando-recorte.png", "x": 490, "y": 408.5, "escala": [0.274, 0.29]}
+      - {"tipo": "letra", "x": 20, "y": 27, "escala": 1.018, "ancho": 1000, "alto": 170, "tam": 52}
+  - nombre: MODO GAMER
+    id: modo-gamer
+    capas:
+      - {"tipo": "imagen", "nombre": "Fondo Gamer", "archivo": "fondos/bg-oficina-blur.png", "caja": [0, 0, 1920, 1080]}
+      - {"tipo": "pagina", "nombre": "Marco Gamer", "archivo": "gamer-marco.html", "x": 0, "y": 0, "persistente": true}
+      - {"tipo": "avatar", "x": 342, "y": 1101, "escala": 0.49}
+      - {"tipo": "pagina", "nombre": "Overlay Gamer", "archivo": "gamer-barra.html", "x": 0, "y": 0}
+      - {"tipo": "chat", "x": 1373, "y": 67, "escala": 0.916}
+      - {"tipo": "video", "nombre": "Pixela saludando", "archivo": "stickers/s1.webm", "x": 0, "y": -25.923, "escala": 0.292, "rot": -6}
+      - {"tipo": "video", "nombre": "Nube saludando", "archivo": "stickers/s2.webm", "x": 1297, "y": 687.511, "escala": [0.263, 0.26], "rot": 6}
+      - {"tipo": "video", "nombre": "Pixela corazon", "archivo": "stickers/s3.webm", "x": 1807, "y": -0.377, "escala": 0.374, "rot": -8}
+      - {"tipo": "video", "nombre": "Pixela guino", "archivo": "stickers/s7.webm", "x": 1809, "y": 860.623, "escala": 0.523, "rot": 8}
+  - nombre: SONIDERA
+    id: sonidera
+    capas:
+      - {"tipo": "imagen", "nombre": "Fondo Sonidera", "archivo": "fondos/sonidera-fondo.png", "caja": [0, 0, 1920, 1080]}
+      - {"tipo": "avatar", "x": 737, "y": 936, "escala": 0.752}
+      - {"tipo": "imagen", "nombre": "Consola Sonidera", "archivo": "fondos/consola-sonidera.png", "caja": [-57, 315, 1920, 1080], "croma": {"color": "#00ff00", "similitud": 0.4, "suavidad": 0.06, "derrame": 0.1}}
+      - {"tipo": "pagina", "nombre": "Luces Sonidera", "archivo": "sonidera-luces.html", "x": 0, "y": 0}
+      - {"tipo": "chat", "x": 1399, "y": 68, "escala": 0.829}
+      - {"tipo": "video", "nombre": "Pixela saludando", "archivo": "stickers/s1.webm", "x": 568.861, "y": 825.445, "escala": 0.492, "rot": -6}
+      - {"tipo": "video", "nombre": "Nube saludando", "archivo": "stickers/s2.webm", "x": 1137.468, "y": 803.999, "escala": 0.552, "rot": 6}
+      - {"tipo": "video", "nombre": "Pixela corazon", "archivo": "stickers/s3.webm", "x": 1573.414, "y": 908.848, "escala": 0.513, "rot": -8}
+  - nombre: REACCION
+    id: reaccion
+    capas:
+      - {"tipo": "imagen", "nombre": "Placa Oficina", "archivo": "fondos/placa-oficina-v1.png", "caja": [0, 0, 1920, 1080]}
+      - {"tipo": "video", "nombre": "Video Reaccion", "archivo": "videos/reaccion.mp4", "caja": [23, 26.5, 1874, 1027], "sonido": true}
+      - {"tipo": "avatar", "x": 1664, "y": 836, "escala": 0.641}
+      - {"tipo": "chat", "x": 66, "y": 76, "escala": 0.959}
+      - {"tipo": "video", "nombre": "Pixela saludando", "archivo": "stickers/s1.webm", "x": 1648.697, "y": 68.445, "escala": 0.91, "rot": -6}
+      - {"tipo": "video", "nombre": "Nube saludando", "archivo": "stickers/s2.webm", "x": 1258.98, "y": 63.271, "escala": [0.985, 0.984], "rot": 6}
+      - {"tipo": "video", "nombre": "Mascota dormida", "archivo": "stickers/s4.webm", "x": 520.37, "y": 945.263, "escala": 0.5, "rot": 4}
+      - {"tipo": "video", "nombre": "Pixela corazon", "archivo": "stickers/s3.webm", "x": 1695.292, "y": 756.271, "escala": [0.735, 0.734], "rot": -8}
+      - {"tipo": "video", "nombre": "Mascota alegre", "archivo": "stickers/s5.webm", "x": 1268.98, "y": 981.487, "escala": [0.619, 0.617], "rot": -4}
+      - {"tipo": "video", "nombre": "Pixela elote", "archivo": "stickers/s6.webm", "x": 1247.981, "y": 730, "escala": [0.926, 0.925], "rot": -8}
+      - {"tipo": "video", "nombre": "Pixela guino", "archivo": "stickers/s7.webm", "x": 1257.98, "y": 387, "escala": [0.752, 0.754], "rot": 8}
+      - {"tipo": "video", "nombre": "Texto de ejemplo", "archivo": "stickers/p1.webm", "x": 1472.544, "y": 15.5, "escala": 0.429, "rot": 8.526}
+      - {"tipo": "video", "nombre": "Estrella", "archivo": "stickers/star.webm", "x": 1391.98, "y": -25.729, "escala": 0.763}
+  - nombre: GRACIAS
+    id: gracias
+    musica: chill
+    capas:
+      - {"tipo": "pagina", "nombre": "Pantalla Gracias", "archivo": "gracias.html", "x": 0, "y": 0, "persistente": true}
+      - {"tipo": "chat", "x": 1329, "y": 65, "escala": 0.927}
+      - {"tipo": "video", "nombre": "Pixela saludando", "archivo": "stickers/s1.webm", "x": 70, "y": 178.5, "escala": [1.193, 1.195], "rot": -6}
+      - {"tipo": "video", "nombre": "Nube saludando", "archivo": "stickers/s2.webm", "x": 994, "y": 149.5, "escala": [1.207, 1.203], "rot": 6}
+      - {"tipo": "video", "nombre": "Mascota dormida", "archivo": "stickers/s4.webm", "x": 1088.39, "y": 640.763, "escala": 0.5, "rot": 4}
+      - {"tipo": "video", "nombre": "Pixela corazon", "archivo": "stickers/s3.webm", "x": 624, "y": 831.5, "escala": 0.521, "rot": -8}
+      - {"tipo": "video", "nombre": "Mascota alegre", "archivo": "stickers/s5.webm", "x": 207, "y": 560.5, "escala": [0.534, 0.537], "rot": -4}
+      - {"tipo": "video", "nombre": "Pixela elote", "archivo": "stickers/s6.webm", "x": 0, "y": 944.73, "escala": 0.328, "rot": -8}
+      - {"tipo": "video", "nombre": "Pixela guino", "archivo": "stickers/s7.webm", "x": 1811.071, "y": 425, "escala": 0.505, "rot": 8}
+      - {"tipo": "video", "nombre": "Estrella", "archivo": "stickers/star.webm", "x": 0, "y": 8, "escala": 0.597}
+  - nombre: PRESENTACION-1
+    id: presentacion-1
+    musica: presentacion
+    capas:
+      - {"tipo": "imagen", "nombre": "Lamina Presentacion 1 Versiones", "archivo": "laminas/presentacion-1-versiones.png", "caja": [0, 0, 1920, 1080]}
+  - nombre: PRESENTACION-2
+    id: presentacion-2
+    musica: presentacion
+    capas:
+      - {"tipo": "imagen", "nombre": "Lamina Presentacion 2 Datos", "archivo": "laminas/presentacion-3-datos.png", "caja": [0, 0, 1920, 1080]}
+  - nombre: PRESENTACION-3
+    id: presentacion-3
+    musica: presentacion
+    capas:
+      - {"tipo": "imagen", "nombre": "Lamina Presentacion 4 Canal", "archivo": "laminas/presentacion-5-canal.png", "caja": [0, 0, 1920, 1080]}
+  - nombre: PRESENTACION-4
+    id: presentacion-4
+    musica: presentacion
+    capas:
+      - {"tipo": "imagen", "nombre": "Lamina Presentacion 6 Canales", "archivo": "laminas/presentacion-7-canales.png", "caja": [0, 0, 1920, 1080]}
+  - nombre: PRESENTACION-5
+    id: presentacion-5
+    musica: presentacion
+    capas:
+      - {"tipo": "imagen", "nombre": "Lamina Presentacion 5 Nube", "archivo": "laminas/presentacion-6-nube.png", "caja": [0, 0, 1920, 1080]}
