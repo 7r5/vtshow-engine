@@ -57,7 +57,7 @@ En el NAS: `vtshow token nuevo --cliente cocina --nota "PC de la cocina"` (se mu
 En la PC (cambia `<carpeta de la cocina>` por la carpeta donde vive tu cocina; los comandos son de ejemplo):
 
 ```powershell
-git clone https://github.com/7r5/vtshow-v2 ; cd vtshow-v2
+git clone https://github.com/7r5/vtshow-engine ; cd vtshow-engine
 pip install -e ".[pc]"
 setx VTSHOW_TOKEN_COCINA "vts_…"            # una vez; abre una terminal nueva
 copy despliegue\cocina-pc.ejemplo.yaml <carpeta de la cocina>\vtshow\cocina-pc.yaml     # y ajusta lo que cambie
