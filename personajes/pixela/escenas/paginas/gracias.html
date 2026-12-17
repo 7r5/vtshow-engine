@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Estudio · Gracias por venir</title>
+<link rel="stylesheet" href="tema.css">
+<style>
+  #visor { left: 56px; top: 36px; width: 1204px; height: 721px; }
+  #term { left: 56px; top: 775px; width: 1204px; height: 235px; }
+  .hero { font-size: 78px; margin: 10px 0 12px; }
+  .despedida { font-size: 21px; color: var(--crema); }
+  .despedida .t-dim { margin-left: 6px; }
+</style>
+</head>
+<body>
+  <!-- En escenario.yaml va con `persistente: true`: así escucha todo el stream y al llegar aquí ya trae los
+       eventos de la sesión. -->
+  <div class="wallpaper" id="wallpaper"></div>
+  <section class="win" id="visor"></section>
+
+  <section class="win" id="term">
+    <div class="win-bar">
+      <div class="dots"><i></i><i></i><i></i></div>
+      <div class="win-title">pixela@ejemplo: <b>~/stream</b> — history</div>
+      <div class="win-tag">fin <span class="t-rosa">♡</span></div>
+    </div>
+    <div class="term-body dos">
+      <div class="log" id="log"></div>
+      <div class="cuenta">
+        <div class="rotulo"><span class="t-dim">//</span> fin del stream</div>
+        <div class="hero">¡gracias!</div>
+        <div class="despedida">nos vemos en el próximo <span class="t-rosa">♡</span><span class="t-dim">exit 0</span></div>
+      </div>
+    </div>
+  </section>
+
+<script src="config-geek.js"></script>
+<script src="iconos.js"></script>
+<script src="comun.js"></script>
+<script>
+(function () {
+  "use strict";
+  var CFG = window.ESTUDIO_GEEK, UI = window.EstudioUI;
+  UI.fondo(document.getElementById("wallpaper"));
+  UI.barraEstado({ estado: "fin del stream", vivo: false });
+  UI.visor(document.getElementById("visor"));
+
+  var log = document.getElementById("log");
+  var comentario = UI.comentarios(CFG.comentariosGracias, CFG.comentarioSegundos);
+  var prompt = '<div><span class="t-rosa">pixela@ejemplo</span> <span class="t-oro">♡</span> <span class="t-nube">~/stream</span> <span class="t-dim">$</span> history --hoy</div>';
+  var eventos = [], vistos = {};
+
+  function pinta() {
+    var html = prompt;
+    if (!eventos.length) html += '<div class="linea t-dim">(todavía nada… ¡pero gracias por estar!)</div>';
+    eventos.slice(-3).forEach(function (ev) { html += UI.lineaEvento(ev); });
+    if (eventos.length > 3) html += '<div class="t-dim">… y ' + (eventos.length - 3) + ' más hoy <span class="t-rosa">♡</span></div>';
+    else html += comentario();
+    log.innerHTML = html;
+  }
+  UI.escuchaEventos(function (ev) {
+    var k = ev.type + "|" + ev.user + "|" + ev.text;
+    if (vistos[k]) return; // evita duplicados si el chat se reconecta
+    vistos[k] = true; eventos.push(ev); pinta();
+  });
+  pinta();
+})();
+</script>
+</body>
+</html>

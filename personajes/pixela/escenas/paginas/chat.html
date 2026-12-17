@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Chat Unido · terminal cute</title>
+<!-- La ventana de chat de las escenas. Los mensajes los manda la página del show (vienen del Conductor). Es
+     fluida: se acomoda al tamaño que le dé escenario.yaml. Los emotes de fuera no se piden (la máquina del stream
+     no sale a internet por esto): se escribe su nombre. -->
+<style>
+  @font-face { font-family: "Maple Mono"; font-weight: 400; src: url("fonts/maple-mono-latin-400-normal.woff2") format("woff2"); }
+  @font-face { font-family: "Maple Mono"; font-weight: 400; font-style: italic; src: url("fonts/maple-mono-latin-400-italic.woff2") format("woff2"); }
+  @font-face { font-family: "Maple Mono"; font-weight: 700; src: url("fonts/maple-mono-latin-700-normal.woff2") format("woff2"); }
+  @font-face { font-family: "Kana Code"; font-weight: 500; src: url("fonts/m-plus-1-code-japanese-500-normal.woff2") format("woff2"); }
+  :root { --tinta:#10141f; --panel:#161c2b; --bar:#1c2436; --borde:#2b3650; --crema:#f3eee4; --suave:#9da8c0; --tenue:#63708c;
+          --pixela:#b8a6ee; --nube:#8dcbee; --oro:#f2c14e; --menta:#8ee6b8; --rosa:#ff9ebb; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: transparent; }
+  body { font-family: "Maple Mono", "Kana Code", "Cascadia Mono", Consolas, monospace; color: var(--crema); -webkit-font-smoothing: antialiased; }
+  .win { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--panel);
+    border: 1.5px solid var(--borde); border-radius: 18px; overflow: hidden; box-shadow: 0 18px 50px rgba(0,0,0,.45); }
+  .bar { flex: none; height: 42px; display: flex; align-items: center; gap: 14px; padding: 0 16px; background: var(--bar);
+    border-bottom: 1.5px solid var(--borde); font-size: 17px; color: var(--suave); white-space: nowrap; }
+  .dots { display: flex; gap: 8px; } .dots i { width: 13px; height: 13px; border-radius: 50%; display: block; }
+  .dots i:nth-child(1) { background: var(--rosa); } .dots i:nth-child(2) { background: var(--oro); } .dots i:nth-child(3) { background: var(--menta); }
+  .titulo { flex: 1; } .titulo b { color: var(--crema); }
+  #dot { font-size: 15px; color: var(--tenue); transition: color .4s; }
+  #dot.ok { color: var(--menta); } #dot.mal { color: var(--rosa); }
+  ul { flex: 1; list-style: none; display: flex; flex-direction: column; justify-content: flex-end; gap: 10px;
+    padding: 14px 18px 16px; overflow: hidden; }
+  li { font-size: 19px; line-height: 1.45; word-wrap: break-word; animation: entra .3s ease-out; }
+  @keyframes entra { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  .src { display: inline-block; font-size: 13px; font-weight: 700; line-height: 1; padding: 4px 7px 5px; border-radius: 7px;
+    vertical-align: 2px; margin-right: 8px; color: #fff; }
+  .src.tw { background: #9146ff; } .src.yt { background: #ff0033; }
+  .user { font-weight: 700; }
+  .flecha { color: var(--tenue); margin: 0 6px; }
+  .st { color: var(--tenue); font-style: italic; }
+  .llegada { color: var(--oro); font-style: italic; }
+  .emote { height: 1.35em; width: auto; vertical-align: -0.3em; margin: 0 1px; }
+  .prompt { color: var(--tenue); font-size: 17px; padding: 0 18px 12px; flex: none; }
+  .cursor { display: inline-block; width: .6em; height: 1.05em; vertical-align: -0.15em; background: var(--rosa);
+    border-radius: 2px; animation: parpadeo 1.05s steps(1) infinite; }
+  @keyframes parpadeo { 50% { opacity: 0; } }
+</style>
+</head>
+<body>
+  <div class="win">
+    <div class="bar"><div class="dots"><i></i><i></i><i></i></div>
+      <div class="titulo">chat <span style="color:var(--rosa)">♡</span> <b>twitch + youtube</b></div><span id="dot">●</span></div>
+    <ul id="list"><li class="st"># esperando el chat…</li></ul>
+    <div class="prompt">› escribe en el chat <span class="cursor"></span></div>
+  </div>
+<script>
+(function () {
+  "use strict";
+  var list = document.getElementById("list"), dot = document.getElementById("dot"), first = true, MAX = 22;
+  var PALETA = ["#8dcbee", "#f2c14e", "#8ee6b8", "#ff9ebb", "#ffc29e", "#a8e3e0"];
+  function color(u) {
+    var n = String(u || "").toLowerCase();
+    if (n.indexOf("pixela") >= 0) return "#b8a6ee";   // la lavanda es solo de Pixela
+    if (n.indexOf("nube") >= 0) return "#8dcbee";
+    var h = 0; for (var i = 0; i < n.length; i++) h = (h * 31 + n.charCodeAt(i)) >>> 0;
+    return PALETA[h % PALETA.length];
+  }
+  function agrega(m) {
+    if (first) { list.innerHTML = ""; first = false; }
+    var li = document.createElement("li");
+    if (m.kind === "llegada") { li.className = "llegada"; li.textContent = m.text; }
+    else if (m.source === "_status") { li.className = "st"; li.textContent = "# " + m.text; }
+    else {
+      var b = document.createElement("span"); b.className = "src " + (m.source === "twitch" ? "tw" : "yt");
+      b.textContent = m.source === "twitch" ? "tw" : "yt"; li.appendChild(b);
+      var u = document.createElement("span"); u.className = "user"; u.style.color = color(m.user); u.textContent = m.user; li.appendChild(u);
+      var f = document.createElement("span"); f.className = "flecha"; f.textContent = "›"; li.appendChild(f);
+      if (m.segments && m.segments.length) {
+        m.segments.forEach(function (sg) {
+          if (sg.type === "emote" && /^[\w-]+(\/[\w.-]+)*$/.test(sg.url || "")) { var im = document.createElement("img"); im.className = "emote"; im.src = sg.url; im.alt = sg.name; im.title = sg.name; li.appendChild(im); }
+          else { li.appendChild(document.createTextNode(sg.type === "emote" ? sg.name : sg.text)); }
+        });
+      } else { li.appendChild(document.createTextNode(m.text)); }
+    }
+    list.appendChild(li);
+    while (list.children.length > MAX) list.firstElementChild.remove();
+  }
+  window.addEventListener("message", function (e) {
+    var m = e.data;
+    if (e.source !== window.parent || e.origin !== location.origin || !m || m.vtshow !== "escenario" || m.tipo !== "chat") return;
+    if (m.mensaje) { dot.className = "ok"; agrega(m.mensaje); }
+  });
+  if (new URLSearchParams(location.search).get("demo")) { // solo vista previa
+    dot.className = "ok";
+    [["twitch", "pixelito_mx", "holaaa desde monterrey"], ["youtube", "Kirby Dev", "ya quiero ver el debut ♡"],
+     ["twitch", "noodle_exe", "la música está bien bonita"], ["youtube", "sakura404", "hola pixela y nube!!"],
+     ["twitch", "soypixela_canal", "¡bienvenidos todos! ♡"], ["twitch", "gatito_404", "primera vez por aquí, qué bonito se ve"],
+     ["youtube", "Lalo Rex", "saludos desde guadalajara"]].forEach(function (x) { agrega({ source: x[0], user: x[1], text: x[2] }); });
+    agrega({ source: "twitch", user: "", kind: "llegada", users: ["natsu"], text: "👋 natsu llegó al stream" });
+  }
+})();
+</script>
+</body>
+</html>

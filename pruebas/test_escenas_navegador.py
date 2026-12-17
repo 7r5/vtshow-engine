@@ -122,7 +122,9 @@ def cerca(medido, esperado, tol=1.5):
 
 
 def marco(pagina, archivo):
-    esperar(lambda: any(archivo in f.url for f in pagina.frames), 5, f"no está {archivo}")
+    # `pagina.evaluate` hace un viaje de ida y vuelta a Chromium: sin él, esperar con time.sleep no deja que Playwright
+    # procese los eventos de los iframes nuevos y `pagina.frames` no los ve nunca.
+    esperar(lambda: pagina.evaluate("1") == 1 and any(archivo in f.url for f in pagina.frames), 5, f"no está {archivo}")
     return next(f for f in pagina.frames if archivo in f.url)
 
 

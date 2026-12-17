@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Estudio · Dificultades técnicas</title>
+<link rel="stylesheet" href="tema.css">
+<style>
+  /* La imagen «Pixela Cables» de la escena va a la derecha de esta ventana y el chat al final. */
+  #error { left: 56px; top: 190px; width: 780px; }
+  .cuerpo { padding: 30px 36px 34px; display: flex; flex-direction: column; gap: 18px; }
+  .kao { font-size: 78px; line-height: 1; color: var(--rosa); font-weight: 700; letter-spacing: .02em; }
+  h1 { font-size: 50px; line-height: 1.05; font-weight: 800; color: var(--crema); }
+  .sub { font-size: 23px; line-height: 1.45; color: var(--suave); }
+  .caja { background: var(--tinta); border: 1.5px solid var(--borde); border-radius: 12px; padding: 14px 18px; font-size: 20px; line-height: 31px; height: 156px; overflow: hidden; white-space: pre; }
+  .caja .linea { animation: entra .35s ease-out; }
+  .indet { height: 10px; border-radius: 5px; background: #232c42; overflow: hidden; position: relative; }
+  .indet i { position: absolute; top: 0; bottom: 0; width: 30%; border-radius: 5px; background: linear-gradient(90deg, var(--nube), var(--rosa)); animation: vaiven 2.2s ease-in-out infinite alternate; }
+  @keyframes vaiven { from { left: -5%; } to { left: 75%; } }
+  .botones { display: flex; gap: 14px; margin-top: 4px; }
+  .btn { font-size: 20px; padding: 10px 22px; border-radius: 12px; border: 1.5px solid var(--borde); color: var(--suave); }
+  .btn.si { background: var(--crema); color: var(--tinta); border-color: var(--crema); font-weight: 700; }
+</style>
+</head>
+<body>
+  <div class="wallpaper" id="wallpaper"></div>
+
+  <section class="win" id="error">
+    <div class="win-bar">
+      <div class="dots"><i></i><i></i><i></i></div>
+      <div class="win-title"><b>pixela.exe</b> — no responde</div>
+      <div class="win-tag">error <span class="t-rosa">♡</span></div>
+    </div>
+    <div class="cuerpo">
+      <div class="kao">(╥﹏╥)</div>
+      <h1>dificultades técnicas</h1>
+      <p class="sub">estamos arreglando un detallito,<br>volvemos enseguida <span class="t-rosa">♡</span></p>
+      <div class="caja" id="caja"></div>
+      <div class="indet"><i></i></div>
+      <div class="botones"><span class="btn si">[ esperar ♡ ]</span><span class="btn">[ soplarle al cartucho ]</span></div>
+    </div>
+  </section>
+
+<script src="config-geek.js"></script>
+<script src="iconos.js"></script>
+<script src="comun.js"></script>
+<script>
+(function () {
+  "use strict";
+  var CFG = window.ESTUDIO_GEEK, UI = window.EstudioUI;
+  UI.fondo(document.getElementById("wallpaper"));
+  UI.barraEstado({ estado: "reconectando", vivo: false });
+
+  // Pasos que se van "intentando" en bucle: el último siempre va en curso.
+  var pasos = CFG.pasosDificultades || ["reiniciando cables"], caja = document.getElementById("caja");
+  var frames = ["  ", ". ", "..", " ."], f = 0, n = 0, hechos = [];
+  function renglon(t, hecho) {
+    var pts = " " + ".".repeat(Math.max(3, 30 - t.length)) + " ";
+    return '<div class="linea"><span class="t-dim">&gt;</span> ' + UI.esc(t) + '<span class="t-dim">' + pts + "</span>" +
+      (hecho ? '<span class="t-ok">[ok]</span>' : '<span class="t-oro">[<span class="spin">  </span>]</span>') + "</div>";
+  }
+  function pinta() {
+    var html = hechos.slice(-3).map(function (t) { return renglon(t, true); }).join("");
+    caja.innerHTML = html + renglon(pasos[n % pasos.length], false);
+  }
+  pinta();
+  setInterval(function () { f++; var s = caja.querySelector(".spin"); if (s) s.textContent = frames[f % 4]; }, 300);
+  setInterval(function () { hechos.push(pasos[n % pasos.length]); n++; pinta(); }, 3500);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Pixela · SONIDERA — Luces de antro + confeti</title>
+<!--
+  Luces de antro y confeti de la escena SONIDERA, 1920x1080 con fondo transparente. La escena la crea al entrar
+  (saludo de confeti) y la quita al salir. Ajustes en window.SONIDERA_LUCES.
+-->
+<style>
+  html,body{margin:0;padding:0;width:1920px;height:1080px;overflow:hidden;background:transparent}
+  *{box-sizing:border-box}
+
+  /* ---------- BAÑO DE COLOR (wash) ---------- */
+  /* Tinta toda la escena muy suave y va cambiando de color, lento. */
+  .wash{position:absolute;inset:0;opacity:.14;mix-blend-mode:screen;
+        background:radial-gradient(ellipse at 50% 35%, #ff4fd8 0%, transparent 65%);
+        animation:wash 12s ease-in-out infinite alternate}
+  @keyframes wash{
+    0%{background:radial-gradient(ellipse at 30% 30%, #ff4fd8 0%, transparent 65%)}
+    33%{background:radial-gradient(ellipse at 70% 30%, #7a5cff 0%, transparent 65%)}
+    66%{background:radial-gradient(ellipse at 50% 40%, #00d5ff 0%, transparent 65%)}
+    100%{background:radial-gradient(ellipse at 40% 30%, #ffb300 0%, transparent 65%)}
+  }
+
+  /* ---------- HACES / SPOTLIGHTS DESDE EL TECHO ---------- */
+  .beam{position:absolute;top:-120px;width:340px;height:1250px;transform-origin:50% 0;
+        clip-path:polygon(42% 0,58% 0,100% 100%,0 100%);
+        filter:blur(18px);opacity:.38;mix-blend-mode:screen}
+  .beam.b1{left:120px;background:linear-gradient(to bottom,#ff4fd8,transparent 85%);animation:sway1 7s ease-in-out infinite alternate}
+  .beam.b2{left:520px;background:linear-gradient(to bottom,#00d5ff,transparent 85%);animation:sway2 9s ease-in-out infinite alternate}
+  .beam.b3{left:920px;background:linear-gradient(to bottom,#ffe14d,transparent 85%);animation:sway1 8s ease-in-out infinite alternate-reverse}
+  .beam.b4{left:1320px;background:linear-gradient(to bottom,#7a5cff,transparent 85%);animation:sway2 10s ease-in-out infinite alternate-reverse}
+  .beam.b5{left:1620px;background:linear-gradient(to bottom,#3dff8f,transparent 85%);animation:sway1 6.5s ease-in-out infinite alternate}
+  @keyframes sway1{from{transform:rotate(-17deg)}to{transform:rotate(15deg)}}
+  @keyframes sway2{from{transform:rotate(16deg)}to{transform:rotate(-18deg)}}
+
+  /* Cabezas de luz arriba (el puntito de donde sale cada haz) */
+  .head{position:absolute;top:18px;width:26px;height:26px;border-radius:50%;
+        box-shadow:0 0 42px 18px currentColor;background:#fff}
+  .head.h1{left:277px;color:#ff4fd8}.head.h2{left:677px;color:#00d5ff}
+  .head.h3{left:1077px;color:#ffe14d}.head.h4{left:1477px;color:#7a5cff}
+  .head.h5{left:1777px;color:#3dff8f}
+
+  /* ---------- PUNTOS DE DISCO EN EL PISO ---------- */
+  .dots{position:absolute;left:0;right:0;bottom:0;height:300px;opacity:.20;mix-blend-mode:screen;
+        background-image:radial-gradient(circle,#fff 0 7px,transparent 8px),
+                         radial-gradient(circle,#ff4fd8 0 6px,transparent 7px),
+                         radial-gradient(circle,#00d5ff 0 6px,transparent 7px);
+        background-size:180px 90px,240px 120px,300px 140px;
+        animation:dots 5s linear infinite}
+  @keyframes dots{from{background-position:0 0,60px 30px,120px 10px}to{background-position:180px 0,300px 30px,420px 10px}}
+
+  /* Pulso suave al ritmo de la cama (~104 BPM = 0.577s/golpe; usamos x2 para no marear) */
+  .pulse{position:absolute;inset:0;opacity:.05;background:#fff;animation:pulse 1.15s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:0}50%{opacity:.06}}
+
+  /* Atenuar el centro-abajo, donde va Pixela, para no lavarle la cara */
+  .protect{position:absolute;inset:0;background:radial-gradient(ellipse 520px 620px at 50% 78%, transparent 0%, transparent 100%)}
+
+  canvas#confetti{position:absolute;inset:0;width:1920px;height:1080px}
+</style>
+</head>
+<body>
+  <div class="wash"></div>
+  <div class="beam b1"></div><div class="beam b2"></div><div class="beam b3"></div>
+  <div class="beam b4"></div><div class="beam b5"></div>
+  <div class="head h1"></div><div class="head h2"></div><div class="head h3"></div>
+  <div class="head h4"></div><div class="head h5"></div>
+  <div class="dots"></div>
+  <div class="pulse"></div>
+  <canvas id="confetti" width="1920" height="1080"></canvas>
+
+<script>
+window.SONIDERA_LUCES = {
+  confettiAlEntrar: true,     // burst grande al activar la escena
+  confettiCadaSeg: 20,        // burst chico periódico (0 = nunca)
+  confettiCantidad: 90
+};
+(function(){
+  "use strict";
+  var CFG = window.SONIDERA_LUCES;
+  var cv = document.getElementById("confetti"), ctx = cv.getContext("2d");
+  var COLORS = ["#ff4fd8","#7a5cff","#00d5ff","#ffe14d","#3dff8f","#ffffff","#ff8a3d"];
+  var parts = [], raf = null;
+
+  function burst(n, spread){
+    for(var i=0;i<n;i++){
+      var cx = 480 + Math.random()*960;
+      parts.push({
+        x:cx, y:-20-Math.random()*160,
+        vx:(Math.random()-0.5)*(spread||3), vy:2.2+Math.random()*3.4,
+        w:7+Math.random()*8, h:4+Math.random()*6,
+        r:Math.random()*Math.PI, vr:(Math.random()-0.5)*0.25,
+        c:COLORS[(Math.random()*COLORS.length)|0], life:1
+      });
+    }
+    if(!raf) tick();
+  }
+  function tick(){
+    ctx.clearRect(0,0,1920,1080);
+    parts = parts.filter(function(p){ return p.y < 1120 && p.life > 0; });
+    parts.forEach(function(p){
+      p.x+=p.vx; p.y+=p.vy; p.vy+=0.015; p.vx+=Math.sin(p.y*0.02)*0.03; p.r+=p.vr;
+      ctx.save(); ctx.translate(p.x,p.y); ctx.rotate(p.r); ctx.fillStyle=p.c;
+      ctx.globalAlpha=0.92; ctx.fillRect(-p.w/2,-p.h/2,p.w,p.h); ctx.restore();
+    });
+    raf = parts.length ? requestAnimationFrame(tick) : (ctx.clearRect(0,0,1920,1080), null);
+  }
+  if(CFG.confettiAlEntrar){ setTimeout(function(){burst(CFG.confettiCantidad*2,5);},350); setTimeout(function(){burst(CFG.confettiCantidad,4);},1100); }
+  if(CFG.confettiCadaSeg>0){ setInterval(function(){burst(CFG.confettiCantidad,3);}, CFG.confettiCadaSeg*1000); }
+  // Disparo manual: window.disparaConfeti()
+  window.disparaConfeti = function(){ burst(160,5); };
+})();
+</script>
+</body>
+</html>

@@ -1,10 +1,19 @@
-# Nombre lógico (el que usan las recetas) → nombre real de la escena.
-# Verificar contra la colección de escenas de OBS antes del primer stream.
+# Nombre lógico (el que usan las recetas) → nombre real de la escena, igual que en escenas/escenario.yaml
+# (`vtshow validar` revisa que cada uno exista).
 escenas:
   EN_VIVO: "EN VIVO"
   CANTO: "CANTO"
-  ESPERA: "YA CASI ESTAMOS EN VIVO"
-  DESPEDIDA: "DESPEDIDA"
+  ESPERA: "YA COMENZAMOS"
+  DESPEDIDA: "GRACIAS"
   SONIDERA: "SONIDERA"
   BRB: "BRB"
-  DIFICULTADES: "DIFICULTADES TÉCNICAS"
+  DIFICULTADES: "DIFICULTADES TECNICAS"
+  REACCION: "REACCION"
+  GAMER: "MODO GAMER"
+  FUNDADORES: "FUNDADORES"
+  MODERADORES: "MODERADORES"
+  PRESENTACION_1: "PRESENTACION-1"
+  PRESENTACION_2: "PRESENTACION-2"
+  PRESENTACION_3: "PRESENTACION-3"
+  PRESENTACION_4: "PRESENTACION-4"
+  PRESENTACION_5: "PRESENTACION-5"
