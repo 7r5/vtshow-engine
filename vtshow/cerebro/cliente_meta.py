@@ -34,7 +34,7 @@ import httpx
 
 from ..personajes.paquete import RAZONAMIENTOS_META
 from .esquema import anulables_con_anyof
-from .respuesta import Respuesta, campos_de_uso, error_de_http, limpiar
+from .respuesta import Respuesta, campos_de_uso, conteos_de_uso, error_de_http, limpiar
 from .secretos import Llave, ocultar
 
 BASE = "https://api.meta.ai/v1"
@@ -99,10 +99,17 @@ class ClienteMeta:
         if not isinstance(cuerpo, dict):
             return Respuesta("json_invalido", http_estado=estado_http, detalle="respuesta_no_es_objeto")
         uso = cuerpo.get("usage") or {}
+        conteos = conteos_de_uso(uso)
         base = dict(http_estado=estado_http, entrada=int(uso.get("prompt_tokens") or 0),
                     cacheados=int((uso.get("prompt_tokens_details") or {}).get("cached_tokens") or 0),
-                    salida=int(uso.get("completion_tokens") or 0), extra={"campos_de_uso": campos_de_uso(uso)})
+                    salida=int(uso.get("completion_tokens") or 0),
+                    extra={"campos_de_uso": campos_de_uso(uso), "conteos_de_uso": conteos})
         base["cacheados"] = min(base["cacheados"], base["entrada"])
+        # El razonamiento se cobra como salida. Si Meta lo cuenta aparte de `completion_tokens` (el total supera
+        # entrada + salida justo por esos tokens), se suma; si ya viene dentro, no se toca: nunca se cuenta doble.
+        razonado = conteos.get("reasoning_tokens", 0)
+        if razonado and conteos.get("total_tokens", 0) - base["entrada"] - base["salida"] >= razonado:
+            base["salida"] += razonado
         elecciones = cuerpo.get("choices")
         if not (isinstance(elecciones, list) and elecciones and isinstance(elecciones[0], dict)):
             return Respuesta("json_invalido", detalle="sin_choices", **base)

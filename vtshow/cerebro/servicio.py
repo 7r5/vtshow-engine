@@ -170,6 +170,14 @@ def probar(*, datos: Path, personajes_dir: Path, slug: str, completo: bool = Fal
             salida(f"  acción: {r.datos.get('accion')}; texto: {ocultar(str(r.datos.get('texto')), llave)}")
             if n == 1:      # lo que no se pudo verificar sin la key real: que estos nombres sean los que se esperan
                 salida(f"  campos de uso que devolvió la API: {', '.join(r.extra.get('campos_de_uso') or ['(ninguno)'])}")
+                conteos = r.extra.get("conteos_de_uso") or {}
+                if conteos:
+                    salida("  conteos de la API: " + ", ".join(f"{k} {v}" for k, v in conteos.items()))
+                if "reasoning_tokens" in conteos and "total_tokens" in conteos:
+                    aparte = conteos["total_tokens"] - conteos.get("prompt_tokens", 0) - conteos.get("completion_tokens", 0)
+                    salida("  razonamiento: " + ("viene aparte de completion_tokens y se suma a la salida"
+                                                 if aparte >= conteos["reasoning_tokens"] > 0
+                                                 else "ya viene dentro de completion_tokens (no se cuenta doble)"))
         else:
             salida(f"✗ {resumen}; {ocultar(r.detalle or '', llave)}")
             codigo = 1

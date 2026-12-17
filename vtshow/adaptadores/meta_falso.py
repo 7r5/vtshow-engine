@@ -7,8 +7,8 @@ en lugar de `max_completion_tokens`, con `reasoning_effort` ausente o «none», 
 esquema que no cumpla su modo estricto, responde 400 como el de verdad.
 
 Lo que NO prueba es que Meta se comporte así hoy: eso solo lo confirma `vtshow cerebro probar --perfil ember` con la
-key real. Lo que dejé sin poder comprobar (si `completion_tokens` incluye el razonamiento, el `finish_reason` de un
-rechazo) está en `docs/decisiones.md`.
+key real, y la primera prueba real (2026-12-17) ya confirmó la forma de `usage`, la caché y el esquema con anyOf.
+Lo que sigue sin comprobar (el `finish_reason` de un rechazo) está en `docs/decisiones.md`.
 """
 from __future__ import annotations
 
@@ -34,6 +34,8 @@ NO_SOPORTADOS = ("stop", "n", "logit_bias", "prediction", "modalities", "audio",
 class MetaFalso(OpenAIFalso):
     llave_valida: str = LLAVE_DE_PRUEBA
     modelos: tuple[str, ...] = ("muse-ember-1.1", "muse-ember-1.0")
+    razonamiento_tokens: int = 0         # tokens de razonamiento que «gasta» cada llamada
+    razonamiento_aparte: bool = False    # False: dentro de completion_tokens (lo que se vio con la key real)
 
     # ── el cliente ────────────────────────────────────────────────
 
@@ -121,6 +123,7 @@ class MetaFalso(OpenAIFalso):
         cacheados = (t_fijo // 128) * 128 if huella in self._fijos_vistos and t_fijo >= 1024 else 0
         self._fijos_vistos.add(huella)
         t_salida = len(salida) // 4 + 12
+        razon_dentro = 0 if self.razonamiento_aparte else self.razonamiento_tokens
         mensaje: dict = {"role": "assistant", "content": salida}
         fin = "stop"
         if falla == "refusal":
@@ -133,7 +136,8 @@ class MetaFalso(OpenAIFalso):
             fin = "content_filter"
         cuerpo = {"id": f"chatcmpl-{len(self.peticiones)}", "object": "chat.completion", "model": c["model"],
                   "choices": [{"index": 0, "message": mensaje, "finish_reason": fin}],
-                  "usage": {"prompt_tokens": t_total, "completion_tokens": t_salida,
-                            "total_tokens": t_total + t_salida,
-                            "prompt_tokens_details": {"cached_tokens": cacheados}}}
+                  "usage": {"prompt_tokens": t_total, "completion_tokens": t_salida + razon_dentro,
+                            "total_tokens": t_total + t_salida + self.razonamiento_tokens,
+                            "prompt_tokens_details": {"cached_tokens": cacheados},
+                            "completion_tokens_details": {"reasoning_tokens": self.razonamiento_tokens}}}
         return httpx.Response(200, json=cuerpo)
