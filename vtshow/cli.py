@@ -40,6 +40,17 @@ from pathlib import Path
 from .errores import ErrorVtshow
 
 
+def _consola_utf8() -> None:
+    """La salida va en UTF-8 siempre. En Windows la consola (y la redirección a un log) suele venir en
+    cp1252, y el primer ✓/✗ de cualquier comando reventaba con UnicodeEncodeError si nadie ponía
+    PYTHONUTF8=1 a mano. Si el flujo no se puede reconfigurar (una captura de pruebas), se deja como está."""
+    for flujo in (sys.stdout, sys.stderr):
+        try:
+            flujo.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, OSError, ValueError):
+            pass
+
+
 def _datos(args) -> Path:
     return Path(args.datos or os.environ.get("VTSHOW_DATOS", "datos"))
 
@@ -258,30 +269,38 @@ def cmd_restaurar(args) -> int:
 
 def cmd_simular(args) -> int:
     from .nucleo.app import Nucleo
-    from .reloj import HORA, RelojFalso
-    from .simulacion import Escenario, Simulacion
+    from .reloj import RelojFalso
     with tempfile.TemporaryDirectory() as tmp:
         reloj = RelojFalso()
         n = Nucleo(datos=Path(tmp), personajes_dir=_personajes(args), reloj=reloj)
-        n.alta_personaje(args.slug)
-        voz = None
-        if args.voz == "local":     # cada línea pasa por la capa de voz (voz de pruebas, filtros y caché), sin bocina
-            from .adaptadores.voz import ReproductorFalso, VozReal
-            from .voz.proveedores import Murmullo
-            from .voz.servicio import ServicioVoz
-            voz = VozReal(ServicioVoz(Murmullo(), Path(tmp) / "voz", reloj=reloj, motivo="simulación"),
-                          ReproductorFalso(reloj), reloj)
-        inicio = time.time()
-        reporte = Simulacion(n, args.slug, Escenario(semilla=args.semilla, duracion_ms=int(args.horas * HORA),
-                                                     cerebro=args.cerebro,
-                                                     saludos_sonidero=2 if voz else 0), voz=voz).correr()
-        print(json.dumps(reporte.metricas, indent=2, ensure_ascii=False, default=str))
-        print(f"\n{args.horas} h simuladas en {time.time() - inicio:.1f} s")
-        if reporte.problemas:
-            print("✗ problemas:\n  - " + "\n  - ".join(reporte.problemas))
-            return 1
-        print("✓ sin problemas")
-        return 0
+        try:
+            return _simular(args, n, tmp, reloj)
+        finally:
+            n.cerrar()          # en Windows una base abierta no se puede borrar (WinError 32)
+
+
+def _simular(args, n, tmp: str, reloj) -> int:
+    from .reloj import HORA
+    from .simulacion import Escenario, Simulacion
+    n.alta_personaje(args.slug)
+    voz = None
+    if args.voz == "local":     # cada línea pasa por la capa de voz (voz de pruebas, filtros y caché), sin bocina
+        from .adaptadores.voz import ReproductorFalso, VozReal
+        from .voz.proveedores import Murmullo
+        from .voz.servicio import ServicioVoz
+        voz = VozReal(ServicioVoz(Murmullo(), Path(tmp) / "voz", reloj=reloj, motivo="simulación"),
+                      ReproductorFalso(reloj), reloj)
+    inicio = time.time()
+    reporte = Simulacion(n, args.slug, Escenario(semilla=args.semilla, duracion_ms=int(args.horas * HORA),
+                                                 cerebro=args.cerebro,
+                                                 saludos_sonidero=2 if voz else 0), voz=voz).correr()
+    print(json.dumps(reporte.metricas, indent=2, ensure_ascii=False, default=str))
+    print(f"\n{args.horas} h simuladas en {time.time() - inicio:.1f} s")
+    if reporte.problemas:
+        print("✗ problemas:\n  - " + "\n  - ".join(reporte.problemas))
+        return 1
+    print("✓ sin problemas")
+    return 0
 
 
 _ENCABEZADO_MANIFIESTO = """\
@@ -386,6 +405,7 @@ def cmd_cerebro(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    _consola_utf8()
     ap = argparse.ArgumentParser(prog="vtshow", description="Motor de shows en vivo para VTubers de IA")
     ap.add_argument("--datos", help="carpeta de datos (por defecto $VTSHOW_DATOS o ./datos)")
     ap.add_argument("--personajes", help="carpeta de paquetes (por defecto $VTSHOW_PERSONAJES o ./personajes)")

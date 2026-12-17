@@ -73,6 +73,14 @@ class Nucleo:
         self.anfitrion.registrar_personaje(slug, f"personajes/{slug}/", paquete.personaje.zona_horaria)
         return self._cargar(slug)
 
+    def cerrar(self) -> None:
+        """Cierra todas las bases (personajes y anfitrión). Hace falta antes de borrar la carpeta de
+        datos: en Windows un archivo abierto no se puede borrar, y el Núcleo efímero de
+        `cocina probar`/`simular` terminaba con WinError 32 y RC=1 aunque todo hubiera salido bien."""
+        for p in self.personajes.values():
+            p.db.cerrar()
+        self.anfitrion.db.cerrar()
+
     def personaje(self, slug: str) -> NucleoPersonaje:
         p = self.personajes.get(slug)
         if p is None:
