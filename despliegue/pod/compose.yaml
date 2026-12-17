@@ -37,9 +37,9 @@ services:
       VTSHOW_POD_DESTINO: rtmp://mediamtx:1935/escena
       # Hilos de la PC, para el porcentaje del informe (el criterio es «≤ 25 % de la máquina»). Ajústalo a tu CPU.
       VTSHOW_POD_HILOS_MAQUINA: ${VTSHOW_POD_HILOS_MAQUINA:-16}
-      # Para sustituir la página de prueba por la del avatar (hito 3), ver docs/pod-pc.md:
-      # VTSHOW_POD_ESCENA_URL: http://127.0.0.1:8772/
-      # VTSHOW_POD_ESCENA_CMD: vtshow avatar --personaje <slug> --puerto 8772
+      # Para transmitir el show de un personaje (escenas y avatar, hito 3) no se edita este archivo: se le suma
+      # compose.escenas.yaml (ver ese archivo y docs/pod-pc.md). Aquí solo hay VTSHOW_POD_ESCENA_URL / _CMD si se
+      # quiere otra página a mano.
       # Corrige un desfase CONSTANTE de audio medido (+ atrasa el audio, − lo adelanta). Por defecto 0: se calibra
       # en la PC con una medición corta (docs/pod-pc.md, «Calibrar») y se pone en despliegue/pod/.env.
       VTSHOW_POD_AUDIO_RETARDO_MS: ${VTSHOW_POD_AUDIO_RETARDO_MS:-0}

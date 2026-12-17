@@ -70,7 +70,8 @@ def lanzar_pod(tmp_path, destino, **extra):
     env = {**os.environ, "VTSHOW_POD_DESTINO": destino, "VTSHOW_POD_EJECUCION": str(tmp_path / "run"), "VTSHOW_POD_CHROMIUM": CHROMIUM,
            "VTSHOW_POD_PANTALLA": f":{90 + os.getpid() % 9}", "VTSHOW_POD_ESCENA_PUERTO": str(puerto_libre()),
            "VTSHOW_POD_ESCENA_URL": "", "VTSHOW_POD_REPOSO_S": "3", **extra}
-    env["VTSHOW_POD_ESCENA_URL"] = f"http://127.0.0.1:{env['VTSHOW_POD_ESCENA_PUERTO']}/"
+    if not extra.get("VTSHOW_POD_ESCENA_URL"):                      # la de la página de prueba del pod, salvo que se pida otra
+        env["VTSHOW_POD_ESCENA_URL"] = f"http://127.0.0.1:{env['VTSHOW_POD_ESCENA_PUERTO']}/"
     log = open(tmp_path / "pod.log", "w")
     p = subprocess.Popen([sys.executable, "-c", "import sys; from vtshow.cli import main; sys.exit(main(sys.argv[1:]))", "pod", "servir"],
                          env=env, stdout=log, stderr=subprocess.STDOUT, cwd=RAIZ)

@@ -1,0 +1,49 @@
+# vtshow · el pod de stream con las escenas web y el avatar de un personaje (hito 3).
+#
+# Se suma al compose del hito 2; no lo reemplaza:
+#
+#   docker compose -f despliegue/pod/compose.yaml -f despliegue/pod/compose.escenas.yaml up -d --build
+#
+# Variables (en despliegue/pod/.env o en el entorno):
+#   VTSHOW_PERSONAJE        el slug del personaje, p. ej. pixela.                                          (obligatoria)
+#   VTSHOW_ARTE_HOST        la carpeta `datos/arte` de esta máquina: el arte extraído del avatar y los
+#                           archivos de las escenas. NO se monta `datos/` entera (ahí van las bases, la voz
+#                           y los secretos del resto del sistema; el pod no los necesita).                (obligatoria)
+#   VTSHOW_PERSONAJES_HOST  la carpeta `personajes/` del repo del personaje. Sin ella se usa la de este repo
+#                           (la plantilla y el personaje de ejemplo `pixela`).
+#   VTSHOW_POD_ESPERA_ARRANQUE_S  segundos que el show tiene para estar listo (60 por defecto). Antes de servir, el
+#                           show verifica cada archivo del arte contra su SHA-256: con mucho arte en una carpeta de
+#                           Windows montada en Docker Desktop puede tardar. Si el pod sale con «escena no quedó listo
+#                           en 60 s», súbelo (p. ej. 180).
+#   VTSHOW_POD_ESCENA_URL   la página que se transmite. Por defecto el show con la marca de desfase (un destello y
+#                           un pitido cada 2 s) que pide `vtshow pod medir`. Para ver el show sin la marca, ponla
+#                           sin «?medir=1»: http://127.0.0.1:8773/
+#
+# Todo entra en SOLO LECTURA y las rutas tienen que existir: si no, Docker no arranca el pod, en vez de crear
+# una carpeta vacía en su lugar y dejar que transmita una escena a medias. El pod verifica además cada archivo
+# contra su manifiesto (SHA-256) y, si falta o cambió uno, no sale al aire y dice cuál.
+#
+# El show se sirve dentro del pod (127.0.0.1:8773) y el avatar también (127.0.0.1:8772): no se publica ningún
+# puerto. Para cambiar de escena (p. ej. para medir con el avatar en pantalla):
+#   docker compose -f despliegue/pod/compose.yaml -f despliegue/pod/compose.escenas.yaml exec pod vtshow escenas ir "EN VIVO"
+services:
+  pod:
+    environment:
+      VTSHOW_PERSONAJES: /app/personajes
+      VTSHOW_DATOS: /datos
+      VTSHOW_POD_ESCENA_CMD: vtshow escenas servir --personaje ${VTSHOW_PERSONAJE:?define VTSHOW_PERSONAJE (el slug del personaje) en despliegue/pod/.env}
+      VTSHOW_POD_ESCENA_URL: ${VTSHOW_POD_ESCENA_URL:-http://127.0.0.1:8773/?medir=1}
+      VTSHOW_POD_ESPERA_ARRANQUE_S: ${VTSHOW_POD_ESPERA_ARRANQUE_S:-60}
+    volumes:
+      - type: bind
+        source: ${VTSHOW_PERSONAJES_HOST:-../../personajes}
+        target: /app/personajes
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${VTSHOW_ARTE_HOST:?define VTSHOW_ARTE_HOST (la carpeta datos/arte de esta máquina) en despliegue/pod/.env}
+        target: /datos/arte
+        read_only: true
+        bind:
+          create_host_path: false
