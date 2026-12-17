@@ -22,8 +22,8 @@ jobs:
         with:
           node-version: 22
       - run: playwright install --with-deps chromium
-      - name: Motor del avatar (Node)
-        run: node --test pruebas/avatar/*.test.mjs
+      - name: Motores del avatar y de las escenas (Node)
+        run: node --test pruebas/avatar/*.test.mjs pruebas/escenas/*.test.mjs
       - name: Paquetes de personaje válidos
         run: |
           for p in personajes/*/; do
@@ -79,14 +79,15 @@ jobs:
       # La imagen oficial de Python desde el espejo de Google: el inicio de sesión
       # anónimo de Docker Hub falla a veces en los runners (401) y no es de vtshow.
       - run: docker build -f despliegue/Dockerfile --build-arg BASE=mirror.gcr.io/library/python:3.12-slim -t vtshow-nucleo .
-      - name: La página del avatar viaja en la imagen (package-data)
+      - name: Las páginas del avatar y de las escenas viajan en la imagen (package-data)
         run: |
           docker run --rm vtshow-nucleo python -c "
           from importlib.resources import files
-          web = files('vtshow.avatar') / 'web'
-          faltan = [n for n in ('index.html', 'avatar.js', 'motor.js', 'estilo.css') if not (web / n).is_file()]
-          assert not faltan, faltan
-          print('avatar web en la imagen: ok')"
+          for paquete, paginas in (('vtshow.avatar', ('index.html', 'avatar.js', 'motor.js', 'estilo.css')),
+                                   ('vtshow.escenas', ('escenario.html', 'escenario.js', 'motor.js', 'estilo.css'))):
+              faltan = [n for n in paginas if not (files(paquete) / 'web' / n).is_file()]
+              assert not faltan, (paquete, faltan)
+          print('avatar y escenas web en la imagen: ok')"
       - name: Salud del contenedor
         run: |
           mkdir -p tmp-datos && chmod 777 tmp-datos

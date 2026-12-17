@@ -16,6 +16,9 @@
     vtshow arte extraer <modelo.pngRemix> --personaje <slug>
     vtshow arte verificar --personaje <slug>
     vtshow avatar --personaje <slug> [--puerto 8772]
+    vtshow escenas servir --personaje <slug> [--puerto 8773] [--puerto-avatar 8772] [--sin-avatar]
+    vtshow escenas traer --personaje <slug> --desde <carpeta> [--registrar]
+    vtshow escenas verificar --personaje <slug>
     vtshow memoria importar <MEMORIA-STREAMS.md> --personaje <slug> [--revisar]
     vtshow cerebro --api http://nucleo:8770 --personaje <slug>
     vtshow cerebro llave [--proveedor meta]
@@ -147,6 +150,88 @@ def cmd_avatar(args) -> int:
         return 1
     print(f"avatar de «{paquete.slug}» en http://{args.host}:{args.puerto}/  ({len(paquete.avatar.estados)} estados)")
     uvicorn.run(app, host=args.host, port=args.puerto, log_level="info")
+    return 0
+
+
+def _en_un_hilo(app, host: str, puerto: int):
+    """Un segundo servidor en el mismo proceso: el pod solo lanza y vigila un programa."""
+    import threading
+    import uvicorn
+    servidor = uvicorn.Server(uvicorn.Config(app, host=host, port=puerto, log_level="warning"))
+    hilo = threading.Thread(target=servidor.run, daemon=True)
+    hilo.start()
+    for _ in range(100):
+        if servidor.started:
+            return servidor
+        if not hilo.is_alive():
+            break
+        time.sleep(0.05)
+    raise RuntimeError(f"no se pudo abrir el puerto {puerto}")
+
+
+def cmd_escenas_servir(args) -> int:
+    import uvicorn
+    from .avatar.servidor import ArteIncompleto, desde_paquete as avatar_desde_paquete
+    from .escenas.config import EscenasIncompletas
+    from .escenas.servidor import desde_paquete
+    from .personajes import cargar
+    paquete = cargar(_personajes(args) / args.personaje)
+    datos = _datos(args)
+    url_avatar = None if args.sin_avatar else f"http://{args.host}:{args.puerto_avatar}/"
+    try:
+        app = desde_paquete(paquete, datos, avatar_url=url_avatar)
+        avatar = None if args.sin_avatar else avatar_desde_paquete(paquete, datos,
+                                                                    audio=Path(args.audio) if args.audio else None)
+    except (EscenasIncompletas, ArteIncompleto) as e:
+        print("✗ no se puede salir al aire con escenas o avatar a medias:\n  - " + "\n  - ".join(e.problemas))
+        return 1
+    if avatar is not None:
+        _en_un_hilo(avatar, args.host, args.puerto_avatar)
+        print(f"avatar en {url_avatar}")
+    print(f"escenas de «{paquete.slug}» en http://{args.host}:{args.puerto}/")
+    uvicorn.run(app, host=args.host, port=args.puerto, log_level="info")
+    return 0
+
+
+def _montaje(args):
+    from .escenas import config
+    paquete = _personajes(args) / args.personaje
+    try:
+        return config, paquete, config.cargar(paquete)
+    except config.EscenasIncompletas as e:
+        print("✗ " + "\n✗ ".join(e.problemas))
+        raise SystemExit(2)
+
+
+def cmd_escenas_traer(args) -> int:
+    config, paquete, montaje = _montaje(args)
+    desde = Path(args.desde)
+    if not desde.is_dir():
+        print(f"no existe la carpeta {desde}")
+        return 2
+    if args.registrar:
+        try:
+            cambiados = config.registrar(paquete, desde)
+        except config.EscenasIncompletas as e:
+            print("✗ " + "\n✗ ".join(e.problemas))
+            return 1
+        print(f"manifiesto actualizado: {len(cambiados)} archivo(s) cambiaron" + "".join(f"\n  - {a}" for a in cambiados))
+        montaje = config.cargar(paquete)
+    problemas = config.traer(montaje, desde, _datos(args))
+    if problemas:
+        print("✗ " + "\n✗ ".join(problemas))
+        return 1
+    print(f"✓ {len(montaje.manifiesto.archivos)} archivos en {montaje.carpeta_arte(_datos(args))}")
+    return 0
+
+
+def cmd_escenas_verificar(args) -> int:
+    config, _, montaje = _montaje(args)
+    problemas = config.revisar_arte(montaje, _datos(args))
+    if problemas:
+        print("✗ " + "\n✗ ".join(problemas))
+        return 1
+    print(f"✓ {len(montaje.manifiesto.archivos)} archivos coinciden con el manifiesto")
     return 0
 
 
@@ -433,6 +518,25 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--puerto", type=int, default=8772)
     s.add_argument("--audio", help="carpeta de las canciones (por defecto datos/personajes/<slug>)")
     s.set_defaults(f=cmd_avatar)
+
+    esc = sub.add_parser("escenas", help="las escenas web (lo que antes eran las de OBS)").add_subparsers(
+        dest="sub", required=True)
+    s = esc.add_parser("servir", help="sirve las escenas y el avatar para el navegador del stream")
+    s.add_argument("--personaje", required=True)
+    s.add_argument("--host", default="127.0.0.1", help="solo esta máquina: las páginas no tienen tokens")
+    s.add_argument("--puerto", type=int, default=8773)
+    s.add_argument("--puerto-avatar", type=int, default=8772)
+    s.add_argument("--sin-avatar", action="store_true", help="solo las escenas")
+    s.add_argument("--audio", help="carpeta de las canciones (por defecto datos/personajes/<slug>)")
+    s.set_defaults(f=cmd_escenas_servir)
+    s = esc.add_parser("traer", help="copia a datos/ los archivos del manifiesto desde una carpeta (solo la lee)")
+    s.add_argument("--personaje", required=True)
+    s.add_argument("--desde", required=True, help="la carpeta de origen, p. ej. la de los archivos de OBS")
+    s.add_argument("--registrar", action="store_true", help="un archivo cambió a propósito: vuelve a calcular su SHA-256")
+    s.set_defaults(f=cmd_escenas_traer)
+    s = esc.add_parser("verificar", help="revisa que datos/ coincida con el manifiesto de las escenas")
+    s.add_argument("--personaje", required=True)
+    s.set_defaults(f=cmd_escenas_verificar)
     coc = sub.add_parser("cocina", help="la cocina de canciones en la PC").add_subparsers(dest="sub", required=True)
     s = coc.add_parser("servir", help="toma trabajos de la API y los cocina, uno a la vez")
     s.add_argument("--config", required=True, help="cocina-pc.yaml (ver despliegue/cocina-pc.ejemplo.yaml)")
