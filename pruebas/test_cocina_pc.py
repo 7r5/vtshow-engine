@@ -7,7 +7,8 @@ import time
 import psutil
 import pytest
 
-from vtshow.cocina.pc import Candado, ConfigPC, Diario, DiarioDanado, Proceso, Pulso, cocinas_vivas, leer_cola, ultimo_json
+from vtshow.cocina.pc import (Candado, ConfigPC, Diario, DiarioDanado, Proceso, Pulso, cocinas_vivas, leer_cola, sondear,
+                              ultima_actividad, ultimo_json)
 
 from cocina_comun import AQUI, OtroConElCandado, config, esperar
 
@@ -160,3 +161,109 @@ def test_la_configuracion_se_lee_de_un_yaml_y_rechaza_lo_que_no_conoce(tmp_path)
         with pytest.raises(Exception):
             ConfigPC.desde_yaml(ruta)
     config(tmp_path)    # y la de las pruebas es válida
+
+
+# ── lo que NO se puede mirar (una cocina lanzada por SSH como administrador, en otra sesión) ──────────
+
+class ProcesoCiego:
+    """Un proceso de otro nivel de permisos: se ve que existe y cómo se llama, no su línea de comando."""
+
+    def __init__(self, pid, nombre):
+        self.pid, self.info = pid, {"pid": pid, "name": nombre}
+
+    def cmdline(self):
+        raise psutil.AccessDenied(self.pid)
+
+    def status(self):
+        return psutil.STATUS_RUNNING
+
+
+class ProcesoQueMurio(ProcesoCiego):
+    def cmdline(self):
+        raise psutil.NoSuchProcess(self.pid)
+
+
+def solo_estos(monkeypatch, *procesos):
+    monkeypatch.setattr(psutil, "process_iter", lambda attrs=None, ad_value=None: iter(procesos))
+
+
+def procesos_ciegos_en(monkeypatch, *nombres):
+    """Solo se ven procesos de otro nivel de permisos (como una cocina por SSH como administrador)."""
+    solo_estos(monkeypatch, *[ProcesoCiego(900_000 + i, n) for i, n in enumerate(nombres)])
+
+
+def archivo_de_hace(carpeta, segundos):
+    carpeta.mkdir(parents=True, exist_ok=True)
+    f = carpeta / "parte.wav"
+    f.write_bytes(b"x")
+    t = time.time() - segundos
+    os.utime(f, (t, t))
+    return f
+
+
+def test_un_python_que_no_se_puede_mirar_con_la_carpeta_de_trabajo_moviendose_cuenta_como_cocina(tmp_path, monkeypatch):
+    archivo_de_hace(tmp_path / "trabajo", 30)
+    solo_estos(monkeypatch, ProcesoCiego(4242, "python.exe"))
+    s = sondear(["cocina_completa.py"], carpetas=[tmp_path / "trabajo"], ventana_s=900)
+    assert s.vivas == [] and [pid for pid, _ in s.ciegos] == [4242]
+    assert s.sospechosa and s.ocupada
+    assert 25 < s.ajena_hace_s < 40
+    [(pid, texto)] = cocinas_vivas(["cocina_completa.py"], carpetas=[tmp_path / "trabajo"], ventana_s=900)
+    assert pid == 4242 and "no puedo mirar" in texto and "otra sesión" in texto
+
+
+def test_un_python_ciego_con_la_carpeta_quieta_no_bloquea_pero_se_dice(tmp_path, monkeypatch):
+    archivo_de_hace(tmp_path / "trabajo", 1000)
+    solo_estos(monkeypatch, ProcesoCiego(4242, "python.exe"))
+    s = sondear(["cocina_completa.py"], carpetas=[tmp_path / "trabajo"], ventana_s=900)
+    assert not s.ocupada and len(s.ciegos) == 1, "un python administrador cualquiera no frena la cocina para siempre"
+    archivo_de_hace(tmp_path / "trabajo", 899)
+    assert sondear(["x"], carpetas=[tmp_path / "trabajo"], ventana_s=900).ocupada, "dentro del plazo sí"
+    archivo_de_hace(tmp_path / "trabajo", 901)
+    assert not sondear(["x"], carpetas=[tmp_path / "trabajo"], ventana_s=900).ocupada, "pasado el plazo ya no"
+
+
+def test_lo_que_no_es_un_interprete_o_no_se_ve_no_es_sospechoso(tmp_path, monkeypatch):
+    archivo_de_hace(tmp_path / "trabajo", 5)
+    for nombre in ("svchost.exe", "explorer.exe", "ffmpeg.exe"):
+        solo_estos(monkeypatch, ProcesoCiego(7, nombre))
+        assert not sondear(["x"], carpetas=[tmp_path / "trabajo"], ventana_s=900).ocupada, nombre
+    solo_estos(monkeypatch, ProcesoQueMurio(8, "python.exe"))
+    s = sondear(["x"], carpetas=[tmp_path / "trabajo"], ventana_s=900)
+    assert s.ciegos == [] and not s.ocupada, "un proceso que murió a mitad del recorrido no es «ciego»"
+    for nombre in ("python3.13", "Python.exe", "pythonw.exe", "py.exe"):
+        solo_estos(monkeypatch, ProcesoCiego(9, nombre))
+        assert sondear(["x"], carpetas=[tmp_path / "trabajo"], ventana_s=900).ocupada, nombre
+
+
+def test_lo_que_se_movio_antes_de_que_esta_instancia_terminara_lo_suyo_no_es_ajeno(tmp_path, monkeypatch):
+    archivo_de_hace(tmp_path / "trabajo", 30)
+    solo_estos(monkeypatch, ProcesoCiego(4242, "python.exe"))
+    assert not sondear(["x"], carpetas=[tmp_path / "trabajo"], ventana_s=900, desde=time.time() - 10).ocupada
+    assert sondear(["x"], carpetas=[tmp_path / "trabajo"], ventana_s=900, desde=time.time() - 100).ocupada
+    # un margen de 2 s para la diferencia entre el reloj y la hora de los archivos:
+    assert not sondear(["x"], carpetas=[tmp_path / "trabajo"], ventana_s=900, desde=time.time() - 31).ocupada
+    assert sondear(["x"], carpetas=[tmp_path / "trabajo"], ventana_s=900, desde=time.time() - 40).ocupada
+
+
+def test_sin_procesos_ciegos_la_actividad_de_la_carpeta_no_importa(tmp_path, monkeypatch):
+    archivo_de_hace(tmp_path / "trabajo", 1)
+    solo_estos(monkeypatch)
+    s = sondear(["x"], carpetas=[tmp_path / "trabajo"], ventana_s=900)
+    assert s.ajena_hace_s is not None and not s.sospechosa and not s.ocupada, "alguien copiando archivos no es una cocina"
+
+
+def test_ultima_actividad_es_el_archivo_mas_reciente_y_cero_si_no_hay(tmp_path):
+    assert ultima_actividad([tmp_path / "no-existe"]) == 0.0
+    archivo_de_hace(tmp_path / "a" / "b", 500)
+    archivo_de_hace(tmp_path / "c", 50)
+    assert 40 < time.time() - ultima_actividad([tmp_path / "a", tmp_path / "c"]) < 60
+
+
+def test_una_cocina_que_si_se_ve_ocupa_la_pc_aunque_la_carpeta_este_quieta(tmp_path, hijos):
+    p, _ = hijo("import time; time.sleep(60)", "cocina_completa.py", "12", "https://x")
+    hijos.append(p)
+    esperar(lambda: sondear(["cocina_completa.py"]).vivas)
+    s = sondear(["cocina_completa.py"], carpetas=[tmp_path], ventana_s=900)
+    assert s.ocupada and not s.sospechosa and [pid for pid, _ in s.lista()] == [p.pid]
+    assert not sondear(["producir_pc.py"], carpetas=[tmp_path], ventana_s=900).ocupada

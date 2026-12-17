@@ -12,9 +12,14 @@ API (NAS)  ──tomar──▶  adaptador  ──▶  cocina_completa.py  (yt-d
 
 ## Qué hace, en orden
 
-1. **Una a la vez, en la PC.** Antes de tomar nada: candado del sistema (en Windows, el mismo mutex del lanzador
-   viejo `cocina_job.ps1`, para cuidarse entre sí) y nadie más cocinando (busca `cocina_completa.py`,
-   `producir_pc.py`, `producir_cancion.py` vivos). Si no puede verificarlo, no toma nada.
+1. **Una a la vez, en la PC.** Antes de tomar nada: candado del sistema (en Windows, dos mutex: el del lanzador
+   viejo `cocina_job.ps1`, que es de cada sesión de Windows, y el mismo con prefijo `Global\`, que ve también una
+   cocina lanzada por SSH en otra sesión) y nadie más cocinando (busca `cocina_completa.py`, `producir_pc.py`,
+   `producir_cancion.py` vivos). Si no puede verificarlo, no toma nada. **Lo que no puede mirar:** un proceso de
+   Python de otro nivel de permisos (p. ej. una sesión de administrador por SSH) no deja leer su línea de
+   comando. Si hay uno así **y** la carpeta de trabajo cambió hace menos de `sin_progreso_s`, se cuenta como una
+   cocina viva y no se toma nada; si lleva más rato quieta, se sigue y `revisar` lo dice. Lo que dejó la propia
+   cocina del adaptador no cuenta como ajeno. Para que vea todo, corre el adaptador con los mismos permisos.
 2. **Toma el trabajo** (`POST /v1/cocina/tomar`: trae título, artista y link).
 3. **La fuente verificada.** Con link: solo YouTube, un video suelto, que no sea en vivo y que dure entre 45 s y
    12 min; se normaliza a `watch?v=<id>`. Sin link: busca y elige solo una subida claramente oficial (todo el
@@ -70,6 +75,10 @@ vtshow cocina probar --config C:\LunikaTV\vtshow\cocina-pc.yaml --titulo "Amor e
 # o con un link:  --link https://www.youtube.com/watch?v=…
 ```
 
+Si el candado lo tiene otra cocina, `probar` no espera: lo dice en `nota` y termina. Usa su propio diario
+(`estado\probar\`) y se olvida del de una prueba cortada; el diario del servicio no lo toca. Lo que pasó queda
+en `estado\probar.log` (el servicio, en `estado\adaptador.log`: 1 MB × 3).
+
 Al final imprime lo que quedó: estado, número de cocina, SHA-256 de la mezcla, duración, BPM, guía, las primeras
 líneas de la letra **ya en milisegundos**, los avisos del plan de canto y los nombres de las dos copias. Las copias
 (`canciones\` y `canciones-con-nombre\`), la guía y la letra se quedan en la PC; la base de la prueba se tira.
@@ -84,6 +93,15 @@ vtshow cocina servir --config C:\LunikaTV\vtshow\cocina-pc.yaml --una-vez     # 
 Sin `--una-vez` se queda sirviendo (ponlo como tarea programada al iniciar sesión, en la misma sesión donde
 corre OBS, para compartir el mutex). Si lo detienes (Ctrl+C) con una cocina en marcha, esa cocina sigue viva y la
 retoma al volver a arrancar.
+
+## La letra: lo que se avisa
+
+La letra llega en segundos y se convierte (ver arriba). Además de lo que descarta, el adaptador **dice** cuando la
+letra existe pero no sirve para un karaoke: si termina mucho antes que la canción («termina en 3:44 y la canción
+dura 6:49», más que el mayor de 60 s y 25 %) o si trae líneas de más de 15 s («el karaoke saldrá en bloques»). Se
+entrega igual; el aviso llega al manager. Con la cocina de hoy (Whisper `small`, un segmento por frase y VAD) una
+canción de 6:49 salió en 6 bloques de hasta 47 s que acaban en 3:44: el detector de voz (Silero) casi no reconoce
+el canto. Mejorarlo es un cambio de la transcripción, no de la conversión.
 
 ## La boca y el reloj
 

@@ -125,6 +125,66 @@ def test_probar_dice_el_genero_que_averiguo_y_de_donde(tmp_path, monkeypatch):
     assert not any("género" in a for a in r["avisos_del_plan"])
 
 
+def _pc_de_prueba(tmp_path, monkeypatch):
+    raiz = tmp_path / "pc"
+    raiz.mkdir()
+    monkeypatch.setenv("COCINA_FALSA_RAIZ", str(raiz))
+    monkeypatch.setenv("COCINA_FALSA", "ok")
+    return raiz
+
+
+def test_probar_ignora_el_resto_de_una_prueba_anterior_cortada_y_no_toca_el_diario_del_servicio(tmp_path, monkeypatch):
+    """En la PC real: una prueba cortada dejó su diario; la siguiente lo «retomó», descartó la prueba nueva sin cocinar
+    y salió con error. Una prueba tiene SU diario y el del servicio no es suyo."""
+    import json
+    from vtshow.cocina.prueba import probar
+    from cocina_comun import URL, RAIZ_PERSONAJES
+    raiz = _pc_de_prueba(tmp_path, monkeypatch)
+    cfg = config(raiz)
+    viejo = cfg.estado / "probar" / "trabajo-en-curso.json"
+    viejo.parent.mkdir(parents=True)
+    viejo.write_text(json.dumps({"trabajo_id": 1, "pid": 99999999, "inicio": 1.0}))
+    del_servicio = cfg.estado / "trabajo-en-curso.json"
+    del_servicio.write_text(json.dumps({"trabajo_id": 7, "pid": 99999998, "inicio": 2.0}))
+    r = probar(cfg, MetadatosFalsos(), titulo="Amor eterno", artista="X", link=URL, personajes=RAIZ_PERSONAJES)
+    assert r["estado"] == "lista" and r["trabajo"] == "lista"
+    assert not viejo.exists() and json.loads(del_servicio.read_text())["trabajo_id"] == 7
+
+    viejo.write_text("{esto no es json")                       # un diario dañado de una prueba tampoco la frena
+    assert probar(cfg, MetadatosFalsos(), titulo="Otra", artista="X", link=URL, personajes=RAIZ_PERSONAJES)["estado"] == "lista"
+
+
+def test_probar_cierra_las_bases_aunque_algo_falle_para_poder_borrar_la_carpeta_temporal_en_windows(tmp_path, monkeypatch):
+    from vtshow.cocina import prueba
+    from vtshow.nucleo.app import Nucleo
+    from cocina_comun import URL, RAIZ_PERSONAJES
+    raiz = _pc_de_prueba(tmp_path, monkeypatch)
+    cerradas = []
+    original = Nucleo.cerrar
+    monkeypatch.setattr(Nucleo, "cerrar", lambda self: (cerradas.append(self), original(self)))
+    prueba.probar(config(raiz), MetadatosFalsos(), titulo="Amor eterno", artista="X", link=URL, personajes=RAIZ_PERSONAJES)
+    assert len(cerradas) == 1
+
+    def revienta(*a, **kw):
+        raise RuntimeError("falla inesperada")
+    monkeypatch.setattr(prueba.Adaptador, "ciclo", revienta)
+    with pytest.raises(RuntimeError, match="falla inesperada"):
+        prueba.probar(config(raiz), MetadatosFalsos(), titulo="Otra", artista="X", link=URL, personajes=RAIZ_PERSONAJES)
+    assert len(cerradas) == 2, "se cierra también cuando la prueba revienta"
+
+
+def test_probar_no_espera_para_siempre_si_otra_cocina_tiene_el_candado_y_lo_dice(tmp_path, monkeypatch):
+    from vtshow.cocina.prueba import probar
+    from cocina_comun import URL, RAIZ_PERSONAJES
+    raiz = _pc_de_prueba(tmp_path, monkeypatch)
+    cfg = config(raiz)
+    with OtroConElCandado(cfg.estado / "cocina.lock"):
+        r = probar(cfg, MetadatosFalsos(), titulo="Amor eterno", artista="X", link=URL, personajes=RAIZ_PERSONAJES)
+    assert r["trabajo"] == "pendiente" and r["estado"] != "lista"
+    assert "no tomó el trabajo" in r["nota"] and "probar.log" in r["nota"]
+    assert not (raiz / "recibido.txt").exists(), "no se cocinó nada"
+
+
 def test_revisar_prueba_tambien_la_consulta_de_genero_y_dice_si_esta_apagada(pc):
     from vtshow.cocina.genero import GenerosNoDisponible
     from test_cocina_genero import GenerosFalsos, e
@@ -139,3 +199,35 @@ def test_revisar_prueba_tambien_la_consulta_de_genero_y_dice_si_esta_apagada(pc)
     assert any(t.startswith("✗ género por internet") and "sin red" in t for t in caido)
     apagado = textos(revisar(config(pc, genero_por_internet=False), None, m, buscar, generos=None))
     assert any(t.startswith("✓ género por internet apagado") for t in apagado)
+
+
+def test_revisar_avisa_de_un_python_que_no_puede_mirar_y_se_calla_si_la_carpeta_esta_quieta(pc, nucleo, monkeypatch):
+    from test_cocina_pc import archivo_de_hace, procesos_ciegos_en
+    cfg = config(pc, yt_dlp=sys.executable, ffprobe=sys.executable)
+    procesos_ciegos_en(monkeypatch, "python.exe")
+    archivo_de_hace(cfg.trabajo, 20)
+    todo = "\n".join(textos(revisar(cfg, con_api(nucleo), None)))
+    assert "✗ hay una cocina viva" in todo and "no se tomará nada" in todo
+    archivo_de_hace(cfg.trabajo, 5000)
+    todo = "\n".join(textos(revisar(cfg, con_api(nucleo), None)))
+    assert "✓ no hay ninguna cocina viva" in todo and "ojo: no puedo mirar 1 proceso(s) de python" in todo
+
+
+def test_el_registro_en_archivo_guarda_lo_que_pasa_y_si_no_puede_abrirlo_no_tumba_a_la_cocina(pc, caplog):
+    import logging
+    from vtshow.cli import _log_a_archivo
+    cfg = config(pc)
+    h = _log_a_archivo(cfg, "adaptador.log")
+    try:
+        logging.getLogger("vtshow.cocina").warning("trabajo 5: algo pasó")
+        h.flush()
+    finally:
+        logging.getLogger().removeHandler(h)
+        h.close()
+    texto = (cfg.estado / "adaptador.log").read_text(encoding="utf-8")
+    assert "WARNING trabajo 5: algo pasó" in texto and h.maxBytes == 1_000_000 and h.backupCount == 3
+    (pc / "es-un-archivo").write_text("x")
+    cfg2 = config(pc, estado=pc / "es-un-archivo")              # `estado` apunta a un archivo: no se puede crear la carpeta
+    with caplog.at_level(logging.WARNING, logger="vtshow.cocina"):
+        assert _log_a_archivo(cfg2, "x.log") is None
+    assert "no puedo escribir el log" in caplog.text

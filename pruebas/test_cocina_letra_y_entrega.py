@@ -14,9 +14,10 @@ DUR = 180_000
 
 def test_los_segundos_de_whisper_se_vuelven_milisegundos():
     lineas, avisos = letra.a_milisegundos({"idioma": "es", "lineas": [
-        {"inicio": 12.34, "fin": 15.0, "texto": "  primer   verso "}]}, DUR)
-    assert lineas == [{"inicio_ms": 12_340, "fin_ms": 15_000, "texto": "primer verso"}]
-    assert avisos == []
+        {"inicio": 12.34, "fin": 15.0, "texto": "  primer   verso "},
+        {"inicio": 170.0, "fin": 175.5, "texto": "último"}]}, DUR)
+    assert lineas[0] == {"inicio_ms": 12_340, "fin_ms": 15_000, "texto": "primer verso"}
+    assert avisos == [], "una letra que cubre la canción y va verso por verso no lleva avisos"
 
 
 def test_la_letra_sale_en_orden_y_dentro_de_la_cancion():
@@ -68,6 +69,37 @@ def test_la_letra_convertida_la_acepta_la_base(nucleo, p):
     pedidos.cancion_lista(p, cid, archivo_ref="c.mp3", sha256="a" * 64, duracion_ms=DUR, letra=lineas)
     assert p.db.valor("SELECT COUNT(*) FROM letras WHERE cancion_id = ?", (cid,)) == len(lineas)
     assert canto.plan(p, cid)["letra"][-1]["fin_ms"] == DUR
+
+
+def test_una_letra_que_se_corta_a_la_mitad_se_avisa_con_las_horas_de_cada_cosa():
+    """Lo que pasó en la PC real: 6 bloques que acaban en 3:44 de una canción de 6:49. Era válida, y nadie lo dijo."""
+    crudo = [{"inicio": 56.0 + i * 28, "fin": 56.0 + i * 28 + 24, "texto": f"bloque {i}"} for i in range(6)]
+    crudo[-1]["fin"] = 224.7
+    lineas, avisos = letra.a_milisegundos(crudo, 409_500)
+    assert len(lineas) == 6, "se entrega lo que hay: el aviso no la tira"
+    assert any("termina en 3:44" in a and "dura 6:49" in a and "cortada" in a for a in avisos), avisos
+    assert any("6 línea(s) de más de 15 s" in a and "hasta 29 s" in a and "bloques" in a for a in avisos), avisos
+
+
+@pytest.mark.parametrize("dur_ms, fin_s, avisa", [
+    (180_000, 120.0, False),        # justo 60 s antes del final: es el margen, no se avisa
+    (180_000, 119.9, True),
+    (600_000, 450.0, False),        # 150 s = 25 %: justo el margen de una canción larga
+    (600_000, 449.0, True),
+    (600_000, 539.0, False),        # un outro de 61 s en una canción larga no es una letra cortada
+])
+def test_el_margen_del_final_es_el_mayor_de_60_s_y_25_por_ciento(dur_ms, fin_s, avisa):
+    lineas, avisos = letra.a_milisegundos([{"inicio": 1.0, "fin": 3.0, "texto": "a"},
+                                           {"inicio": fin_s - 3, "fin": fin_s, "texto": "b"}], dur_ms)
+    assert any("termina en" in a for a in avisos) is avisa
+
+
+@pytest.mark.parametrize("largo_s, avisa", [(15.0, False), (15.001, True), (47.0, True), (6.0, False)])
+def test_una_linea_de_mas_de_15_s_avisa_que_el_karaoke_saldra_en_bloques(largo_s, avisa):
+    lineas, avisos = letra.a_milisegundos([{"inicio": 10.0, "fin": 10.0 + largo_s, "texto": "a"},
+                                           {"inicio": 170.0, "fin": 175.0, "texto": "b"}], DUR)
+    assert any("bloques" in a for a in avisos) is avisa
+    assert len(lineas) == 2
 
 
 # ── nombres ─────────────────────────────────────────────────────────
@@ -174,3 +206,61 @@ def test_la_voz_guia_se_copia_y_se_verifica(tmp_path, monkeypatch):
         entrega.entregar_guia(origen, tmp_path / "otra.wav")
     with pytest.raises(EntregaRota, match="falta la voz guía"):
         entrega.entregar_guia(tmp_path / "no-existe.wav", tmp_path / "z.wav")
+
+
+# ── Windows: el archivo que otro programa tiene abierto un instante ────────────
+
+def test_reemplazar_espera_y_reintenta_si_otro_programa_tiene_el_archivo_abierto(tmp_path, monkeypatch):
+    a, b = tmp_path / "a.tmp", tmp_path / "b.mp3"
+    a.write_bytes(b"nuevo")
+    b.write_bytes(b"viejo")
+    real, fallos, esperas = os.replace, [2], []
+
+    def con_antivirus(o, d):
+        if fallos[0]:
+            fallos[0] -= 1
+            raise PermissionError(13, "El proceso no tiene acceso al archivo (WinError 32)")
+        return real(o, d)
+
+    monkeypatch.setattr(entrega.os, "replace", con_antivirus)
+    entrega.reemplazar(a, b, dormir=esperas.append)
+    assert b.read_bytes() == b"nuevo" and not a.exists()
+    assert esperas == [0.4, 0.8], "espera cada vez un poco más"
+
+
+def test_reemplazar_no_insiste_para_siempre_ni_esconde_otros_errores(tmp_path, monkeypatch):
+    a, b = tmp_path / "a.tmp", tmp_path / "b.mp3"
+    a.write_bytes(b"x")
+    esperas, llamadas = [], []
+
+    def siempre_ocupado(o, d):
+        llamadas.append(1)
+        raise PermissionError("ocupado")
+
+    monkeypatch.setattr(entrega.os, "replace", siempre_ocupado)
+    with pytest.raises(PermissionError, match="ocupado"):
+        entrega.reemplazar(a, b, intentos=4, dormir=esperas.append)
+    assert len(llamadas) == 4 and len(esperas) == 3, "el último intento falla sin esperar más"
+    llamadas.clear()
+    monkeypatch.setattr(entrega.os, "replace", lambda o, d: (llamadas.append(1), (_ for _ in ()).throw(FileNotFoundError("no está")))[1])
+    with pytest.raises(FileNotFoundError):
+        entrega.reemplazar(a, b, dormir=esperas.append)
+    assert len(llamadas) == 1, "solo se reintenta lo que puede ser un bloqueo pasajero"
+
+
+def test_la_copia_atomica_sobrevive_a_un_bloqueo_pasajero(tmp_path, monkeypatch):
+    origen, destino = tmp_path / "origen.mp3", tmp_path / "destino.mp3"
+    origen.write_bytes(b"musica" * 1000)
+    real, fallos = os.replace, [1]
+
+    def una_vez_ocupado(o, d):
+        if fallos[0]:
+            fallos[0] -= 1
+            raise PermissionError("ocupado")
+        return real(o, d)
+
+    monkeypatch.setattr(entrega.os, "replace", una_vez_ocupado)
+    monkeypatch.setattr(entrega.time, "sleep", lambda s: None)
+    entrega.copiar_atomico(origen, destino)
+    assert destino.read_bytes() == origen.read_bytes()
+    assert [f.name for f in tmp_path.iterdir() if f.name.endswith(".tmp") or ".tmp" in f.name] == [], "sin restos"
