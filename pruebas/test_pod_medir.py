@@ -472,3 +472,15 @@ def test_una_imagen_ilegible_no_se_da_por_limpia(tmp_path):
     (tmp_path / "rota.jpg").write_bytes(b"no soy un jpg")
     with pytest.raises(OSError):
         medir.esquinas_con_navegador(tmp_path / "rota.jpg")
+
+
+@posix
+def test_el_diagnostico_de_paginas_enormes_solo_lee_y_dice_lo_que_hay(tmp_path):
+    ruta = Path(__file__).resolve().parent.parent / "despliegue" / "pod" / "diagnostico-thp.sh"
+    texto = ruta.read_text()
+    assert not any(x in texto for x in ("rm ", "kill", "echo > ", "tee ", ">>", "madvise >", "> /sys", "> /proc")), "solo lectura"
+    r = subprocess.run(["sh", str(ruta)], capture_output=True, text=True, timeout=30, cwd=tmp_path)
+    assert r.returncode == 0, r.stderr
+    for seccion in ("== configuración de THP ==", "== contadores del kernel", "== procesos (kB) ==", "== cgroup =="):
+        assert seccion in r.stdout, r.stdout
+    assert list(tmp_path.iterdir()) == []                                      # no dejó nada
