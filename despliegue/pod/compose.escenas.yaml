@@ -9,6 +9,11 @@
 #   VTSHOW_ARTE_HOST        la carpeta `datos/arte` de esta máquina: el arte extraído del avatar y los
 #                           archivos de las escenas. NO se monta `datos/` entera (ahí van las bases, la voz
 #                           y los secretos del resto del sistema; el pod no los necesita).                (obligatoria)
+#   VTSHOW_CANCIONES_HOST   la carpeta `datos/personajes/<slug>/canciones` de esta máquina: SOLO las canciones
+#                           que deja la cocina (mezcla, guía, envolvente, letra). Entra en solo lectura donde
+#                           el servidor del avatar ya busca el audio (`/datos/personajes/<slug>/canciones`,
+#                           porque la `ref` de la fila es `canciones/…`, relativa a la carpeta del personaje).
+#                           Ni `datos/` entera ni la carpeta del personaje entera (ahí va también la voz). (obligatoria)
 #   VTSHOW_PERSONAJES_HOST  la carpeta `personajes/` del repo del personaje. Sin ella se usa la de este repo
 #                           (la plantilla y el personaje de ejemplo `pixela`).
 #   VTSHOW_POD_ESPERA_ARRANQUE_S  segundos que el show tiene para estar listo (60 por defecto). Antes de servir, el
@@ -44,6 +49,12 @@ services:
       - type: bind
         source: ${VTSHOW_ARTE_HOST:?define VTSHOW_ARTE_HOST (la carpeta datos/arte de esta máquina) en despliegue/pod/.env}
         target: /datos/arte
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${VTSHOW_CANCIONES_HOST:?define VTSHOW_CANCIONES_HOST (la carpeta datos/personajes/<slug>/canciones de esta máquina) en despliegue/pod/.env}
+        target: /datos/personajes/${VTSHOW_PERSONAJE}/canciones
         read_only: true
         bind:
           create_host_path: false

@@ -19,8 +19,10 @@ import time
 import httpx
 import pytest
 
-from escenas_mundo import (mundo_del_pod, pixeles, problemas_de_la_escena, problemas_del_estado_de_la_pagina,
-                           webm_con_ffmpeg)
+from avatar_mundo import escribir_wav
+from escenas_mundo import (CANCION_SEGUNDOS, GUIA_RAFAGAS, mundo_del_pod, pixeles, poner_cancion_de_mentira,
+                           problemas_de_la_escena, problemas_del_estado_de_la_pagina, webm_con_ffmpeg)
+from test_avatar_navegador import plan as plan_de_canto
 from pod_comun import posix
 from test_pod_e2e import FALTA, esperar, lanzar_pod, mediamtx, puerto_libre  # noqa: F401  (mediamtx es un fixture)
 from vtshow.cli import main
@@ -34,17 +36,24 @@ LANZAR = "import sys; from vtshow.cli import main; sys.exit(main(sys.argv[1:]))"
 @pytest.fixture(scope="module")
 def mundo(tmp_path_factory):
     base = tmp_path_factory.mktemp("pod-escenas")
-    return mundo_del_pod(base / "mundo", webm=webm_con_ffmpeg(base / "video.webm"))
+    m = mundo_del_pod(base / "mundo", webm=webm_con_ffmpeg(base / "video.webm"))
+    m.cancion = poner_cancion_de_mentira(m)    # en datos/personajes/pixela/canciones, como la deja la cocina
+    return m
 
 
 def lanzar_con_escenas(tmp_path, destino, personajes, datos, **extra):
+    pod, cfg, show, _avatar = lanzar_con_escenas_y_avatar(tmp_path, destino, personajes, datos, **extra)
+    return pod, cfg, show
+
+
+def lanzar_con_escenas_y_avatar(tmp_path, destino, personajes, datos, **extra):
     """Un pod que transmite la página de `vtshow escenas servir`, como lo hace el compose de las escenas."""
     show, avatar = puerto_libre(), puerto_libre()
     comando = shlex.join([sys.executable, "-c", LANZAR, "escenas", "servir", "--personaje", "pixela",
                           "--puerto", str(show), "--puerto-avatar", str(avatar)])
     pod, cfg, env = lanzar_pod(tmp_path, destino, VTSHOW_PERSONAJES=str(personajes), VTSHOW_DATOS=str(datos),
                                VTSHOW_POD_ESCENA_CMD=comando, VTSHOW_POD_ESCENA_URL=f"http://127.0.0.1:{show}/?medir=1", **extra)
-    return pod, cfg, f"http://127.0.0.1:{show}"
+    return pod, cfg, f"http://127.0.0.1:{show}", f"http://127.0.0.1:{avatar}"
 
 
 def transmite(cfg):
@@ -140,6 +149,44 @@ def test_un_archivo_cambiado_del_arte_tampoco_sale_al_aire(tmp_path, mediamtx, m
         if pod.poll() is None:
             pod.kill()
     assert "fondo.png" in json.loads(cfg.ruta_estado.read_text())["motivo"]
+
+
+def test_el_pod_canta_la_cancion_de_la_carpeta_montada_aparte_y_una_alterada_no_suena(tmp_path, mediamtx, mundo):
+    """#25: las canciones no van en `datos/arte` ni en `datos/` entera: entran por `datos/personajes/<slug>/canciones`
+    (en el pod, el montaje de `VTSHOW_CANCIONES_HOST` en esa misma ruta) y el servidor del avatar las sirve en
+    `/audio/<ref>`; la página las baja, verifica su SHA-256 contra el plan y canta. Una mezcla alterada no suena."""
+    import hashlib
+    pod, cfg, _show, avatar = lanzar_con_escenas_y_avatar(tmp_path, mediamtx["rtmp"], mundo.personajes, mundo.datos)
+    try:
+        assert esperar(lambda: transmite(cfg), 120), (tmp_path / "pod.log").read_text()[-3000:]
+
+        # el servidor sirve la mezcla desde la carpeta montada, y es la entregada (su SHA-256)
+        r = httpx.get(f"{avatar}/audio/canciones/mezcla.wav", timeout=5)
+        assert r.status_code == 200 and hashlib.sha256(r.content).hexdigest() == mundo.cancion["mezcla"]
+        # lo demás de la carpeta del personaje no entra: la voz vive al lado de `canciones/` y no está en el pod
+        assert httpx.get(f"{avatar}/audio/voz/frase.wav", timeout=5).status_code == 404
+
+        def canto():
+            return (httpx.get(f"{avatar}/v1/estado", timeout=3).json()["estado"] or {}).get("canto") or {}
+
+        plan = plan_de_canto(mezcla_sha256=mundo.cancion["mezcla"], guia_sha256=mundo.cancion["guia"])
+        r = httpx.post(f"{avatar}/v1/ordenes", json={"tipo": "cantar", "clave": "pod-25", "plan": plan}, timeout=5)
+        assert r.status_code == 200, r.text
+        assert esperar(lambda: canto().get("estado") == "reproduciendo", 20), canto()
+        assert esperar(lambda: canto().get("estado") == "terminado", 40), canto()
+        assert canto().get("error") is None, canto()
+
+        # la misma mezcla, alterada en el disco: su SHA ya no es el del plan y la página no la toca
+        escribir_wav(mundo.datos / "personajes" / "pixela" / "canciones" / "mezcla.wav",
+                     CANCION_SEGUNDOS, [(0, CANCION_SEGUNDOS, 0.3)], canales=2, frecuencia=440.0)
+        httpx.post(f"{avatar}/v1/ordenes", json={"tipo": "cerrar_canto"}, timeout=5)
+        r = httpx.post(f"{avatar}/v1/ordenes", json={"tipo": "cantar", "clave": "pod-25-alterada", "plan": plan}, timeout=5)
+        assert r.status_code == 200, r.text
+        assert esperar(lambda: canto().get("error"), 20), canto()
+        assert canto()["estado"] == "desconocido" and "SHA-256 no coincide" in canto()["error"], canto()
+    finally:
+        codigo = parar(pod)
+    assert codigo == 0, (tmp_path / "pod.log").read_text()[-2000:]
 
 
 def test_si_el_servidor_de_las_escenas_muere_el_pod_cae_con_codigo_1(tmp_path, mediamtx, mundo):

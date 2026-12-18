@@ -702,6 +702,16 @@ def test_se_nota_que_se_monte_todo_datos_con_sus_secretos():
             desp.verificar_del_disco_de_datos_solo_entra_el_arte_y_nunca_los_secretos)
 
 
+def test_se_nota_que_se_monte_mas_que_las_canciones_o_que_estas_sean_opcionales():
+    canciones = desp.ESCENAS["services"]["pod"]["volumes"][2]
+    detecta(lambda mp: mp.setitem(canciones, "target", "/datos/personajes/${VTSHOW_PERSONAJE}"),
+            desp.verificar_las_canciones_entran_por_su_carpeta_y_solo_ella)
+    detecta(lambda mp: mp.setitem(canciones, "target", "/datos"),
+            desp.verificar_las_canciones_entran_por_su_carpeta_y_solo_ella)
+    detecta(lambda mp: mp.setitem(canciones, "source", "${VTSHOW_CANCIONES_HOST:-../../personajes}"),
+            desp.verificar_las_canciones_entran_por_su_carpeta_y_solo_ella)
+
+
 def test_se_nota_que_la_pagina_apunte_a_un_puerto_que_nadie_sirve_o_pierda_la_marca_de_desfase():
     entorno = desp.ESCENAS["services"]["pod"]["environment"]
     original = entorno["VTSHOW_POD_ESCENA_URL"]

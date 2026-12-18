@@ -215,6 +215,21 @@ def escenario_del_pod() -> dict:
     return {**escenario_de_prueba(), "inicial": "EN VIVO"}
 
 
+CANCION_SEGUNDOS = 9.0
+GUIA_RAFAGAS = [(1.0, 2.0, 0.5), (3.0, 4.5, 0.5), (6.0, 7.0, 0.5)]   # cuándo habla la guía (s)
+
+
+def poner_cancion_de_mentira(mundo: MundoEscenas) -> dict:
+    """Una canción cocinada de mentira, donde la cocina la deja y donde el compose de las escenas la monta:
+    `datos/personajes/<slug>/canciones` — fuera de `datos/arte` y sin montar `datos/` entera. La mezcla suena
+    todo el rato (sin silencios) y la guía trae sus ráfagas; regresa los SHA-256 que el plan de canto entrega."""
+    canciones = mundo.datos / "personajes" / "pixela" / "canciones"
+    return {
+        "mezcla": escribir_wav(canciones / "mezcla.wav", CANCION_SEGUNDOS, [(0, CANCION_SEGUNDOS, 0.3)], canales=2),
+        "guia": escribir_wav(canciones / "guia.wav", CANCION_SEGUNDOS, GUIA_RAFAGAS, canales=1),
+    }
+
+
 def mundo_del_pod(base: Path, *, webm: bytes) -> MundoEscenas:
     """Pixela con sus escenas de mentiras y su avatar de mentiras (40 estados), cada archivo en datos/ y verificado contra
     su manifiesto: lo que `vtshow escenas servir` exige para salir al aire. Nada del arte de verdad entra aquí."""
