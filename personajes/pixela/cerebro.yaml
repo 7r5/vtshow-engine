@@ -63,7 +63,7 @@ corta_circuito:                 # si OpenAI falla seguido, se deja de insistir
 voz:
   activo: true                  # false apaga el precalentado sin tocar nada más
   lineas_por_hora: 120
-  caracteres_por_hora: 7500     # el personaje gasta ~6 000 créditos/h: un poco más que lo que dice de verdad
+  caracteres_por_hora: 7500     # un personaje real gasta ~6 000 créditos/h: un poco más que lo que dice de verdad
   cola_max: 8                   # lo que espera su turno; si la voz tarda, lo que sobra se descarta
   fallas_seguidas: 3            # tras 3 fallas de la voz seguidas se deja de pedir un rato
   pausa_s: 120
