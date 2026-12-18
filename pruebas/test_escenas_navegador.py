@@ -353,6 +353,29 @@ def test_las_16_escenas_de_pixela_cargan_sin_errores_y_sin_pedir_nada_fuera(pixe
     assert not fuera, fuera
 
 
+def _pasar_por_las_escenas_con_play_rechazado(pixela, nombre_del_error):
+    pagina = pixela.abrir()
+    pagina.evaluate("""(nombre) => { HTMLAudioElement.prototype.play = function () {
+        return Promise.reject(new DOMException(nombre === "AbortError" ? "The play() request was interrupted by a call to pause()." : "play() failed", nombre)); }; }""",
+                    nombre_del_error)
+    for escena in [e.nombre for e in pixela.montaje.escenario.escenas]:
+        pixela.ir(escena)
+    return pagina
+
+
+def test_una_musica_interrumpida_por_el_cambio_de_escena_no_es_un_error(pixela):
+    """play() se rechaza con AbortError cuando la página pausa la pista que aún cargaba: pasa al cambiar de escena rápido
+    (más seguido con la máquina cargada) y no es un fallo del show."""
+    _pasar_por_las_escenas_con_play_rechazado(pixela, "AbortError")
+    assert pixela.foto()["pagina"]["errores"] == [] and pixela.errores == [], pixela.errores
+
+
+def test_una_musica_que_el_navegador_no_deja_sonar_si_se_reporta(pixela):
+    """El filtro de arriba es solo para las interrupciones propias: cualquier otro rechazo de play() sigue reportándose."""
+    _pasar_por_las_escenas_con_play_rechazado(pixela, "NotAllowedError")
+    assert any(e.startswith("música ") for e in pixela.foto()["pagina"]["errores"]), pixela.foto()["pagina"]["errores"]
+
+
 def test_el_show_de_pixela_pasa_por_todas_sus_escenas(pixela):
     pagina = pixela.abrir()
     for escena in [e.nombre for e in pixela.montaje.escenario.escenas]:
