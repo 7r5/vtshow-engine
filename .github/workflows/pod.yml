@@ -23,6 +23,7 @@ on:
       - '!despliegue/*'
       - '!pruebas/**'
       - 'pruebas/test_pod_*.py'
+      - 'pruebas/test_avatar_navegador.py'
       - 'pruebas/pod_comun.py'
       - 'pruebas/conftest.py'
       - 'pruebas/escenas_mundo.py'
@@ -124,6 +125,7 @@ jobs:
       VTSHOW_PERSONAJE: pixela
       VTSHOW_PERSONAJES_HOST: ${{ github.workspace }}/tmp-mundo/personajes
       VTSHOW_ARTE_HOST: ${{ github.workspace }}/tmp-mundo/datos/arte
+      VTSHOW_CANCIONES_HOST: ${{ github.workspace }}/tmp-mundo/datos/personajes/pixela/canciones
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/preparar-pod
@@ -186,6 +188,13 @@ jobs:
           cat /tmp/sin-ruta.txt
           test "$code" != 0
           test ! -e arte-que-no-existe
+      - name: Una ruta de canciones que no existe no se crea vacía y Docker no arranca el pod
+        run: |
+          code=0
+          VTSHOW_CANCIONES_HOST="$PWD/canciones-que-no-existen" $ESCENAS run --rm -T pod > /tmp/sin-canciones.txt 2>&1 || code=$?
+          cat /tmp/sin-canciones.txt
+          test "$code" != 0
+          test ! -e canciones-que-no-existen
       - name: Registros y datos de la medición
         if: always()
         run: |

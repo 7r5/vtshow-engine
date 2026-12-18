@@ -133,7 +133,7 @@ def test_el_compose_de_las_escenas_solo_toca_al_pod():
 
 def verificar_personajes_y_arte_entran_solo_de_lectura_y_deben_existir():
     montajes = ESCENAS["services"]["pod"]["volumes"]
-    assert {m["target"] for m in montajes} == {"/app/personajes", "/datos/arte"}
+    assert {m["target"] for m in montajes} == {"/app/personajes", "/datos/arte", "/datos/personajes/${VTSHOW_PERSONAJE}/canciones"}
     for m in montajes:
         assert m["type"] == "bind" and m["read_only"] is True, m
         assert m["bind"] == {"create_host_path": False}, "una ruta que falta no debe crearse vacía: el pod saldría con la escena a medias"
@@ -152,6 +152,23 @@ def verificar_del_disco_de_datos_solo_entra_el_arte_y_nunca_los_secretos():
 
 def test_del_disco_de_datos_solo_entra_el_arte_y_nunca_los_secretos():
     verificar_del_disco_de_datos_solo_entra_el_arte_y_nunca_los_secretos()
+
+
+def verificar_las_canciones_entran_por_su_carpeta_y_solo_ella():
+    """Las canciones cocinadas viven en `datos/personajes/<slug>/canciones` y la `ref` de la fila es relativa a la
+    carpeta del personaje (`canciones/…`): el montaje las deja justo ahí, en solo lectura, y es obligatorio.
+    Ni `datos/` entera ni la carpeta del personaje entera (ahí va también la voz del personaje)."""
+    montajes = {m["target"]: m for m in ESCENAS["services"]["pod"]["volumes"]}
+    assert "/datos/personajes/${VTSHOW_PERSONAJE}/canciones" in montajes, "las canciones no entran al pod: la página no puede cantar"
+    m = montajes["/datos/personajes/${VTSHOW_PERSONAJE}/canciones"]
+    assert m["source"].startswith("${VTSHOW_CANCIONES_HOST:?"), "sin la carpeta de canciones el pod no puede cantar: es obligatoria, como el arte"
+    assert m["type"] == "bind" and m["read_only"] is True and m["bind"] == {"create_host_path": False}
+    assert not {"/datos", "/datos/personajes", "/datos/personajes/${VTSHOW_PERSONAJE}"} & set(montajes), \
+        "solo entra la carpeta de canciones, no su carpeta madre ni `datos/`"
+
+
+def test_las_canciones_entran_por_su_carpeta_y_solo_ella():
+    verificar_las_canciones_entran_por_su_carpeta_y_solo_ella()
 
 
 def test_el_personaje_y_el_arte_son_obligatorios_y_el_personaje_se_pide_al_motor_sin_nombrarlo():
@@ -204,7 +221,7 @@ def test_el_compose_de_las_escenas_no_trae_la_clave_ni_el_destino_de_twitch():
 def test_los_dos_compose_juntos_son_validos_para_docker():
     if shutil.which("docker") is None:
         pytest.skip("no hay docker")
-    env = {**os.environ, "VTSHOW_PERSONAJE": "pixela", "VTSHOW_ARTE_HOST": str(RAIZ)}
+    env = {**os.environ, "VTSHOW_PERSONAJE": "pixela", "VTSHOW_ARTE_HOST": str(RAIZ), "VTSHOW_CANCIONES_HOST": str(RAIZ)}
     r = subprocess.run(["docker", "compose", "-f", str(POD / "compose.yaml"), "-f", str(POD / "compose.escenas.yaml"), "config", "-q"],
                        capture_output=True, text=True, env=env)
     if "unknown shorthand flag" in r.stderr or "is not a docker command" in r.stderr:

@@ -123,9 +123,11 @@ compose del hito 2 (no lo reemplaza) y el motor sigue sin saber de personajes: e
 |---|---|---|
 | `personajes/` (páginas, escenas, `avatar.yaml`, manifiestos) | `VTSHOW_PERSONAJES_HOST`: la carpeta `personajes/` del repo del personaje. Sin ella, la de este repo (plantilla y el personaje de ejemplo `pixela`) | `/app/personajes`, solo lectura |
 | El arte: el avatar extraído y los archivos de las escenas | `VTSHOW_ARTE_HOST`: la carpeta `datos/arte` de esta máquina (obligatoria) | `/datos/arte`, solo lectura |
+| Las canciones cocinadas (mezcla, guía, envolvente, letra) | `VTSHOW_CANCIONES_HOST`: la carpeta `datos/personajes/<slug>/canciones` de esta máquina (obligatoria) | `/datos/personajes/<slug>/canciones`, solo lectura |
 
-De `datos/` entra **solo `arte/`**: ahí también van las bases, la voz y los secretos del resto del sistema y el pod, que muestra
-páginas web, no los necesita. Las dos rutas tienen que existir: si no, Docker no arranca el pod (no crea una carpeta vacía
+De `datos/` entran **solo `arte/` y la carpeta de canciones del personaje**: ahí también van las bases, la voz y los secretos del resto del sistema y el pod, que muestra
+páginas web, no los necesita. Las canciones entran por su carpeta porque ahí las deja la cocina y la `ref` de la fila es relativa a la
+carpeta del personaje (`canciones/…`): el servidor del avatar las sirve en `/audio/<ref>` y la página verifica el SHA-256 de cada una antes de tocar. Las dos rutas tienen que existir: si no, Docker no arranca el pod (no crea una carpeta vacía
 en su lugar) y, si falta o cambió un archivo del arte, el pod **no sale al aire** y su motivo dice cuál (el show verifica cada archivo
 contra su manifiesto de SHA-256 antes de servir). No se publica ningún puerto: el show (`127.0.0.1:8773`) y el avatar
 (`127.0.0.1:8772`) viven dentro del pod, como Chromium.
@@ -137,6 +139,7 @@ contra su manifiesto de SHA-256 antes de servir). No se publica ningún puerto: 
 VTSHOW_PERSONAJE=<slug del personaje>
 VTSHOW_PERSONAJES_HOST=<carpeta personajes/ del repo del personaje>
 VTSHOW_ARTE_HOST=<carpeta datos/arte de esta máquina>
+VTSHOW_CANCIONES_HOST=<carpeta datos/personajes/<slug>/canciones de esta máquina>
 ```
 
 ```powershell
@@ -156,15 +159,17 @@ Los dos `-f` van en **cada** comando (`up`, `ps`, `exec`, `down`). Con el compos
   desfase. Para verlo sin la marca (p. ej. con `ffplay`), ponla sin `?medir=1` en el `.env`.
 - **Qué se prueba aquí (con arte de mentiras):** el pod entero transmite la escena con sus cinco capas (fondo, imagen, video, avatar y página)
   y la música sin silencios; el desfase se puede medir con la marca del show; `escenas ir` cambia la escena y se ve en el stream; si el
-  servidor del show muere el pod cae (código 1); si falta o cambió un archivo del arte no sale al aire y dice cuál (código 2).
+  servidor del show muere el pod cae (código 1); si falta o cambió un archivo del arte no sale al aire y dice cuál (código 2); y el avatar
+  canta una canción de mentira servida desde la carpeta de canciones montada aparte (mezcla sin silencios, SHA-256 válido), mientras que
+  una mezcla alterada en el disco no suena porque su SHA ya no es el del plan.
   Corre en `pruebas/test_pod_escenas_e2e.py` y, con la imagen construida y Docker, en `.github/workflows/pod.yml`.
 
 **Qué NO se ha probado (todo esto es de la PC del manager, con el arte de verdad):** la CPU, la memoria y los fotogramas con la
 página real (la medición de 2 h fue con la página de prueba; esta lleva video, avatar y música y no se sabe cuánto más cuesta: hay que repetirla con esta); leer el arte desde una
 carpeta de Windows montada en Docker Desktop (el show manda `Cache-Control: no-store`, así que Chromium vuelve a pedir cada imagen y cada
 música al cambiar de escena); que el Chromium de la imagen reproduzca los medios del arte real (el CI comprueba webm, mp3 y mp4 con H.264 y
-AAC); y la letra del karaoke, que en Linux sale con la letra del sistema, no con la de OBS. Tampoco están las canciones (`datos/personajes/<slug>`
-no se monta: quien las manda a cantar es el Conductor, y todavía no corre dentro del pod) ni nada que mande órdenes al show desde fuera.
+AAC); y la letra del karaoke, que en Linux sale con la letra del sistema, no con la de OBS. Tampoco está nada que mande órdenes al show
+desde fuera: las canciones ya entran al pod por su carpeta, pero quien las manda a cantar es el Conductor, y todavía no corre dentro del pod.
 
 ## Contrato con la página de escena (para el avatar web)
 

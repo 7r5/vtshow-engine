@@ -41,8 +41,9 @@ y `<slug>` el nombre del personaje. Es una guía para la PC con Docker Desktop y
    VTSHOW_PERSONAJE=<slug>
    VTSHOW_PERSONAJES_HOST=<paquete, con />
    VTSHOW_ARTE_HOST=<datos, con />/arte
+   VTSHOW_CANCIONES_HOST=<datos, con />/personajes/<slug>/canciones
    ```
-   Solo se monta `datos\arte`, nunca `datos\` entera (ahí hay secretos). Si el pod sale con «escena no quedó listo en 60 s» (verificar todo el arte por una carpeta de
+   Solo se montan `datos\arte` y la carpeta de canciones del personaje, nunca `datos\` entera (ahí hay secretos). Si el pod sale con «escena no quedó listo en 60 s» (verificar todo el arte por una carpeta de
    Windows tarda), agregar `VTSHOW_POD_ESPERA_ARRANQUE_S=180` y reintentar.
 6. Reconstruir el pod con las escenas. Los dos `-f` van en **cada** comando de `docker compose`, también en los de vigilar:
    ```powershell
