@@ -1,0 +1,100 @@
+"""El servicio de ingesta de Twitch: dos bucles (entrada y salida) y un latido.
+
+    vtshow ingesta twitch --api http://nucleo:8770 --personaje <slug> --datos <datos>
+
+El token del Núcleo (cliente «ingesta») viene de `--token-archivo` o de
+`VTSHOW_TOKEN_INGESTA`; las credenciales de Twitch, de
+`datos/secretos/twitch.yaml` (0600). Ninguno de los dos se imprime jamás.
+
+Si la entrada se cae (red, EventSub cerrado), reconecta con espera creciente:
+Twitch reentrega lo que se haya perdido y el registro de vistos (más la
+deduplicación del Núcleo) evita duplicados. Si las credenciales no están o
+Twitch las rechaza de plano, el servicio sale con el motivo, sin secretos.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import threading
+from pathlib import Path
+
+from ..errores import NoAutenticado, SinPermiso
+from . import secretos
+from .cliente import ClienteHttp
+from .twitch import AdaptadorTwitch, Helix, RegistroEnviados
+
+log = logging.getLogger("vtshow.ingesta")
+
+
+def _token(args_token_archivo: str | None) -> str:
+    if args_token_archivo:
+        return Path(args_token_archivo).read_text(encoding="utf-8").strip()
+    return os.environ.get("VTSHOW_TOKEN_INGESTA", "").strip()
+
+
+def servir(*, datos: Path, api: str, slug: str, token_archivo: str | None = None,
+           url_eventsub: str | None = None, url_helix: str | None = None,
+           url_token: str | None = None) -> int:
+    token = _token(token_archivo)
+    if not token:
+        print("✗ falta el token del cliente «ingesta»: --token-archivo o VTSHOW_TOKEN_INGESTA "
+              "(`vtshow token nuevo --cliente ingesta --personaje <slug>`)")
+        return 2
+    ruta = secretos.ruta_secretos(datos)
+    try:
+        cred = secretos.cargar(ruta)
+    except secretos.SinCredenciales as e:
+        print(f"✗ {e}")
+        return 2
+    for aviso in secretos.avisos_de_permisos(ruta):
+        log.warning("%s", aviso)
+    datos = Path(datos)
+    cliente = ClienteHttp(api, slug, token)
+    helix_kw: dict = {}
+    if url_helix:
+        helix_kw["base_url"] = url_helix
+    if url_token:
+        helix_kw["url_token"] = url_token
+    helix = Helix(cred, ruta, **helix_kw)
+    adaptador = AdaptadorTwitch(
+        cliente, helix, enviados=RegistroEnviados(datos / "ingesta-twitch-enviados.json"),
+        **({"url_eventsub": url_eventsub} if url_eventsub else {}))
+
+    def latir() -> None:
+        while not adaptador.parar.wait(30):
+            try:
+                cliente.latido("twitch")
+            except (NoAutenticado, SinPermiso):
+                log.error("la API rechazó el token de la ingesta; el manager decide")
+                return
+            except Exception:
+                log.warning("sin red para latir; sigo", exc_info=True)
+
+    def entrada() -> None:
+        espera = 1.0
+        while not adaptador.parar.is_set():
+            try:
+                adaptador.bucle_entrada()
+                espera = 1.0
+            except (NoAutenticado, SinPermiso) as e:
+                log.error("la API rechazó el token de la ingesta (%s); paro", e)
+                adaptador.parar.set()
+                return
+            except Exception:
+                log.exception("la entrada de Twitch se cayó; reconecto en %.0f s", espera)
+                adaptador.parar.wait(espera)
+                espera = min(espera * 2, 60.0)
+
+    hilo_latido = threading.Thread(target=latir, daemon=True, name="ingesta-latido")
+    hilo_entrada = threading.Thread(target=entrada, daemon=True, name="ingesta-entrada")
+    hilo_latido.start()
+    hilo_entrada.start()
+    log.info("ingesta de Twitch en marcha para %s (canal %s)", slug, cred.broadcaster_id)
+    try:
+        while hilo_entrada.is_alive():
+            adaptador.bucle_salida(max_pasos=1)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        adaptador.parar.set()
+    return 0
