@@ -432,3 +432,38 @@ def test_la_cuenta_regresiva_usa_la_hora_del_personaje_no_la_de_la_maquina(de_pi
         assert pagina.evaluate("document.querySelector('#pct').textContent") == "41%"
     finally:
         contexto.close()
+
+
+COLGADO = """
+const _fetch65 = window.fetch.bind(window);
+const _colgados65 = {};
+window.fetch = (url, opciones) => {
+  const u = String(url);
+  const clave = u.includes("/v1/estado") ? "estado" : (u === "/v1/ordenes" ? "ordenes" : null);
+  if (clave && !_colgados65[clave]) {   // nunca se resuelve por sí solo; solo lo corta el aborto del llamador
+    _colgados65[clave] = true;
+    return new Promise((_, rechazar) => opciones?.signal?.addEventListener("abort", () => rechazar(new DOMException("abortado", "AbortError"))));
+  }
+  return _fetch65(url, opciones);
+};
+"""
+
+
+def test_un_fetch_colgado_no_deja_de_reportar_ni_de_recibir_ordenes(show):
+    """#65: un `fetch` que nunca responde no puede congelar los reportes ni el bucle de órdenes.
+
+    Sin el tiempo máximo de `fetchConTope`, el primer reporte colgado deja `enVuelo` en `true` para
+    siempre (la página nunca reporta) y el bucle se queda esperando el `seq` inicial (nunca recibe
+    órdenes): esta prueba falla en los dos `esperar`.
+    """
+    contexto = show.nav.new_context(viewport={"width": 1280, "height": 720})
+    show.paginas.append(contexto)
+    contexto.add_init_script(ESPIA)
+    contexto.add_init_script(COLGADO)
+    pagina = contexto.new_page()
+    pagina.on("pageerror", lambda e: show.errores.append(str(e)))
+    pagina.goto(show.url + "/?pruebas=1")
+    esperar(lambda: (show.foto() or {}).get("escena"), 15, "la página no reportó tras el fetch colgado")
+    t1 = show.foto()["t_ms"]
+    esperar(lambda: show.foto()["t_ms"] > t1, 10, "los reportes no siguieron tras el fetch colgado")
+    show.ir("CANTO")   # el bucle de órdenes también se recuperó del cuelgue inicial
