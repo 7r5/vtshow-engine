@@ -360,6 +360,22 @@ def _cocina(filas: list[dict], t0: float, t_fin: float, u: Umbrales, desde_s: fl
             "cpu_wsl_media_pct": statistics.fmean(f.get("cpu_wsl", 0) for f in dentro) if any("cpu_wsl" in f for f in dentro) else None}
 
 
+def _pagina(muestras: list[dict]) -> dict | None:
+    """Si la página de escenas reportó fresca en cada muestra (#65): cuántas muestras la vieron viva y su `edad_ms`.
+
+    Informativo: que pase a ser parte del criterio lo decide el manager fijando el umbral ANTES de la próxima
+    corrida (queda en `docs/decisiones.md`); mientras tanto no cambia el veredicto. Mediciones viejas, sin
+    este dato en sus muestras, regresan None.
+    """
+    datos = [m["escena"] for m in muestras if isinstance(m.get("escena"), dict)]
+    if not datos:
+        return None
+    con_salud = [d for d in datos if "pagina_viva" in d]
+    edades = [d["edad_ms"] for d in con_salud if isinstance(d.get("edad_ms"), (int, float))]
+    return {"muestras": len(datos), "con_salud": len(con_salud), "viva": sum(1 for d in con_salud if d["pagina_viva"]),
+            "edad_ms_max": max(edades) if edades else None, "edad_ms_ultima": edades[-1] if edades else None}
+
+
 def _capturas(carpeta: Path) -> dict:
     archivos = sorted((carpeta / "capturas").glob("*.jpg"))
     hashes = [hashlib.sha256(a.read_bytes()).hexdigest() for a in archivos]
@@ -394,6 +410,7 @@ def resumir(carpeta: Path, *, hilos_maquina: float = 16.0, umbrales: Umbrales = 
     r["desfase"] = _desfase(desfases)
     r["perfil_stream"] = _perfil(sondas, meta, umbrales)
     r["bitrate"] = _bitrate(muestras)
+    r["pagina"] = _pagina(muestras)
     r["capturas"] = _capturas(carpeta)
     r["cocina"] = _cocina(cargar_cocina(cocina_csv), t0, t1, umbrales, desde) if cocina_csv else None
     ultima = (muestras[-1].get("pod") or {})
@@ -504,6 +521,20 @@ def a_markdown(r: dict, v: Veredicto, u: Umbrales) -> str:
     if r.get("bitrate"):
         L += [f"Bitrate recibido por MediaMTX: {r['bitrate']['medio_kbps']:.0f} kbps (video {r['meta'].get('perfil', {}).get('kbps', '?')} + "
               f"audio {r['meta'].get('perfil', {}).get('audio_kbps', '?')} + envoltura).", ""]
+    if r.get("pagina"):
+        p = r["pagina"]
+        L += ["## Página de escenas (informativo; no cambia el veredicto)", ""]
+        if p["con_salud"]:
+            L += [f"La página reportó fresca (`pagina_viva`) en {p['viva']} de {p['con_salud']} muestras con salud; "
+                  f"`edad_ms` mayor vista: {'—' if p['edad_ms_max'] is None else f'{p['edad_ms_max']:.0f}'}; "
+                  f"en la última muestra: {'—' if p['edad_ms_ultima'] is None else f'{p['edad_ms_ultima']:.0f}'}.", ""]
+        else:
+            L += [f"En ninguna de las {p['muestras']} muestras se pudo leer la salud de la página (quedó el error en cada una).", ""]
+        L += ["Que esto pase a ser parte del criterio de aprobación espera el umbral que fije el manager antes de la próxima "
+              "corrida (ver `docs/decisiones.md`); la medición del 17 dic dejó de reportar a los ~57 min sin que nadie lo mirara (#65).", ""]
+    else:
+        L += ["## Página de escenas (informativo; no cambia el veredicto)", "",
+              "Esta medición no trae la salud de la página en sus muestras (se agregó después, #65): no se sabe si reportó fresca todo el rato.", ""]
     if r.get("cocina"):
         c = r["cocina"]
         L += [f"Registro de la PC ({c['muestras']} muestras): CPU total media {c['cpu_total_media_pct']:.0f} %, cocina {c['cpu_media_pct']:.1f} %"
@@ -528,6 +559,7 @@ def a_markdown(r: dict, v: Veredicto, u: Umbrales) -> str:
           f"- Memoria: memoria de trabajo del contenedor (como `docker stats`); la pendiente es de mínimos cuadrados, "
           f"después de {max(u.memoria_calentamiento_s, r.get('evaluar_desde_s') or 0):g} s de calentamiento.",
           "- Desfase: destello y pitido de la página de escena, leídos en el stream (ver `vtshow/pod/desfase.py`); resolución ±20 ms.",
+          "- Página de escenas: en cada muestra se lee su `/v1/salud` (`pagina_viva` y `edad_ms`, #65); por ahora es informativo y no cambia el veredicto.",
           "- La página de escena de la prueba es mínima: un avatar de relleno y un audio en bucle. El avatar real puede gastar más.", ""]
     return "\n".join(L)
 

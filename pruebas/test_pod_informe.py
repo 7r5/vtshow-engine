@@ -163,6 +163,27 @@ def test_una_escena_congelada_se_avisa_en_el_informe(tmp_path):
     assert "pudo congelarse" in (tmp_path / "informe.md").read_text()
 
 
+def test_el_informe_muestra_la_salud_de_la_pagina(tmp_path):
+    r, v = evaluar(tmp_path)
+    assert v.resultado == APROBADO, v.razones
+    p = r["pagina"]
+    assert p["con_salud"] == p["viva"] and p["con_salud"] > 100 and p["edad_ms_max"] == 120
+    assert "reportó fresca" in (tmp_path / "informe.md").read_text()
+
+
+def test_una_pagina_que_deja_de_reportar_se_ve_en_el_informe_sin_cambiar_el_veredicto(tmp_path):
+    # lo del 17 dic (#65): a los ~57 min la página dejó de reportar y el informe dijo APROBADO sin mirarlo.
+    # Ahora se ve (viva cae, edad_ms crece); el veredicto no cambia hasta que el manager fije el umbral.
+    def escena(t):
+        viva = t < 57 * 60
+        return {"pagina_viva": viva, "pagina_lista": viva, "edad_ms": 120 if viva else int((t - 57 * 60) * 1000)}
+    r, v = evaluar(tmp_path, escena=escena)
+    p = r["pagina"]
+    assert 0 < p["viva"] < p["con_salud"] and p["edad_ms_ultima"] > 3_600_000
+    assert v.resultado == APROBADO, v.razones
+    assert "no cambia el veredicto" in (tmp_path / "informe.md").read_text()
+
+
 def test_el_informe_dice_que_sigue_en_cada_caso(tmp_path):
     _, v = evaluar(tmp_path / "ok")
     assert "hito 3" in (tmp_path / "ok" / "informe.md").read_text()

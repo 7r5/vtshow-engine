@@ -101,14 +101,15 @@ def test_la_pagina_que_se_recarga_vuelve_a_la_ultima_escena_pedida(cliente):
 
 
 def test_el_estado_se_guarda_con_tope_y_dice_si_la_pagina_sigue_viva(cliente):
-    assert cliente.get("/v1/salud").json() == {"ok": True, "pagina_viva": False, "pagina_lista": False}
+    assert cliente.get("/v1/salud").json() == {"ok": True, "pagina_viva": False, "pagina_lista": False, "edad_ms": None}
     assert cliente.post("/v1/estado", content=b"no json").status_code == 400
     assert cliente.post("/v1/estado", json=[1]).status_code == 400
     assert cliente.post("/v1/estado", content=b'{"x":"' + b"a" * 300_000 + b'"}').status_code == 413
     cliente.post("/v1/estado", json={"listo": True})
     assert cliente.get("/v1/salud").json()["pagina_lista"] is True
     cliente.reloj.avanzar(3100)
-    assert cliente.get("/v1/salud").json() == {"ok": True, "pagina_viva": False, "pagina_lista": False}
+    # la salud también dice hace cuánto reportó la página: es lo que el medidor del pod guarda por muestra (#65)
+    assert cliente.get("/v1/salud").json() == {"ok": True, "pagina_viva": False, "pagina_lista": False, "edad_ms": 3100}
 
 
 # ── el adaptador del Conductor ────────────────────────────────────
