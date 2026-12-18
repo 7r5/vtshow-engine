@@ -484,3 +484,13 @@ def test_el_diagnostico_de_paginas_enormes_solo_lee_y_dice_lo_que_hay(tmp_path):
     for seccion in ("== configuración de THP ==", "== contadores del kernel", "== procesos (kB) ==", "== cgroup =="):
         assert seccion in r.stdout, r.stdout
     assert list(tmp_path.iterdir()) == []                                      # no dejó nada
+
+
+@posix
+def test_el_diagnostico_sale_bien_aunque_no_exista_el_cgroup_v1(tmp_path):
+    """En un cgroup v2 no hay `memory/memory.stat`: el último `[ -r … ]` falso no puede volverse el código de salida."""
+    ruta = Path(__file__).resolve().parent.parent / "despliegue" / "pod" / "diagnostico-thp.sh"
+    sin_v1 = ruta.read_text().replace("/sys/fs/cgroup/memory/memory.stat", str(tmp_path / "no-existe"))
+    (tmp_path / "d.sh").write_text(sin_v1)
+    r = subprocess.run(["sh", str(tmp_path / "d.sh")], capture_output=True, text=True, timeout=30, cwd=tmp_path)
+    assert r.returncode == 0, r.stderr
