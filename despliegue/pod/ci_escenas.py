@@ -20,10 +20,11 @@ sys.path.insert(0, str(RAIZ / "pruebas"))
 
 
 def mundo(carpeta: Path) -> int:
-    from escenas_mundo import mundo_del_pod, webm_con_ffmpeg
+    from escenas_mundo import mundo_del_pod, poner_cancion_de_mentira, webm_con_ffmpeg
     carpeta.mkdir(parents=True, exist_ok=True)
     m = mundo_del_pod(carpeta, webm=webm_con_ffmpeg(carpeta / "video.webm"))
-    print(f"personajes en {m.personajes}\narte en {m.datos / 'arte'}")
+    poner_cancion_de_mentira(m)    # el montaje de las canciones (VTSHOW_CANCIONES_HOST) necesita que la carpeta exista
+    print(f"personajes en {m.personajes}\narte en {m.datos / 'arte'}\ncanciones en {m.datos / 'personajes' / 'pixela' / 'canciones'}")
     return 0
 
 
