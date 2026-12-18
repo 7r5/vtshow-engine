@@ -22,5 +22,8 @@ for p in /proc/[0-9]*; do
 done
 echo "== cgroup =="
 for f in /sys/fs/cgroup/memory.stat /sys/fs/cgroup/memory/memory.stat; do
-  [ -r "$f" ] && grep -E '^(anon|anon_thp|file|total_rss|total_rss_huge) ' "$f"
+  if [ -r "$f" ]; then
+    grep -E '^(anon|anon_thp|file|total_rss|total_rss_huge) ' "$f"
+  fi
 done
+exit 0
