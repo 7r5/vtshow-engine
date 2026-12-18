@@ -166,6 +166,12 @@ class Escenario(_Estricto):
     lienzo: Lienzo = Lienzo()
     inicial: str
     transicion: Transicion | None = None
+    fuente_letra: str | None = None     # la tipografía de la letra del karaoke: un archivo del manifiesto (con su SHA-256)
+
+    @field_validator("fuente_letra")
+    @classmethod
+    def _fuente(cls, v):
+        return None if v is None else ruta_segura(v)
     chat: Chat = Chat()
     musica: dict[str, Lista] = {}
     medios: dict[str, Medio] = {}           # lo que piden las recetas y los efectos, por su nombre lógico
@@ -195,6 +201,8 @@ class Escenario(_Estricto):
                     usados[c.archivo] = c.tipo
         if self.transicion:
             usados[self.transicion.archivo] = "transicion"
+        if self.fuente_letra:
+            usados[self.fuente_letra] = "fuente"
         for lista in self.musica.values():
             usados.update({a: "audio" for a in lista.archivos})
         for m in self.medios.values():
