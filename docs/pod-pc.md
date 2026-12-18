@@ -2,9 +2,11 @@
 
 Un contenedor que dibuja una página web, la captura y la manda como video + audio a un servidor RTMP **local**
 (MediaMTX). **No transmite a Twitch**: si el destino no es local el pod se niega a arrancar. Sirve para una sola
-cosa: medir en la PC del manager si el video puede vivir en Docker (criterio del hito 2). Hasta que esa medición de
-2 horas se haga **en la PC, con la cocina trabajando**, el pod no está aprobado; lo que aquí se probó fue en un
-sandbox de 4 hilos (ver «Qué se probó y qué no»).
+cosa: medir en la PC del manager si el video puede vivir en Docker (criterio del hito 2). **La medición de 3 h del
+2026-12-17, en la PC y con la cocina trabajando, aprobó el criterio con la página de prueba** (CPU 12.4 % de la máquina
+en la peor ventana de 5 min, 0.007 % de fotogramas perdidos, desfase final −48 ms, memoria estable, cocina activa en el
+100 % de las ventanas de 10 min). Esa página es mínima: **falta repetirla con la página real del avatar** (hito 3), que
+gasta más. Lo demás que aquí se probó fue en un sandbox de 4 hilos (ver «Qué se probó y qué no»).
 
 ```text
  ┌──────────────────────────── contenedor `pod` ─────────────────────────────┐        ┌── `mediamtx` ──┐

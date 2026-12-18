@@ -348,7 +348,7 @@ más fiel a «la cocina estaba trabajando».
 duración (≥ 2 h evaluadas) y cocina se evalúan desde la hora 1; los reinicios y el desfase, en toda la medición. Con
 `vtshow pod informe --evaluar-desde-min N` se puede pedir otro inicio al evaluar (y se nota en el informe). La cocina «activa» =
 ≥ 5 % de CPU de la máquina de promedio en ≥ 50 % de las ventanas de 10 min (`cocina_ventana_s`); el porcentaje por muestras
-sueltas sigue en el informe. Los umbrales del documento de diseño no cambian. **Sigue sin aprobarse nada** hasta que corra.
+sueltas sigue en el informe. Los umbrales del documento de diseño no cambian.
 
 **Hallazgo de la segunda medición, a las 2 h (2026-12-17):** el registro de la PC (`vtshow pod anfitrion`) quedó **sin
 encabezado** porque el archivo ya existía (vacío) al arrancar y el código solo lo escribía si no existía; el informe
@@ -356,6 +356,33 @@ tomaba la primera fila de datos por los nombres de las columnas y decía «no ha
 Ahora `registrar` escribe el encabezado también en un archivo vacío y `informe.cargar_cocina` lee un registro sin
 encabezado (la primera celda es un número) y uno con BOM. Los datos de esa corrida no cambian: solo se vuelve a correr
 `vtshow pod informe` con el mismo archivo. Pruebas y 4 mutaciones lo cuidan.
+
+### Resultado de la medición de 3 h (2026-12-17)
+
+PC del manager, Docker Desktop con WSL 2, la cocina real trabajando las 3 h (bucle de `cocina probar`), pod recién
+levantado, `vtshow pod medir --horas 3 --calentamiento-min 60`. Cuenta de la hora 1 a la 3. **Aprobado** por el criterio
+del documento de diseño, con estas cifras:
+
+| Prueba | Resultado | Umbral |
+|---|---|---|
+| CPU sostenida (peor ventana de 5 min) | 12.4 % de la máquina (1.99 de 16 hilos; media 10.8 %) | ≤ 25 % |
+| Fotogramas perdidos | 16 de 215,287 (0.007 %) | < 0.5 % |
+| Desfase audio/video al final | −48 ms (serie −17, −10, −22, −12, −12, −8, −48; resolución ±20 ms) | < 100 ms |
+| Memoria | 826 → 829 MB (+2 MB/h) | ≤ 5 %/h |
+| Condiciones | 3 h completas, 0 reinicios, perfil 1280×720·30 fps·clave 2 s, cocina activa en el 100 % de las ventanas de 10 min (28.9 % de la máquina de promedio; la PC entera 61 %) | |
+
+- **El informe que dejó la PC decía «no concluyente»** y no lo era: el archivo del registro de la PC quedó sin
+  encabezado (ya existía vacío al arrancar el anfitrión) y la imagen no lo leía. Se arregló (vtshow-engine #7) y se
+  regeneró el informe con los mismos datos y los mismos umbrales: aprobado.
+- **La escena era la de prueba** (avatar de relleno, 10 capas de 640 px). El avatar real con sus capas y la voz gastarán
+  más: el hito 3 repite la medición con `VTSHOW_POD_ESCENA_URL` apuntando a la página real.
+- **El escalón de memoria de FFmpeg se repitió**: +139 MB en la 1.ª corrida (a ~49 min de vida de FFmpeg) y +135 MB en
+  la 2.ª (a ~57 min), en ambas una rampa de ~4 min y luego plano. No coincide con la carga de la PC. Cayó dentro del
+  calentamiento y por eso no contó, pero la regla de pendiente lo habría leído como crecimiento de caer después de la
+  hora 1. Causa desconocida (sin probar: una cola de ~36 fotogramas crudos de 1280×720).
+- **El desfase final fue la peor lectura de la serie** (−48 ms; 6 de 7 pares, con 69 ms de dispersión): pasa, pero
+  conviene medir más pares al final en la próxima.
+- Siguen siendo definiciones mías: «sostenida» = peor ventana de 5 min y «estable» = pendiente de toda la ventana ≤ 5 %/h.
 
 ## Las escenas y el avatar dentro del pod (hito 3) (2026-12-17)
 
@@ -381,7 +408,7 @@ del compose y del arranque se rompen a propósito (`pytest -m mutacion pruebas/t
 (`pod.yml`) lo mismo con Docker de verdad, más: el Chromium de la imagen reproduce webm (vp8 y vp9), mp3 y mp4 con H.264 y AAC, y una ruta de arte
 que no existe no se crea vacía.
 **Sin medir ni probar con el arte real.** Con el de verdad (los archivos de las 16 escenas, un modelo de 133 capas, un videoclip de reacción
-con sonido) falta: CPU/memoria/fotogramas con esta página (la medición de 2 h fue con la de prueba), lectura desde una carpeta de Windows
+con sonido) falta: CPU/memoria/fotogramas con esta página (las mediciones de 2 h y de 3 h fueron con la de prueba), lectura desde una carpeta de Windows
 montada en Docker Desktop (el show manda `no-store`), y la letra del karaoke (en Linux, la del sistema). **Nada de esto está aprobado.**
 
 ## Pendientes de verificar antes del primer stream real
@@ -391,7 +418,7 @@ montada en Docker Desktop (el show manda `no-store`), y la letra del karaoke (en
 - Los *scopes* exactos de EventSub para canjes de puntos y mensajes retenidos por AutoMod (hito 5).
 - Que OpenAI responda como supone el falso (ver «Cerebro con OpenAI»): `vtshow cerebro probar --completo` con la key real.
 - Meta: probado con su key real el 2026-12-17 (200, caché, esquema); falta ver dónde viene el razonamiento en `usage` y el `finish_reason` de un rechazo (ver «Meta (Muse Ember) como segundo proveedor»).
-- **Hito 2:** la primera medición de 2 horas (16 dic) **no aprobó** por mi regla (memoria +13.5 %/h, que en realidad es un escalón único de +133 MB y luego 80 min planos; cocina activa 46 % de las muestras). Se repite a 3 h con la primera hora de calentamiento y la cocina por ventanas de 10 min (`docs/pod-pc.md`). El pod **no está aprobado**.
+- **Hito 2:** la primera medición de 2 horas (16 dic) **no aprobó** por mi regla (memoria +13.5 %/h, que en realidad es un escalón único de +133 MB y luego 80 min planos; cocina activa 46 % de las muestras). La de 3 h (17 dic, 11:06 a 14:07 hora de México) **aprobó** con la página de prueba (ver «Resultado de la medición de 3 h»); falta repetirla con la página real del avatar.
 
 ## Servidor MCP para Muse (2026-12-16)
 
