@@ -7,7 +7,7 @@ Cada cuánto, qué (todo ajustable):
     10 s    CPU y memoria del contenedor (cgroup), por programa (Chromium, FFmpeg…), lo que dice FFmpeg
             (fotogramas, duplicados, descartados, bitrate) y lo que dice MediaMTX (bytes, desde cuándo está lista)
      5 min  ffprobe del stream: códec, tamaño, fps, audio, e intervalo entre fotogramas clave
-    30 min  desfase de audio y video (14 s leyendo el stream), y uno más al terminar
+    30 min  desfase de audio y video (14 s leyendo el stream), y uno más al terminar, de 26 s (el doble de pares)
      1 min  una captura de la pantalla (JPEG)
 
 Solo guarda datos crudos (JSON por líneas): el veredicto lo calcula `informe`, así los umbrales se pueden
@@ -246,7 +246,7 @@ class Fuentes(Protocol):
     def mediamtx(self) -> dict[str, Any]: ...
     def sonda(self) -> dict[str, Any]: ...
     def captura(self, destino: Path) -> bool: ...
-    def desfase(self) -> dict[str, Any]: ...
+    def desfase(self, final: bool = False) -> dict[str, Any]: ...
 
 
 @dataclass
@@ -257,6 +257,7 @@ class FuentesReales:
     ruta_mediamtx: str
     pulso_s: float = 2.0
     ventana_desfase_s: float = 14.0
+    ventana_desfase_final_s: float = 26.0      # la lectura que decide el veredicto: ~12 pares destello-pitido en vez de ~6
     ffprobe: str = "ffprobe"
 
     def cgroup(self): return leer_cgroup()
@@ -266,7 +267,9 @@ class FuentesReales:
     def mediamtx(self): return leer_mediamtx(self.api_mediamtx, self.ruta_mediamtx) if self.api_mediamtx else {"error": "sin API"}
     def sonda(self): return sonda_ffprobe(self.url, ffprobe=self.ffprobe)
     def captura(self, destino): return capturar(self.cfg, destino)
-    def desfase(self): return modulo_desfase.medir(self.url, segundos=self.ventana_desfase_s, pulso_s=self.pulso_s, ffmpeg=self.cfg.ffmpeg)
+    def desfase(self, final: bool = False):
+        segundos = self.ventana_desfase_final_s if final else self.ventana_desfase_s
+        return modulo_desfase.medir(self.url, segundos=segundos, pulso_s=self.pulso_s, ffmpeg=self.cfg.ffmpeg)
 
 
 @dataclass
@@ -342,8 +345,9 @@ def correr(op: Opciones, fuentes: Fuentes, reloj: Reloj, cfg: Config, *, detener
         if not ok:
             avisar(f"la captura {n_captura} falló")
 
-    def desfasar():
-        desfases.escribir({"epoch_ms": reloj.ahora(), **fuentes.desfase()})
+    def desfasar(final: bool = False):
+        # La lectura «al final» es la que decide el veredicto: se marca y se toma con una ventana más larga.
+        desfases.escribir({"epoch_ms": reloj.ahora(), **fuentes.desfase(final=final), **({"final": True} if final else {})})
 
     tareas = [  # nombre, periodo, qué hacer. El orden es el de prioridad cuando coinciden.
         ["muestra", op.muestra_ms, muestrear, inicio], ["captura", op.captura_ms, capturar_ahora, inicio],
@@ -368,7 +372,7 @@ def correr(op: Opciones, fuentes: Fuentes, reloj: Reloj, cfg: Config, *, detener
                 proximo_aviso += 10 * MINUTO
             reloj.dormir(max(1, min(min(t[3] for t in tareas), fin) - reloj.ahora()))
         # lo último: una muestra, una sonda, una captura y el desfase «al final» que pide el criterio
-        muestrear(); sondear(); capturar_ahora(); desfasar()
+        muestrear(); sondear(); capturar_ahora(); desfasar(final=True)
     finally:
         for s in (muestras, sondas, desfases):
             s.cerrar()

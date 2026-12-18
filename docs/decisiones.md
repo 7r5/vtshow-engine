@@ -381,7 +381,11 @@ del documento de diseño, con estas cifras:
   calentamiento y por eso no contó, pero la regla de pendiente lo habría leído como crecimiento de caer después de la
   hora 1. Causa desconocida (sin probar: una cola de ~36 fotogramas crudos de 1280×720).
 - **El desfase final fue la peor lectura de la serie** (−48 ms; 6 de 7 pares, con 69 ms de dispersión): pasa, pero
-  conviene medir más pares al final en la próxima.
+  conviene medir más pares al final en la próxima. **Hecho (issue 17):** la lectura final dura 26 s (~12 pares) y va marcada
+  `final` en `desfases.jsonl`; el informe muestra mediana, rango y dispersión. Una lectura final con más de 40 ms de
+  dispersión entre pares (lo que explica la resolución de ±20 ms) no puede ser el único respaldo del veredicto: se exige también
+  que la mediana de las últimas 3 lecturas pase, y si no hay otras lecturas queda «no concluyente». Nunca afloja nada: la
+  lectura final sola ya tiene que pasar. Con los datos de esta corrida (−48 ms, 69 ms de dispersión) el respaldo sale −12 ms y sigue aprobado.
 - Siguen siendo definiciones mías: «sostenida» = peor ventana de 5 min y «estable» = pendiente de toda la ventana ≤ 5 %/h.
 
 ## Las escenas y el avatar dentro del pod (hito 3) (2026-12-17)

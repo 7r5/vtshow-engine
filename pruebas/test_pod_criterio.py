@@ -83,6 +83,49 @@ def test_el_desfase_que_vale_es_el_del_final_aunque_antes_se_pasara():
     assert "400" in prueba(v, "desfase_audio_video").detalle                 # pero se dice
 
 
+# ── la lectura final del desfase: ruidosa no puede ser el único respaldo ─────────────────────────
+
+RUIDOSA = {"final_ms": -48.0, "inicial_ms": -17.0, "maximo_abs_ms": 48.0, "final_pares": 6, "final_min_ms": -66.0, "final_max_ms": 3.0,
+           "final_dispersion_ms": 69.0, "respaldo_ms": -12.0, "respaldo_lecturas": 3, "motivo": ""}
+
+
+def verificar_una_lectura_final_ruidosa_necesita_respaldo():
+    """Corrida real del 17 dic: −48 ms con 69 ms de dispersión entre pares. Pasa porque las últimas lecturas la respaldan."""
+    p = prueba(evaluar(con(desfase=RUIDOSA)), "desfase_audio_video")
+    assert p.estado == OK and "ruidosa" in p.detalle and "-12" in p.detalle and "6 pares" in p.detalle, p.detalle
+    # sin otras lecturas que la respalden no se aprueba ni se descarta
+    v = evaluar(con(desfase={**RUIDOSA, "respaldo_lecturas": 1, "respaldo_ms": -48.0}))
+    assert prueba(v, "desfase_audio_video").estado == SIN_DATOS and v.resultado == NO_CONCLUYENTE
+    # si el respaldo no pasa, no se aprueba aunque la lectura final sola pase
+    v = evaluar(con(desfase={**RUIDOSA, "respaldo_ms": 120.0}))
+    assert prueba(v, "desfase_audio_video").estado == FALLA and v.resultado == NO_APROBADO
+    # el respaldo nunca afloja: la lectura final sola ya tiene que pasar, sea ruidosa o no
+    for dispersion in (69.0, 5.0):
+        v = evaluar(con(desfase={**RUIDOSA, "final_ms": 100.0, "final_dispersion_ms": dispersion, "respaldo_ms": 0.0}))
+        assert prueba(v, "desfase_audio_video").estado == FALLA and v.resultado == NO_APROBADO, dispersion
+
+
+def verificar_la_dispersion_que_explica_la_resolucion_no_es_ruido():
+    """40 ms (±20 ms de resolución) es lo que explica el instrumento: hasta ahí la lectura final vale sola."""
+    sola = {**RUIDOSA, "respaldo_ms": 300.0}
+    assert prueba(evaluar(con(desfase={**sola, "final_dispersion_ms": 40.0})), "desfase_audio_video").estado == OK
+    assert prueba(evaluar(con(desfase={**sola, "final_dispersion_ms": 40.1})), "desfase_audio_video").estado == FALLA
+    assert prueba(evaluar(con(desfase={**sola, "final_dispersion_ms": 3.0})), "desfase_audio_video").estado == OK
+
+
+def test_una_lectura_final_ruidosa_necesita_respaldo():
+    verificar_una_lectura_final_ruidosa_necesita_respaldo()
+
+
+def test_la_dispersion_que_explica_la_resolucion_no_es_ruido():
+    verificar_la_dispersion_que_explica_la_resolucion_no_es_ruido()
+
+
+def test_un_resumen_viejo_sin_dispersion_se_evalua_como_siempre():
+    v = evaluar(con(desfase={"final_ms": -48.0, "maximo_abs_ms": 48.0, "motivo": ""}))
+    assert prueba(v, "desfase_audio_video").estado == OK
+
+
 def test_los_umbrales_se_pueden_ajustar_sin_tocar_los_datos():
     r = con(cpu={"peor_ventana_pct": 30.0})
     assert evaluar(r).resultado == NO_APROBADO
