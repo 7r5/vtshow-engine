@@ -9,6 +9,27 @@ on:
   push:
     branches: [main]
   pull_request:
+    # El pod solo se prueba cuando el PR toca algo que puede afectarlo. Se parte de «todo» y se quita lo que el pod no lee
+    # (lo último que coincide manda): si un archivo nuevo no está en la lista de quitados, el pod corre, que es lo seguro.
+    # Se queda dentro lo que el pod sí lee aunque no lo parezca: personajes/ (las pruebas lo copian entero), vtshow/voz
+    # (vtshow/personajes importa sus filtros) y los ayudantes de pruebas del pod. pruebas/test_ci_filtro_pod.py lo vigila.
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!*.md'
+      - '!vtshow/cerebro/**'
+      - '!vtshow/cocina/**'
+      - '!vtshow/mcp/**'
+      - '!despliegue/*'
+      - '!pruebas/**'
+      - 'pruebas/test_pod_*.py'
+      - 'pruebas/pod_comun.py'
+      - 'pruebas/conftest.py'
+      - 'pruebas/escenas_mundo.py'
+      - 'pruebas/avatar_mundo.py'
+      - 'pruebas/modelo_falso.py'
+      - '!.github/workflows/ci.yml'
+      - '!.github/workflows/docs.yml'
 
 # Una corrida por rama: si llega otro commit al PR, la anterior se cancela. En main nunca se cancela (cada mezcla tiene su veredicto).
 concurrency:
@@ -23,6 +44,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - name: Programas que las pruebas del pod usan de verdad
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg xvfb pulseaudio x11-utils
       - run: pip install -e ".[dev]"
@@ -52,6 +75,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - name: Lo que revisa las capturas en el runner
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg

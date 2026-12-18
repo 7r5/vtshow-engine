@@ -1,0 +1,29 @@
+name: docs
+
+# Para los PR que solo tocan documentación: ci.yml y pod.yml no corren ahí (tardan ~20 min), así que este es su check.
+# Es ligero a propósito (~1 min) pero no es un pase automático: revisa que los enlaces relativos de los .md existan y
+# que el repo (documentación incluida) no traiga ninguna API key.
+on:
+  pull_request:
+    # También cuando cambia este mismo check (si no, un cambio en el revisor de enlaces nunca se probaría en un PR).
+    paths: ['docs/**', '*.md', '.github/workflows/docs.yml', '.github/scripts/**']
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e ".[dev]"
+      - name: Los enlaces relativos de los .md apuntan a archivos que existen
+        run: python .github/scripts/revisar_enlaces.py
+      - name: Ninguna API key en el repo (la misma prueba que corre en ci.yml)
+        run: pytest pruebas/test_cerebro_openai.py::test_en_el_repo_no_hay_ninguna_key_ni_su_archivo
