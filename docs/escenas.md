@@ -65,8 +65,16 @@ VTSHOW_POD_ESCENA_CMD="vtshow escenas servir --personaje pixela"
 VTSHOW_POD_ESCENA_URL="http://127.0.0.1:8773/"          # con ?medir=1 marca destello y pitido para medir el desfase
 ```
 
-La imagen del pod de hoy **no trae `personajes/` ni `datos/`**: falta montarlos (con `VTSHOW_PERSONAJES` y
-`VTSHOW_DATOS`) en su compose. Tampoco hay todavía un proceso del Conductor que use `EscenaWeb` en vivo.
+Dentro del pod, `personajes/` y `datos/arte` entran montados en solo lectura con `despliegue/pod/compose.escenas.yaml`,
+que ya trae esas dos líneas (y no monta nada más de `datos/`): pasos y lo que falta probar con el arte de verdad en
+[`pod-pc.md`](pod-pc.md#las-escenas-y-el-avatar-de-un-personaje-dentro-del-pod-hito-3). Para cambiar de escena en un show que ya está sirviendo
+(y confirmar que la página la muestra):
+
+```bash
+vtshow escenas ir "EN VIVO" [--url http://127.0.0.1:8773]
+```
+
+Todavía no hay un proceso del Conductor que use `EscenaWeb` en vivo dentro del pod.
 
 ## Lo que no es igual que en OBS
 
