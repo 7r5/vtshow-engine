@@ -108,6 +108,18 @@ def test_revocar_quita_solo_ese_cliente_y_personaje(nucleo):
     assert tokens.revocar("cocina", "pixela") == 0
 
 
+def test_rotar_es_revocar_primero_y_crear_despues():
+    """`revocar` es por cliente y personaje, no por token: si ya existe el nuevo, también lo apaga (docs/despliegue-nas.md)."""
+    tokens = Tokens()
+    viejo = tokens.nuevo("cocina", ["pixela"])
+    assert tokens.revocar("cocina", "pixela") == 1
+    nuevo = tokens.nuevo("cocina", ["pixela"])
+    assert tokens.verificar(viejo) is None and tokens.verificar(nuevo).cliente == "cocina"
+    # al revés, con los dos creados, se van los dos: por eso la rotación revoca antes de crear
+    tokens.nuevo("cocina", ["pixela"])
+    assert tokens.revocar("cocina", "pixela") == 2 and tokens.verificar(nuevo) is None
+
+
 def test_token_revocado_recibe_401_y_los_demas_siguen(nucleo, tmp_path):
     ruta = tmp_path / "tokens.yaml"
     tokens = Tokens()
