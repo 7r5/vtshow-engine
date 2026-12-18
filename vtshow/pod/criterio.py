@@ -35,6 +35,7 @@ class Umbrales:
     cpu_ventana_s: float = 300.0              # «sostenida» = la peor ventana de este largo
     perdidos_max_pct: float = 0.5
     desfase_max_ms: float = 100.0
+    desfase_dispersion_max_ms: float = 40.0   # lo que explica la resolución (±20 ms): más dispersión entre pares es ruido de la lectura
     memoria_crecimiento_max_pct_h: float = 5.0
     memoria_calentamiento_s: float = 600.0    # lo que Chromium crece al abrir la escena no cuenta
     memoria_min_span_s: float = 180.0         # con menos que esto no hay pendiente que valga
@@ -139,10 +140,29 @@ def evaluar(r: dict[str, Any], u: Umbrales = Umbrales()) -> Veredicto:
                             "no se pudo medir el desfase al final" + (f" ({des['motivo']})" if des and des.get("motivo") else "")))
     else:
         inicial = f"al principio {des['inicial_ms']:+.0f} ms" if des.get("inicial_ms") is not None else "sin medida inicial"
-        pruebas.append(Prueba("desfase_audio_video", OK if abs(des["final_ms"]) < u.desfase_max_ms else FALLA, des["final_ms"],
-                              f"< {u.desfase_max_ms:g} ms",
-                              f"al final {des['final_ms']:+.0f} ms ({inicial}; el mayor en toda la medición "
-                              f"{des['maximo_abs_ms']:.0f} ms; resolución ±20 ms)"))
+        disp, pares = des.get("final_dispersion_ms"), des.get("final_pares")
+        lectura = f"al final {des['final_ms']:+.0f} ms" + (f" (mediana de {pares} pares" + (f", de {des['final_min_ms']:+.0f} a {des['final_max_ms']:+.0f} ms)"
+                                                       if des.get("final_min_ms") is not None else ")") if pares else "")
+        resto = f"{inicial}; el mayor en toda la medición {des['maximo_abs_ms']:.0f} ms; resolución ±20 ms"
+        # Una lectura final más dispersa de lo que explica la resolución no puede ser el único respaldo del veredicto:
+        # se exige además que la mediana de las últimas lecturas pase. Nunca afloja nada: la lectura final sola ya tiene que pasar.
+        ruidosa = disp is not None and disp > u.desfase_dispersion_max_ms
+        respaldo, n_resp = des.get("respaldo_ms"), des.get("respaldo_lecturas") or 0
+        if abs(des["final_ms"]) >= u.desfase_max_ms:
+            estado, detalle = FALLA, f"{lectura} ({resto})"
+        elif not ruidosa:
+            estado, detalle = OK, f"{lectura} ({resto})"
+        else:
+            ruido = (f"lectura ruidosa: dispersión de {disp:.0f} ms entre pares, más de los {u.desfase_dispersion_max_ms:g} ms que explica la resolución")
+            if n_resp < 2 or respaldo is None:
+                estado, detalle = SIN_DATOS, f"{lectura}, pero {ruido}, y no hay otras lecturas que la respalden ({resto})"
+            else:
+                estado = OK if abs(respaldo) < u.desfase_max_ms else FALLA
+                detalle = (f"{lectura}; {ruido}; respaldo: mediana de las últimas {n_resp} lecturas {respaldo:+.0f} ms ({resto})")
+        if estado == SIN_DATOS:
+            pruebas.append(_sin("desfase_audio_video", f"< {u.desfase_max_ms:g} ms", detalle))
+        else:
+            pruebas.append(Prueba("desfase_audio_video", estado, des["final_ms"], f"< {u.desfase_max_ms:g} ms", detalle))
     mem = r.get("memoria")
     pruebas.append(_sin("memoria_estable", f"crece ≤ {u.memoria_crecimiento_max_pct_h:g} % por hora", "muestras insuficientes después del calentamiento")
                    if mem is None else

@@ -88,7 +88,7 @@ vieja con `vtshow pod informe` y se obtiene lo que sus datos permitan.
 |---|---|
 | CPU sostenida ≤ 25 % de la máquina | CPU del contenedor entero (cgroup) menos la de la propia medición, en la **peor ventana de 5 min**, entre `VTSHOW_POD_HILOS_MAQUINA` (16). Se salta el calentamiento (2 min) |
 | Fotogramas perdidos < 0.5 % | (duplicados + descartados que cuenta FFmpeg) / fotogramas totales, tras el calentamiento |
-| Desfase de audio y video < 100 ms **al final** | Destello y pitido simultáneos de la página, leídos en el stream; mediana de unos 6 pares; resolución ±20 ms. Se mide al inicio, cada 30 min y al terminar |
+| Desfase de audio y video < 100 ms **al final** | Destello y pitido simultáneos de la página, leídos en el stream; mediana de unos 6 pares (la lectura final, la que decide, lee 26 s: unos 12 pares); resolución ±20 ms. Se mide al inicio, cada 30 min y al terminar. Si la lectura final se dispersa más de lo que explica la resolución (más de 40 ms entre pares) el informe lo dice y se exige además que la mediana de las últimas 3 lecturas pase (nunca afloja: la final sola ya tiene que pasar) |
 | Memoria estable | Memoria de trabajo del contenedor (como `docker stats`); pendiente por mínimos cuadrados tras 10 min de calentamiento (o tras el calentamiento declarado, si es más largo); pasa si crece ≤ 5 % por hora |
 
 Condiciones sin las cuales ningún número vale (si faltan, el resultado es **no concluyente**, nunca «aprobado»):

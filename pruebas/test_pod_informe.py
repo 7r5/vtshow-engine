@@ -416,3 +416,29 @@ def verificar_un_registro_sin_encabezado_cuenta_como_registro_de_la_pc(tmp_path)
 
 def test_un_registro_sin_encabezado_cuenta_como_registro_de_la_pc(tmp_path):
     verificar_un_registro_sin_encabezado_cuenta_como_registro_de_la_pc(tmp_path)
+
+
+# ── la lectura final del desfase: mediana, dispersión y respaldo ─────────────────────────────────
+
+def verificar_la_lectura_final_ruidosa_se_dice_y_se_respalda_con_las_ultimas(tmp_path):
+    ruido = lambda t: 70.0 if t > 7000 else 3.0                       # solo la lectura final sale dispersa
+    r, v = evaluar(tmp_path, desfase=lambda t: -48.0 if t > 7000 else -12.0, dispersion=ruido)
+    d = r["desfase"]
+    assert d["final_pares"] == 12 and d["final_dispersion_ms"] == 70.0 and d["respaldo_lecturas"] == 3, d
+    assert d["respaldo_ms"] == -12.0, d                              # la mediana de las tres últimas: -12, -12, -48
+    p = prueba(v, "desfase_audio_video")
+    assert p.estado == "ok" and "ruidosa" in p.detalle and "12 pares" in p.detalle, p.detalle
+    assert "ruidosa" in (tmp_path / "informe.md").read_text()
+    # si lo que respalda tampoco pasa, no se aprueba
+    r2, v2 = evaluar(tmp_path / "malo", desfase=lambda t: -48.0 if t > 7000 else -150.0, dispersion=ruido)
+    assert prueba(v2, "desfase_audio_video").estado == "falla" and v2.resultado == NO_APROBADO
+
+
+def test_la_lectura_final_ruidosa_se_dice_y_se_respalda_con_las_ultimas(tmp_path):
+    verificar_la_lectura_final_ruidosa_se_dice_y_se_respalda_con_las_ultimas(tmp_path)
+
+
+def test_una_lectura_final_limpia_no_menciona_ruido(tmp_path):
+    r, v = evaluar(tmp_path, desfase=lambda t: -20.0)
+    assert prueba(v, "desfase_audio_video").estado == "ok" and "ruidosa" not in prueba(v, "desfase_audio_video").detalle
+    assert r["desfase"]["final_dispersion_ms"] == 3.0
