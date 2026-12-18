@@ -68,9 +68,9 @@ def _detalle_memoria(ruta: Path, nombres: dict[str, str]) -> dict[str, int]:
 
 
 _DETALLE_V2 = {"anon": "anon", "archivo": "file", "compartida": "shmem", "archivo_activo": "active_file",
-               "archivo_inactivo": "inactive_file", "nucleo": "kernel"}
+               "archivo_inactivo": "inactive_file", "nucleo": "kernel", "anon_thp": "anon_thp"}
 _DETALLE_V1 = {"anon": "total_rss", "archivo": "total_cache", "compartida": "total_shmem",
-               "archivo_activo": "total_active_file", "archivo_inactivo": "total_inactive_file"}
+               "archivo_activo": "total_active_file", "archivo_inactivo": "total_inactive_file", "anon_thp": "total_rss_huge"}
 
 
 def leer_cgroup(raiz: str = "/sys/fs/cgroup") -> dict[str, Any] | None:
@@ -100,10 +100,22 @@ def leer_cgroup(raiz: str = "/sys/fs/cgroup") -> dict[str, Any] | None:
     return None
 
 
+def _paginas_enormes(ruta: Path) -> int | None:
+    """Bytes de memoria anónima de un proceso que el kernel tiene en páginas enormes (THP), de `smaps_rollup`."""
+    try:
+        for linea in ruta.read_text().splitlines():
+            if linea.startswith("AnonHugePages:"):
+                return int(linea.split()[1]) * 1024                  # el archivo da kB
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
 def leer_procesos(proc: str = "/proc", excluir_desde: int | None = None) -> dict[str, dict[str, int]]:
     """Por programa: procesos, CPU acumulada (ticks de reloj) y memoria residente (bytes).
 
     `excluir_desde`: el pid de la medición; ella y todo lo que lanzó (ffprobe, ffmpeg) no cuentan como pod.
+    `thp_bytes`: parte de esa memoria que está en páginas enormes; solo aparece si el kernel deja leerla.
     """
     pagina = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
     filas: dict[int, tuple[str, int, int, int]] = {}
@@ -136,7 +148,55 @@ def leer_procesos(proc: str = "/proc", excluir_desde: int | None = None) -> dict
         g["n"] += 1
         g["cpu_ticks"] += ticks
         g["rss_bytes"] += rss
+        enormes = _paginas_enormes(Path(proc) / str(pid) / "smaps_rollup")
+        if enormes is not None:
+            g["thp_bytes"] = g.get("thp_bytes", 0) + enormes
     return grupos
+
+
+def leer_vmstat_thp(ruta: str = "/proc/vmstat") -> dict[str, int]:
+    """Lo que hace el kernel con las páginas enormes, de todo el sistema (la VM de WSL2, no solo el contenedor).
+
+    `colapsos`: páginas que `khugepaged` juntó después de que el programa las usó (si sube a la vez que la memoria de FFmpeg,
+    es el escalón); `fallos`: páginas enormes dadas al primer uso; `paginas`: las que hay ahora. Lo que falte se omite.
+    """
+    nombres = {"colapsos": "thp_collapse_alloc", "fallos": "thp_fault_alloc", "paginas": "nr_anon_transparent_hugepages"}
+    try:
+        valores = {}
+        for linea in Path(ruta).read_text().splitlines():
+            nombre, _, valor = linea.partition(" ")
+            if nombre in nombres.values():
+                valores[nombre] = int(valor)
+    except (OSError, ValueError):
+        return {}
+    return {nuestro: valores[suyo] for nuestro, suyo in nombres.items() if suyo in valores}
+
+
+def leer_thp(raiz: str = "/sys/kernel/mm/transparent_hugepage") -> dict[str, Any]:
+    """Cómo tiene el kernel configuradas las páginas enormes: modo (`always`, `madvise` o `never`) y ritmo de `khugepaged`."""
+    r = Path(raiz)
+
+    def texto(ruta: Path) -> str | None:
+        try:
+            return ruta.read_text().strip()
+        except OSError:
+            return None
+
+    def numero(ruta: Path) -> int | None:
+        try:
+            return int(ruta.read_text())
+        except (OSError, ValueError):
+            return None
+
+    def elegido(opciones: str | None) -> str | None:        # «always [madvise] never» → madvise
+        if opciones is None:
+            return None
+        return next((x.strip("[]") for x in opciones.split() if x.startswith("[")), opciones)
+
+    datos = {"modo": elegido(texto(r / "enabled")), "defrag": elegido(texto(r / "defrag")),
+             "khugepaged_pausa_ms": numero(r / "khugepaged" / "scan_sleep_millisecs"),
+             "khugepaged_paginas": numero(r / "khugepaged" / "pages_to_scan")}
+    return {k: v for k, v in datos.items() if v is not None}
 
 
 def cpu_propia_us() -> int:
@@ -241,6 +301,7 @@ def esquinas_con_navegador(imagen: Path | str, *, ffmpeg: str = "ffmpeg", luma_m
 class Fuentes(Protocol):
     def cgroup(self) -> dict[str, Any] | None: ...
     def procesos(self) -> dict[str, dict[str, int]]: ...
+    def thp(self) -> dict[str, int]: ...
     def propia_us(self) -> int: ...
     def estado_pod(self) -> dict[str, Any] | None: ...
     def mediamtx(self) -> dict[str, Any]: ...
@@ -262,6 +323,7 @@ class FuentesReales:
 
     def cgroup(self): return leer_cgroup()
     def procesos(self): return leer_procesos(excluir_desde=os.getpid())
+    def thp(self): return leer_vmstat_thp()
     def propia_us(self): return cpu_propia_us()
     def estado_pod(self): return leer_estado_pod(self.cfg.ruta_estado)
     def mediamtx(self): return leer_mediamtx(self.api_mediamtx, self.ruta_mediamtx) if self.api_mediamtx else {"error": "sin API"}
@@ -306,7 +368,7 @@ def metadatos(c: Config, op: Opciones, version_cgroup: int | None) -> dict[str, 
             return "?"
     return {
         "hilos_visibles": os.cpu_count(), "clk_tck": os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100, "sistema": platform.platform(), "python": sys.version.split()[0],
-        "ffmpeg": version(c.ffmpeg), "cgroup": version_cgroup,
+        "ffmpeg": version(c.ffmpeg), "cgroup": version_cgroup, "thp": leer_thp(),
         "perfil": {"ancho": c.ancho, "alto": c.alto, "fps": c.fps, "kbps": c.kbps, "audio_kbps": c.audio_kbps,
                    "clave_cada_s": c.clave_cada_s, "preset": c.preset},
         "plan": {"duracion_s": op.duracion_ms // 1000, "muestra_s": op.muestra_ms // 1000, "sonda_s": op.sonda_ms // 1000,
@@ -333,7 +395,8 @@ def correr(op: Opciones, fuentes: Fuentes, reloj: Reloj, cfg: Config, *, detener
         nonlocal n_muestras
         n_muestras += 1
         muestras.escribir({"epoch_ms": reloj.ahora(), "cgroup": fuentes.cgroup(), "propia_us": fuentes.propia_us(),
-                           "procesos": fuentes.procesos(), "pod": fuentes.estado_pod(), "mediamtx": fuentes.mediamtx()})
+                           "procesos": fuentes.procesos(), "thp": fuentes.thp(), "pod": fuentes.estado_pod(),
+                           "mediamtx": fuentes.mediamtx()})
 
     def sondear():
         sondas.escribir({"epoch_ms": reloj.ahora(), **fuentes.sonda()})
