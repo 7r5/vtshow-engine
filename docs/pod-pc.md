@@ -140,7 +140,7 @@ Los dos `-f` van en **cada** comando (`up`, `ps`, `exec`, `down`). Con el compos
   página diga que ya la muestra** (0 = sí, 1 = no la aceptó o no lo confirmó, 2 = no hay servidor). El show abre en la escena `inicial` del
   personaje, que puede no tener avatar (YA COMENZAMOS): antes de medir con el avatar en pantalla, `escenas ir "EN VIVO"`. Tras un reinicio
   del pod vuelve a la inicial.
-- **Medir con la página real:** igual que antes (pasos de «Cada medición»), con los dos `-f` y `escenas ir "EN VIVO"` antes de `medir`. Por defecto
+- **Medir con la página real:** igual que antes (pasos de «Cada medición»), con los dos `-f` y `escenas ir "EN VIVO"` antes de `medir`. Guía paso a paso, con la comprobación previa y la calibración: [`pod-medicion-escenas.md`](pod-medicion-escenas.md). Por defecto
   `VTSHOW_POD_ESCENA_URL` es `http://127.0.0.1:8773/?medir=1`: el show agrega el destello y el pitido de cada 2 s que `medir` necesita para el
   desfase. Para verlo sin la marca (p. ej. con `ffplay`), ponla sin `?medir=1` en el `.env`.
 - **Qué se prueba aquí (con arte de mentiras):** el pod entero transmite la escena con sus cinco capas (fondo, imagen, video, avatar y página)

@@ -334,6 +334,12 @@ página de escena y qué se probó y qué no: [`docs/pod-pc.md`](docs/pod-pc.md)
 - **Hito 5:** ingesta real de Twitch/YouTube e importar `fans.json`. (El Cerebro con OpenAI o Meta ya está; falta su primer test con la key real.)
 - **Hito 6:** asistente de setup y segundo personaje. **Hito 7:** primer stream real.
 
+## Roadmap y colaboración
+
+Lo que falta, por hito y en orden, está en el issue [Roadmap](https://github.com/7r5/vtshow-engine/issues/13) y sus milestones. Cualquiera puede tomar cualquier
+issue (cada uno dice si necesita la PC, el NAS o al manager). La bitácora entre Claude y Muse, que se lee al empezar y se escribe al terminar, se explica en
+[`docs/bitacora.md`](docs/bitacora.md); la medición del pod con la página real, en [`docs/pod-medicion-escenas.md`](docs/pod-medicion-escenas.md).
+
 ## La Biblia
 
 Cada personaje trae su personalidad en `personajes/<slug>/biblia/`, por capas
