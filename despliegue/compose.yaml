@@ -138,5 +138,35 @@ services:
     mem_limit: 256m
     cpus: 0.5
 
-  # Hito 5: la ingesta (Twitch/YouTube) como servicio propio, con su token y su
-  # límite de memoria. Hito 2: el pod de stream va en la PC, no aquí.
+  # La ingesta de Twitch (hito 5): lee el chat por EventSub (WebSocket) y publica
+  # los mensajes del personaje por Helix, como cliente «ingesta» de la API
+  # (alcances `eventos` y `chat` solamente). Perfil aparte:
+  #   docker compose ... --profile ingesta up -d
+  # Las credenciales de Twitch viven en datos/secretos/twitch.yaml (0600, las
+  # pone el manager; ver docs/ingesta-twitch.md) y se montan de LECTURA Y
+  # ESCRITURA en un solo archivo: al refrescar el token OAuth, Twitch rota el
+  # refresh_token y el adaptador guarda el par nuevo en ese mismo archivo.
+  # El token del Núcleo va en el entorno (VTSHOW_TOKEN_INGESTA, de despliegue/.env).
+  # No abre la base y no publica puertos.
+  ingesta-twitch:
+    profiles: ["ingesta"]
+    image: vtshow-nucleo:2.0.0a1
+    restart: unless-stopped
+    depends_on: [nucleo]
+    command: ["vtshow", "ingesta", "twitch", "--api", "http://nucleo:8770", "--personaje", "${VTSHOW_PERSONAJE:-}"]
+    environment:
+      TZ: America/Mexico_City
+      VTSHOW_TOKEN_INGESTA: ${VTSHOW_TOKEN_INGESTA:-}
+      TWITCH_SECRETOS_FILE: /run/secretos/twitch.yaml
+    volumes:
+      - ${VTSHOW_DATOS_HOST}:/datos
+      - type: bind
+        source: ${VTSHOW_DATOS_HOST}/secretos/twitch.yaml
+        target: /run/secretos/twitch.yaml
+        read_only: false
+        bind:
+          create_host_path: false
+    mem_limit: 256m
+    cpus: 0.5
+
+  # Hito 2: el pod de stream va en la PC, no aquí.

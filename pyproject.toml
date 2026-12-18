@@ -16,6 +16,7 @@ dependencies = [
   "tzdata>=2024.1",
   "mcp>=2.3,<3",
   "numpy>=1.26",
+  "websockets>=12,<16",
 ]
 
 [project.optional-dependencies]
