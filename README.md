@@ -323,8 +323,8 @@ cómo se hace la primera prueba: [`docs/cocina-pc.md`](docs/cocina-pc.md); confi
 (x264 en CPU, 1280×720 a 30 fps, 3000 kbps fijos) y la manda a un MediaMTX **local**; nunca a Twitch. `vtshow pod
 medir` y `vtshow pod informe` miden CPU, memoria, fotogramas perdidos y desfase de audio y video durante 2 horas y
 dan el veredicto del criterio (aprobado, no aprobado o no concluyente). Pasos en la PC, criterio, contrato con la
-página de escena y qué se probó y qué no: [`docs/pod-pc.md`](docs/pod-pc.md). **La medición real en la PC del manager
-está pendiente: hasta entonces el pod no está aprobado.**
+página de escena y qué se probó y qué no: [`docs/pod-pc.md`](docs/pod-pc.md). **La medición de 3 h en la PC del manager
+(17 dic, cocina trabajando) aprobó el criterio con la página de prueba; falta repetirla con la página real del avatar (hito 3).**
 
 ## Siguiente
 
