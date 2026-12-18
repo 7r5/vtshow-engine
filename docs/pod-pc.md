@@ -88,6 +88,10 @@ son páginas enormes del kernel (`AnonHugePages`). Sirve para saber si el escal�
 páginas a la vez. Los datos crudos están en `muestras.jsonl` (`procesos.<programa>.thp_bytes`, `cgroup.detalle.anon_thp`, `thp`)
 y `meta.json` (`thp`: modo del kernel y ritmo de `khugepaged`).
 
+Para mirarlo en un pod que ya está corriendo, sin cambiar nada (solo lectura; da el modo de THP, los contadores del kernel y lo que
+tiene en páginas enormes cada programa): `docker compose -f despliegue/pod/compose.yaml exec -T pod sh -s < despliegue/pod/diagnostico-thp.sh`
+(con los mismos `-f` con que se levantó). Si `AnonHugePages` de FFmpeg ronda los 130 MB o más con ~500 MB residentes, el escalón es de ahí.
+
 ## El criterio y el veredicto
 
 | Medida (umbral del documento de diseño) | Cómo se calcula aquí |
