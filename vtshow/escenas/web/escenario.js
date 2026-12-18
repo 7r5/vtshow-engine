@@ -460,16 +460,30 @@ function manejar(o) {
   reportar(true);
 }
 
+/** Un `fetch` con tiempo máximo: si la petición nunca se resuelve, se aborta y el llamador se entera.
+ * Sin esto, un solo reporte colgado dejaba `enVuelo` en `true` para siempre y la página no volvía a
+ * reportar (medición del 17 dic: dejó de reportar a los ~57 min, #65), y un cuelgue en el bucle de
+ * órdenes dejaba de recibir órdenes. */
+async function fetchConTope(url, topeMs, opciones = {}) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), topeMs);
+  try {
+    return await fetch(url, { ...opciones, signal: ctl.signal });
+  } finally {
+    clearTimeout(t);
+  }
+}
+
 async function bucleOrdenes() {
   let seq = null;
   for (;;) {
     try {
       if (seq === null) {
-        seq = (await (await fetch("/v1/ordenes")).json()).seq; // al abrir (o recargar) no se repite lo viejo
-        const { escena_pedida } = await (await fetch("/escenario.json")).json(); // …pero la escena sí es la última pedida
+        seq = (await (await fetchConTope("/v1/ordenes", 2000)).json()).seq; // al abrir (o recargar) no se repite lo viejo
+        const { escena_pedida } = await (await fetchConTope("/escenario.json", 2000)).json(); // …pero la escena sí es la última pedida
         cambiar(escena_pedida);
       }
-      const r = await (await fetch(`/v1/ordenes?desde=${seq}&espera=20`)).json();
+      const r = await (await fetchConTope(`/v1/ordenes?desde=${seq}&espera=20`, 25000)).json();
       for (const o of r.ordenes) {
         seq = Math.max(seq, o.seq);
         try { manejar(o); } catch (e) { error(`orden ${o.tipo}: ${e.message}`); }
@@ -506,7 +520,7 @@ async function reportar(ya = false) {
   enVuelo = true;
   ultimo = t;
   try {
-    await fetch("/v1/estado", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(foto()) });
+    await fetchConTope("/v1/estado", 2000, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(foto()) });
   } catch { /* sin servidor: se reporta cuando vuelva */ } finally { enVuelo = false; }
 }
 
