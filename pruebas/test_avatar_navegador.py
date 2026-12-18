@@ -403,6 +403,13 @@ def test_una_voz_debil_no_abre_la_boca_y_una_normal_si(pagina):
     assert [x["abierta"] for x in pagina.foto()["canto"]["evidencia"]["boca"]] == [True, False, True, False]
 
 
+def segundos_con_la_boca_abierta(muestras):
+    """`muestras` = [ms, boca abierta, estado de la voz] tomadas con un setInterval de 20 ms. Con la máquina cargada el
+    intervalo se atrasa, así que contar muestras × 20 ms se queda corto: cada muestra con la boca abierta y la voz sonando
+    vale lo que pasó hasta la siguiente."""
+    return sum(b[0] - a[0] for a, b in zip(muestras, muestras[1:]) if a[1] and a[2] == "sonando") / 1000
+
+
 def test_la_boca_por_envolvente_vuelve_a_la_boca_de_la_voz_al_terminar(pagina):
     """Dos bocas con umbrales distintos (relativo a la voz fuerte / volumen absoluto): al terminar la canción
     la voz que habla usa la suya y la boca se mueve con ella."""
@@ -410,12 +417,12 @@ def test_la_boca_por_envolvente_vuelve_a_la_boca_de_la_voz_al_terminar(pagina):
     cantar_completa(pagina, p, "c-dos-bocas", boca_por="envolvente", boca=envolvente_de([(a, b, 200) for a, b, _ in GUIA_RAFAGAS], DURACION_MS / 1000), guia=None, guia_sha256=None)
     pagina.orden(tipo="cerrar_canto", expresion_final="feliz")
     esperar(lambda: pagina.foto()["limpio"], 5)
-    ev(p, "() => { window.__boca = []; setInterval(() => window.__boca.push([window.avatarPrueba.pagina.boca.abierta, window.avatarPrueba.pagina.voz?.estado ?? null]), 20); }")
+    ev(p, "() => { window.__boca = []; setInterval(() => window.__boca.push([performance.now(), window.avatarPrueba.pagina.boca.abierta, window.avatarPrueba.pagina.voz?.estado ?? null]), 20); }")
     pagina.orden(tipo="hablar", clave="v-despues", ref="voz/frase.wav", sha256=pagina.hashes["voz"])
     esperar(lambda: (pagina.foto().get("voz") or {}).get("estado") == "sonando", 5)
     esperar(lambda: (pagina.foto().get("voz") or {}).get("estado") == "terminado", 6)
-    sonando = [m for m in ev(p, "window.__boca") if m[1] == "sonando"]
-    assert 0.7 < len([m for m in sonando if m[0]]) * 0.02 < 1.4, "la boca se movió con la voz, no con la canción de antes"
+    seg = segundos_con_la_boca_abierta(ev(p, "window.__boca"))
+    assert 0.7 < seg < 1.4, f"la boca se movió con la voz, no con la canción de antes ({seg:.2f} s abierta)"
     assert ev(p, "window.avatarPrueba.pagina.boca === window.avatarPrueba.pagina.bocaVoz")
     assert pagina.foto()["pagina"]["errores"] == []
 
@@ -538,7 +545,7 @@ def test_al_hablar_la_boca_sigue_a_la_voz_y_al_terminar_se_cierra(pagina):
     abiertas = [m for m in sonando if m[1]]
     assert abiertas, "la boca nunca se abrió mientras hablaba"
     # la ráfaga dura 1 s de 3: la boca estuvo abierta aproximadamente ese tiempo, no todo el audio
-    seg = len(abiertas) * 0.02
+    seg = segundos_con_la_boca_abierta(muestras)
     assert 0.7 < seg < 1.4, f"{seg:.2f} s con la boca abierta"
     assert not [m for m in muestras if m[2] == "terminado" and m[1] and m is muestras[-1]]
     time.sleep(0.2)

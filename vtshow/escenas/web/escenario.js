@@ -42,6 +42,10 @@ function error(texto) {
   console.error(texto);
 }
 
+/** play() se rechaza con AbortError cuando la propia página lo interrumpe (pause(), otro src o load()): es lo que pasa al
+ *  cambiar de escena con la pista aún cargando, no un fallo. Lo demás (NotAllowedError, no soportado…) sí se reporta. */
+const sinInterrupcion = (reporta) => (e) => { if (e?.name !== "AbortError") reporta(e); };
+
 function aplicar(el, estilos) {
   Object.assign(el.style, estilos);
 }
@@ -225,7 +229,7 @@ function cortar(escena, nuevas) {
     const { capa, z } = p;
     if (p.propia) {
       p.el.classList.remove("esperando");
-      if (p.el.tagName === "VIDEO") p.el.play().catch((e) => error(`video ${capa.archivo}: ${e.message}`));
+      if (p.el.tagName === "VIDEO") p.el.play().catch(sinInterrupcion((e) => error(`video ${capa.archivo}: ${e.message}`)));
     } else if (capa.tipo === "chat" || (capa.tipo === "pagina" && capa.persistente)) {
       const clave = capa.tipo === "chat" ? "chat" : `pagina:${capa.url}`;
       const dato = persistentes.get(clave);
@@ -320,7 +324,7 @@ function ponerFondo(nombre) {
     if (fondo !== propio) return;
     propio.i = M.siguientePista(lista.pistas.length, propio.i, lista.azar);
     audio.src = lista.pistas[propio.i];
-    audio.play().catch((e) => error(`música ${nombre}: ${e.message}`));
+    audio.play().catch(sinInterrupcion((e) => error(`música ${nombre}: ${e.message}`)));
   };
   audio.addEventListener("ended", sigue);
   audio.addEventListener("playing", () => { propio.fallos = 0; });
@@ -350,7 +354,7 @@ function iniciarMusica({ clave, archivo, nivel }) {
   audio.volume = nivel * medio.volumen;
   musica = { clave, archivo, audio, base: medio.volumen, reloj: null };
   audio.addEventListener("error", () => { error(`música ${archivo}: no cargó`); if (musica?.audio === audio) apagarMusica(); });
-  audio.play().catch((e) => { error(`música ${archivo}: ${e.message}`); if (musica?.audio === audio) apagarMusica(); });
+  audio.play().catch(sinInterrupcion((e) => { error(`música ${archivo}: ${e.message}`); if (musica?.audio === audio) apagarMusica(); }));
 }
 
 function volumen({ nivel, ms }) {
@@ -403,7 +407,7 @@ function reproducirMedio({ clave, archivo }) {
   el.addEventListener("error", () => fallo());
   el.src = medio.url;
   if (el.tagName === "VIDEO") raiz.appendChild(el);
-  el.play().catch(fallo);
+  el.play().catch(sinInterrupcion(fallo));
 }
 
 // ── órdenes ───────────────────────────────────────────────────────
