@@ -59,34 +59,17 @@ jobs:
         env:
           VTSHOW_EXIGIR_POD: "1"
 
-  imagen:
+  # La imagen del pod se prueba en tres jobs que corren a la vez (cada uno construye la imagen): la medición de 4 min con la
+  # página de prueba, la de 3 min con las escenas y el avatar, y las negativas. Juntos tardaban ~12 min; así, lo que tarda el más largo.
+  imagen-medicion:
     runs-on: ubuntu-latest
     env:
       # Las imágenes oficiales desde el espejo de Google: el inicio de sesión anónimo de Docker Hub falla a veces (401).
       VTSHOW_PYTHON_BASE: mirror.gcr.io/library/python:3.12-slim-bookworm
       COMPOSE: docker compose -f despliegue/pod/compose.yaml
-      # El hito 3: el mismo pod con las escenas y el avatar de un personaje, su arte y sus páginas montados aparte.
-      ESCENAS: docker compose -f despliegue/pod/compose.yaml -f despliegue/pod/compose.escenas.yaml
-      VTSHOW_PERSONAJE: pixela
-      VTSHOW_PERSONAJES_HOST: ${{ github.workspace }}/tmp-mundo/personajes
-      VTSHOW_ARTE_HOST: ${{ github.workspace }}/tmp-mundo/datos/arte
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: pyproject.toml
-      - name: Lo que revisa las capturas en el runner
-        run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
-          pip install -e ".[dev]"
-      - name: MediaMTX (con respaldo del espejo)
-        run: |
-          for img in bluenviron/mediamtx:1.22.1 mirror.gcr.io/bluenviron/mediamtx:1.22.1; do
-            if docker pull "$img"; then echo "MEDIAMTX_IMAGE=$img" >> "$GITHUB_ENV"; exit 0; fi
-          done
-          exit 1
+      - uses: ./.github/actions/preparar-pod
       - name: Construir la imagen del pod
         run: $COMPOSE build
       - name: Levantar el pod y esperar a que esté sano
@@ -114,82 +97,40 @@ jobs:
           test "$code" = 1 || test "$code" = 2
       - name: La medición midió todo, con el perfil pedido y sin nada del navegador en pantalla
         run: python despliegue/pod/ci_verificar.py despliegue/pod/medicion/ci --min-capturas 8
-      - name: Un destino que no es local no arranca y no escribe la clave
+      - name: Registros y datos de la medición
+        if: always()
         run: |
-          code=0
-          docker run --rm -e VTSHOW_POD_DESTINO=rtmp://live.twitch.tv/app/live_123456_secretisima vtshow-pod:2.0.0a1 > /tmp/twitch.txt 2>&1 || code=$?
-          cat /tmp/twitch.txt
-          test "$code" = 3
-          ! grep -q live_123456 /tmp/twitch.txt
-      - name: Una escena en español SIN la meta notranslate (como la del avatar web) no abre la burbuja de traducir
+          $COMPOSE exec -T pod sh -c 'cat /run/vtshow/logs/escena.log' > despliegue/pod/medicion/escena.log 2>&1 || true
+          $COMPOSE logs --no-color > despliegue/pod/medicion/compose.log 2>&1 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: medicion-corta-del-pod
+          path: despliegue/pod/medicion
+          if-no-files-found: ignore
+      - name: Apagar
+        if: always()
         run: |
-          $COMPOSE stop pod
-          mkdir -p tmp-escena
-          cat > tmp-escena/index.html <<'HTML'
-          <!doctype html>
-          <html lang="es"><head><meta charset="utf-8"><title>escena en español</title>
-          <style>html,body{margin:0;height:100%;background:#101018;color:#9a9ab0;font:28px sans-serif}</style></head>
-          <body><p style="margin:200px 0 0 40px;width:600px">Esta página está en español y no trae ninguna marca para que el navegador
-          no la traduzca. Aquí va más texto en español para que la detección de idioma no tenga dudas: la escena de prueba de la
-          tarde, la música de la noche, los saludos del chat y las canciones que pide la gente.</p></body></html>
-          HTML
-          docker run -d --name pod-es --shm-size 1g --network vtshow-pod_default -v "$PWD/tmp-escena:/escena:ro" \
-            -e VTSHOW_POD_ESCENA_DIR=/escena -e VTSHOW_POD_DESTINO=rtmp://mediamtx:1935/escena vtshow-pod:2.0.0a1
-          for i in $(seq 1 40); do
-            docker exec pod-es vtshow pod salud && break
-            sleep 5
-          done
-          docker exec pod-es vtshow pod salud
-          sleep 12
-          docker exec pod-es ffmpeg -v error -y -f x11grab -draw_mouse 0 -video_size 1280x720 -i :99.0 -frames:v 1 /tmp/es.jpg
-          docker cp pod-es:/tmp/es.jpg despliegue/pod/medicion/pagina-en-espanol.jpg
-          python - <<'PY'
-          from vtshow.pod.medir import esquinas_con_navegador
-          sucias = esquinas_con_navegador("despliegue/pod/medicion/pagina-en-espanol.jpg")
-          print("esquinas con algo del navegador:", sucias)
-          raise SystemExit(1 if sucias else 0)
-          PY
-          docker rm -f pod-es
-      - name: Si FFmpeg muere, el pod entero cae con código 1
-        run: |
-          $COMPOSE stop pod
-          docker run -d --name pod-neg --shm-size 1g --network vtshow-pod_default \
-            -e VTSHOW_POD_DESTINO=rtmp://mediamtx:1935/escena vtshow-pod:2.0.0a1
-          for i in $(seq 1 40); do
-            docker exec pod-neg vtshow pod salud && break
-            sleep 5
-          done
-          docker exec pod-neg vtshow pod salud
-          docker exec pod-neg pkill -KILL ffmpeg
-          code=$(timeout 90 docker wait pod-neg)
-          docker logs pod-neg | tail -n 15
-          test "$code" = 1
-      - name: El Chromium de la imagen reproduce lo que usan las escenas (webm, mp3, mp4 con H.264 y AAC)
-        run: |
-          mkdir -p tmp-codecs
-          cat > tmp-codecs/index.html <<'HTML'
-          <!doctype html><meta charset="utf-8"><body></body>
-          <script>
-          const v = document.createElement("video"), a = document.createElement("audio");
-          document.body.textContent = JSON.stringify({
-            "webm vp8": v.canPlayType('video/webm; codecs="vp8"'),
-            "webm vp9": v.canPlayType('video/webm; codecs="vp9"'),
-            "mp4 h264 + aac": v.canPlayType('video/mp4; codecs="avc1.42E01E, mp4a.40.2"'),
-            "mp3": a.canPlayType("audio/mpeg"),
-          });
-          </script>
-          HTML
-          docker run --rm --shm-size 1g --entrypoint chromium -v "$PWD/tmp-codecs:/c:ro" vtshow-pod:2.0.0a1 \
-            --headless=new --no-sandbox --disable-gpu --dump-dom file:///c/index.html > tmp-codecs/salida.html
-          cat tmp-codecs/salida.html
-          python - <<'PY'
-          import json, re
-          html = open("tmp-codecs/salida.html", encoding="utf-8").read()
-          datos = json.loads(re.search(r"<body>(.*?)</body>", html, re.S).group(1))
-          print(datos)
-          malos = [clave for clave, valor in datos.items() if not valor]
-          assert not malos, f"el Chromium de la imagen no reproduce: {malos}"
-          PY
+          $COMPOSE down -v || true
+
+  imagen-escenas:
+    runs-on: ubuntu-latest
+    env:
+      # Las imágenes oficiales desde el espejo de Google: el inicio de sesión anónimo de Docker Hub falla a veces (401).
+      VTSHOW_PYTHON_BASE: mirror.gcr.io/library/python:3.12-slim-bookworm
+      COMPOSE: docker compose -f despliegue/pod/compose.yaml
+      # El hito 3: el mismo pod con las escenas y el avatar de un personaje, su arte y sus páginas montados aparte.
+      ESCENAS: docker compose -f despliegue/pod/compose.yaml -f despliegue/pod/compose.escenas.yaml
+      VTSHOW_PERSONAJE: pixela
+      VTSHOW_PERSONAJES_HOST: ${{ github.workspace }}/tmp-mundo/personajes
+      VTSHOW_ARTE_HOST: ${{ github.workspace }}/tmp-mundo/datos/arte
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/preparar-pod
+      - name: Construir la imagen del pod
+        run: $COMPOSE build
+      - name: Carpeta de los datos de la medición
+        run: mkdir -p despliegue/pod/medicion && chmod 777 despliegue/pod/medicion
       - name: Las escenas y el avatar de un personaje dentro del pod (arte de mentiras; personajes/ y arte/ montados aparte)
         run: |
           python despliegue/pod/ci_escenas.py mundo tmp-mundo
@@ -250,11 +191,121 @@ jobs:
         run: |
           $COMPOSE exec -T pod sh -c 'cat /run/vtshow/logs/escena.log' > despliegue/pod/medicion/escena.log 2>&1 || true
           $COMPOSE logs --no-color > despliegue/pod/medicion/compose.log 2>&1 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: medicion-escenas-del-pod
+          path: despliegue/pod/medicion
+          if-no-files-found: ignore
+      - name: Apagar
+        if: always()
+        run: |
+          $COMPOSE down -v || true
+
+  imagen-negativas:
+    runs-on: ubuntu-latest
+    env:
+      # Las imágenes oficiales desde el espejo de Google: el inicio de sesión anónimo de Docker Hub falla a veces (401).
+      VTSHOW_PYTHON_BASE: mirror.gcr.io/library/python:3.12-slim-bookworm
+      COMPOSE: docker compose -f despliegue/pod/compose.yaml
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/preparar-pod
+      - name: Construir la imagen del pod
+        run: $COMPOSE build
+      - name: MediaMTX arriba (las negativas necesitan su red y su RTMP)
+        run: |
+          mkdir -p despliegue/pod/medicion && chmod 777 despliegue/pod/medicion
+          $COMPOSE up -d mediamtx
+          for i in $(seq 1 30); do
+            (echo > /dev/tcp/127.0.0.1/1935) 2>/dev/null && exit 0
+            sleep 1
+          done
+          $COMPOSE logs --no-color mediamtx
+          exit 1
+      - name: Un destino que no es local no arranca y no escribe la clave
+        run: |
+          code=0
+          docker run --rm -e VTSHOW_POD_DESTINO=rtmp://live.twitch.tv/app/live_123456_secretisima vtshow-pod:2.0.0a1 > /tmp/twitch.txt 2>&1 || code=$?
+          cat /tmp/twitch.txt
+          test "$code" = 3
+          ! grep -q live_123456 /tmp/twitch.txt
+      - name: Una escena en español SIN la meta notranslate (como la del avatar web) no abre la burbuja de traducir
+        run: |
+          mkdir -p tmp-escena
+          cat > tmp-escena/index.html <<'HTML'
+          <!doctype html>
+          <html lang="es"><head><meta charset="utf-8"><title>escena en español</title>
+          <style>html,body{margin:0;height:100%;background:#101018;color:#9a9ab0;font:28px sans-serif}</style></head>
+          <body><p style="margin:200px 0 0 40px;width:600px">Esta página está en español y no trae ninguna marca para que el navegador
+          no la traduzca. Aquí va más texto en español para que la detección de idioma no tenga dudas: la escena de prueba de la
+          tarde, la música de la noche, los saludos del chat y las canciones que pide la gente.</p></body></html>
+          HTML
+          docker run -d --name pod-es --shm-size 1g --network vtshow-pod_default -v "$PWD/tmp-escena:/escena:ro" \
+            -e VTSHOW_POD_ESCENA_DIR=/escena -e VTSHOW_POD_DESTINO=rtmp://mediamtx:1935/escena vtshow-pod:2.0.0a1
+          for i in $(seq 1 40); do
+            docker exec pod-es vtshow pod salud && break
+            sleep 5
+          done
+          docker exec pod-es vtshow pod salud
+          sleep 12
+          docker exec pod-es ffmpeg -v error -y -f x11grab -draw_mouse 0 -video_size 1280x720 -i :99.0 -frames:v 1 /tmp/es.jpg
+          docker cp pod-es:/tmp/es.jpg despliegue/pod/medicion/pagina-en-espanol.jpg
+          python - <<'PY'
+          from vtshow.pod.medir import esquinas_con_navegador
+          sucias = esquinas_con_navegador("despliegue/pod/medicion/pagina-en-espanol.jpg")
+          print("esquinas con algo del navegador:", sucias)
+          raise SystemExit(1 if sucias else 0)
+          PY
+          docker rm -f pod-es
+      - name: Si FFmpeg muere, el pod entero cae con código 1
+        run: |
+          docker run -d --name pod-neg --shm-size 1g --network vtshow-pod_default \
+            -e VTSHOW_POD_DESTINO=rtmp://mediamtx:1935/escena vtshow-pod:2.0.0a1
+          for i in $(seq 1 40); do
+            docker exec pod-neg vtshow pod salud && break
+            sleep 5
+          done
+          docker exec pod-neg vtshow pod salud
+          docker exec pod-neg pkill -KILL ffmpeg
+          code=$(timeout 90 docker wait pod-neg)
+          docker logs pod-neg | tail -n 15
+          test "$code" = 1
+      - name: El Chromium de la imagen reproduce lo que usan las escenas (webm, mp3, mp4 con H.264 y AAC)
+        run: |
+          mkdir -p tmp-codecs
+          cat > tmp-codecs/index.html <<'HTML'
+          <!doctype html><meta charset="utf-8"><body></body>
+          <script>
+          const v = document.createElement("video"), a = document.createElement("audio");
+          document.body.textContent = JSON.stringify({
+            "webm vp8": v.canPlayType('video/webm; codecs="vp8"'),
+            "webm vp9": v.canPlayType('video/webm; codecs="vp9"'),
+            "mp4 h264 + aac": v.canPlayType('video/mp4; codecs="avc1.42E01E, mp4a.40.2"'),
+            "mp3": a.canPlayType("audio/mpeg"),
+          });
+          </script>
+          HTML
+          docker run --rm --shm-size 1g --entrypoint chromium -v "$PWD/tmp-codecs:/c:ro" vtshow-pod:2.0.0a1 \
+            --headless=new --no-sandbox --disable-gpu --dump-dom file:///c/index.html > tmp-codecs/salida.html
+          cat tmp-codecs/salida.html
+          python - <<'PY'
+          import json, re
+          html = open("tmp-codecs/salida.html", encoding="utf-8").read()
+          datos = json.loads(re.search(r"<body>(.*?)</body>", html, re.S).group(1))
+          print(datos)
+          malos = [clave for clave, valor in datos.items() if not valor]
+          assert not malos, f"el Chromium de la imagen no reproduce: {malos}"
+          PY
+      - name: Registros y datos de la medición
+        if: always()
+        run: |
+          $COMPOSE logs --no-color > despliegue/pod/medicion/compose.log 2>&1 || true
           docker logs pod-neg > despliegue/pod/medicion/pod-neg.log 2>&1 || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: medicion-corta-del-pod
+          name: negativas-del-pod
           path: despliegue/pod/medicion
           if-no-files-found: ignore
       - name: Apagar
