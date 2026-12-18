@@ -298,6 +298,34 @@ def test_lo_ultimo_que_se_mide_es_el_desfase_al_final(tmp_path):
     assert leer(tmp_path, "desfases.jsonl")[-1]["desfase_ms"] == 77.0
 
 
+def verificar_solo_la_lectura_final_va_marcada_y_con_mas_pares(tmp_path):
+    reloj = RelojFalso()
+    medir.correr(medir.Opciones(carpeta=tmp_path, duracion_ms=60 * MINUTO), FuentesFalsas(reloj), reloj, Config())
+    filas = leer(tmp_path, "desfases.jsonl")
+    assert [f.get("final", False) for f in filas] == [False, False, True], filas
+    assert [f.get("pares") for f in filas] == [6, 6, 12], filas
+
+
+def test_solo_la_lectura_final_va_marcada_y_con_mas_pares(tmp_path):
+    verificar_solo_la_lectura_final_va_marcada_y_con_mas_pares(tmp_path)
+
+
+def verificar_la_fuente_real_lee_mas_tiempo_para_la_lectura_final():
+    vistos = []
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(medir.modulo_desfase, "medir",
+                   lambda url, *, segundos, pulso_s, ffmpeg: vistos.append(segundos) or {"desfase_ms": 0.0, "pares": 1, "motivo": ""})
+        fuentes = medir.FuentesReales(Config(), "rtmp://x/escena", None, "escena")
+        fuentes.desfase()
+        fuentes.desfase(final=True)
+    assert vistos == [14.0, 26.0], vistos
+    assert 26.0 / 2.0 >= 12                                   # con un pitido cada 2 s: unos 12 pares en la ventana final
+
+
+def test_la_fuente_real_lee_mas_tiempo_para_la_lectura_final():
+    verificar_la_fuente_real_lee_mas_tiempo_para_la_lectura_final()
+
+
 def test_detener_corta_pero_deja_lo_medido(tmp_path):
     reloj = RelojFalso()
     cuenta = {"n": 0}

@@ -33,12 +33,13 @@ class FuentesFalsas:
                  mem_mb: Callable[[float], float] = lambda t: 1500.0, dup_por_s: float = 0.0, drop_por_s: float = 0.0,
                  desfase: Callable[[float], float | None] = lambda t: -20.0, reinicios_en: tuple[float, ...] = (),
                  sonda: Callable[[float], dict] | None = None, congelado: bool = False, fps: int = 30,
-                 rss_mb: Callable[[str, float], float] | None = None, detalle_mb: Callable[[float], dict] | None = None):
+                 rss_mb: Callable[[str, float], float] | None = None, detalle_mb: Callable[[float], dict] | None = None,
+                 dispersion: Callable[[float], float] = lambda t: 3.0):
         self.reloj = reloj
         self.t0 = reloj.ahora() / 1000
         self.hilos, self.mem_mb, self.dup_por_s, self.drop_por_s = hilos, mem_mb, dup_por_s, drop_por_s
         self.desfase_f, self.reinicios_en, self.sonda_f, self.congelado, self.fps = desfase, reinicios_en, sonda, congelado, fps
-        self.rss_mb, self.detalle_mb = rss_mb, detalle_mb
+        self.rss_mb, self.detalle_mb, self.dispersion_f = rss_mb, detalle_mb, dispersion
         self._cpu_us = 5_000_000.0
         self._propio_us = 0.0
         self._ultimo = self.t0
@@ -102,11 +103,13 @@ class FuentesFalsas:
         destino.write_bytes(contenido)
         return True
 
-    def desfase(self):
+    def desfase(self, final: bool = False):
         v = self.desfase_f(self._t())
         if v is None:
             return {"desfase_ms": None, "pares": 0, "motivo": "no se oyó ningún pitido en el audio"}
-        return {"desfase_ms": v, "pares": 6, "motivo": ""}
+        d = self.dispersion_f(self._t())
+        return {"desfase_ms": v, "pares": 12 if final else 6, "min_ms": round(v - d / 2, 1), "max_ms": round(v + d / 2, 1),
+                "dispersion_ms": d, "motivo": ""}
 
 
 def correr_simulacion(carpeta: Path, *, horas: float = 2.0, cfg=None, calentamiento_min: float = 0.0, **kw) -> RelojFalso:
