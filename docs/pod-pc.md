@@ -100,6 +100,59 @@ fotograma clave cada 2 s). Si **alguna medida falla** el resultado es **no aprob
   Escena (adaptador `obs_ws`), o mover el pod a otra máquina. Antes de decidir, mirar la tabla «Por programa» del
   informe (quién gasta) y si basta bajar el preset (`VTSHOW_POD_PRESET=superfast`) o los fps.
 
+## Las escenas y el avatar de un personaje dentro del pod (hito 3)
+
+Con `despliegue/pod/compose.escenas.yaml` el pod deja de mostrar la página de prueba y transmite el **show de un personaje**:
+las escenas web ([`escenas.md`](escenas.md)) con el avatar incrustado, la música y la marca para medir el desfase. Se suma al
+compose del hito 2 (no lo reemplaza) y el motor sigue sin saber de personajes: el pod recibe sus carpetas montadas.
+
+| Qué | De dónde | Dónde queda en el pod |
+|---|---|---|
+| `personajes/` (páginas, escenas, `avatar.yaml`, manifiestos) | `VTSHOW_PERSONAJES_HOST`: la carpeta `personajes/` del repo del personaje. Sin ella, la de este repo (plantilla y el personaje de ejemplo `pixela`) | `/app/personajes`, solo lectura |
+| El arte: el avatar extraído y los archivos de las escenas | `VTSHOW_ARTE_HOST`: la carpeta `datos/arte` de esta máquina (obligatoria) | `/datos/arte`, solo lectura |
+
+De `datos/` entra **solo `arte/`**: ahí también van las bases, la voz y los secretos del resto del sistema y el pod, que muestra
+páginas web, no los necesita. Las dos rutas tienen que existir: si no, Docker no arranca el pod (no crea una carpeta vacía
+en su lugar) y, si falta o cambió un archivo del arte, el pod **no sale al aire** y su motivo dice cuál (el show verifica cada archivo
+contra su manifiesto de SHA-256 antes de servir). No se publica ningún puerto: el show (`127.0.0.1:8773`) y el avatar
+(`127.0.0.1:8772`) viven dentro del pod, como Chromium.
+
+**Poner en marcha** (en `despliegue/pod/.env`; en Windows, rutas con `/`, p. ej. `C:/ruta/datos/arte`; opcional
+`VTSHOW_POD_ESPERA_ARRANQUE_S`: súbela si el pod sale con «escena no quedó listo en 60 s»):
+
+```text
+VTSHOW_PERSONAJE=<slug del personaje>
+VTSHOW_PERSONAJES_HOST=<carpeta personajes/ del repo del personaje>
+VTSHOW_ARTE_HOST=<carpeta datos/arte de esta máquina>
+```
+
+```powershell
+docker compose -f despliegue/pod/compose.yaml -f despliegue/pod/compose.escenas.yaml up -d --build
+docker compose -f despliegue/pod/compose.yaml -f despliegue/pod/compose.escenas.yaml ps      # «healthy»: el arranque verifica el arte, puede tardar más que el de prueba
+docker compose -f despliegue/pod/compose.yaml -f despliegue/pod/compose.escenas.yaml exec pod vtshow escenas ir "EN VIVO"
+```
+
+Los dos `-f` van en **cada** comando (`up`, `ps`, `exec`, `down`). Con el compose del hito 2 solo, el pod vuelve a la página de prueba.
+
+- **Cambiar de escena para revisarla en el stream:** `vtshow escenas ir "<NOMBRE>"` dentro del pod. Manda la orden y **espera a que la
+  página diga que ya la muestra** (0 = sí, 1 = no la aceptó o no lo confirmó, 2 = no hay servidor). El show abre en la escena `inicial` del
+  personaje, que puede no tener avatar (YA COMENZAMOS): antes de medir con el avatar en pantalla, `escenas ir "EN VIVO"`. Tras un reinicio
+  del pod vuelve a la inicial.
+- **Medir con la página real:** igual que antes (pasos de «Cada medición»), con los dos `-f` y `escenas ir "EN VIVO"` antes de `medir`. Por defecto
+  `VTSHOW_POD_ESCENA_URL` es `http://127.0.0.1:8773/?medir=1`: el show agrega el destello y el pitido de cada 2 s que `medir` necesita para el
+  desfase. Para verlo sin la marca (p. ej. con `ffplay`), ponla sin `?medir=1` en el `.env`.
+- **Qué se prueba aquí (con arte de mentiras):** el pod entero transmite la escena con sus cinco capas (fondo, imagen, video, avatar y página)
+  y la música sin silencios; el desfase se puede medir con la marca del show; `escenas ir` cambia la escena y se ve en el stream; si el
+  servidor del show muere el pod cae (código 1); si falta o cambió un archivo del arte no sale al aire y dice cuál (código 2).
+  Corre en `pruebas/test_pod_escenas_e2e.py` y, con la imagen construida y Docker, en `.github/workflows/pod.yml`.
+
+**Qué NO se ha probado (todo esto es de la PC del manager, con el arte de verdad):** la CPU, la memoria y los fotogramas con la
+página real (la medición de 2 h fue con la página de prueba; esta lleva video, avatar y música y no se sabe cuánto más cuesta: hay que repetirla con esta); leer el arte desde una
+carpeta de Windows montada en Docker Desktop (el show manda `Cache-Control: no-store`, así que Chromium vuelve a pedir cada imagen y cada
+música al cambiar de escena); que el Chromium de la imagen reproduzca los medios del arte real (el CI comprueba webm, mp3 y mp4 con H.264 y
+AAC); y la letra del karaoke, que en Linux sale con la letra del sistema, no con la de OBS. Tampoco están las canciones (`datos/personajes/<slug>`
+no se monta: quien las manda a cantar es el Conductor, y todavía no corre dentro del pod) ni nada que mande órdenes al show desde fuera.
+
 ## Contrato con la página de escena (para el avatar web)
 
 El pod no sabe de personajes: muestra una URL. La página de prueba (`vtshow/pod/escena/`) es mínima (fondo, una
@@ -108,11 +161,11 @@ figura que respira, un audio en bucle) y las escenas web ([`escenas.md`](escenas
 | Qué | Cómo |
 |---|---|
 | Qué página | `VTSHOW_POD_ESCENA_URL` (por defecto la de prueba, servida en el puerto 8780 del propio contenedor) |
-| Quién la sirve | Si la página la sirve otro programa (p. ej. `vtshow avatar --personaje <slug> --puerto 8772`, con `VTSHOW_POD_ESCENA_URL=http://127.0.0.1:8772/`), `VTSHOW_POD_ESCENA_CMD="vtshow avatar …"` lo lanza dentro del pod y lo vigila; si muere, el pod cae. **La imagen de hoy no trae ni `personajes/` ni el arte extraído** (`VTSHOW_PERSONAJES`, `VTSHOW_DATOS`): llevar el avatar dentro del pod, con el arte montado, es el hito 3 |
+| Quién la sirve | Si la página la sirve otro programa (p. ej. `vtshow avatar --personaje <slug> --puerto 8772`, con `VTSHOW_POD_ESCENA_URL=http://127.0.0.1:8772/`), `VTSHOW_POD_ESCENA_CMD="vtshow avatar …"` lo lanza dentro del pod y lo vigila; si muere, el pod cae. La imagen no trae `personajes/` ni el arte: se montan aparte con `compose.escenas.yaml` (ver «Las escenas y el avatar de un personaje dentro del pod») |
 | Que suene sola | El pod lanza Chromium con `--autoplay-policy=no-user-gesture-required`. La página igual debe intentar reanudar su `AudioContext` |
 | Sin avisos del navegador | Lo apaga el pod: antes de abrir Chromium escribe su perfil con la traducción desactivada. Las banderas solas no bastaban: con la página del avatar web (español, sin `notranslate`) salió «Spanish \| English · Choose Language to Translate to» sobre el stream. `<html lang="es">` y `<meta name="google" content="notranslate">` en la página siguen siendo buena práctica |
 | Sin internet | La escena no puede pedir nada de fuera (fuentes, scripts): el pod no depende de la red |
-| Tamaño | Llenar 1280×720 sin barras ni cursor. Con el modelo sintético del avatar web (que no tiene fondo) la página se ve como un rectángulo de color sobre blanco: el fondo de la escena es del hito 3/4 |
+| Tamaño | Llenar 1280×720 sin barras ni cursor. El avatar web solo (que no tiene fondo) se ve como un rectángulo de color sobre blanco: el fondo lo ponen las escenas web |
 | Opcional: medir el desfase | Un destello blanco de 64×64 en la esquina superior izquierda y un pitido de 1 kHz de 60 ms **a la vez** cada 2 s (ver `escena.js`). Sin esto `vtshow pod medir` no puede medir el desfase y el veredicto queda no concluyente; una escena real puede activarlo con un parámetro de la URL durante la medición |
 
 ## Ajustes (variables de entorno del contenedor)

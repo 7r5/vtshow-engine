@@ -8,13 +8,16 @@ import json
 import math
 import shutil
 import struct
+import subprocess
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
 
+import modelo_falso
 from avatar_mundo import escribir_wav
+from vtshow.cli import main
 from vtshow.escenas import config as cfg
 from vtshow.personajes import cargar
 
@@ -196,3 +199,89 @@ def arte_de_mentiras(montaje: cfg.Montaje, carpeta: Path, webm: bytes) -> None:
             ruta.write_bytes(silencio.getvalue())
         else:
             ruta.write_bytes(b"")
+
+
+# ── un personaje completo (escenas + avatar) para el pod ─────────────
+
+def webm_con_ffmpeg(ruta: Path, *, segundos: float = 1.0, color: str = "blue", tam: str = "64x64") -> bytes:
+    """Un video VP8 de verdad hecho con FFmpeg (el pod lo trae; así no hace falta un navegador para grabarlo)."""
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c={color}:s={tam}:r=30:d={segundos}",
+                    "-c:v", "libvpx", "-b:v", "200k", "-an", str(ruta)], check=True, capture_output=True)
+    return ruta.read_bytes()
+
+
+def escenario_del_pod() -> dict:
+    """El de pruebas, pero abriendo en una escena con avatar, imagen, video, música y la página persistente."""
+    return {**escenario_de_prueba(), "inicial": "EN VIVO"}
+
+
+def mundo_del_pod(base: Path, *, webm: bytes) -> MundoEscenas:
+    """Pixela con sus escenas de mentiras y su avatar de mentiras (40 estados), cada archivo en datos/ y verificado contra
+    su manifiesto: lo que `vtshow escenas servir` exige para salir al aire. Nada del arte de verdad entra aquí."""
+    mundo = mundo_escenas(base, webm=webm, escenario=escenario_del_pod())
+    estados = yaml.safe_load((mundo.ruta / "avatar.yaml").read_text(encoding="utf-8"))["estados"]
+    modelo = modelo_falso.archivo(base / "Modelo-falso.pngRemix", modelo_falso.proyecto(estados))
+    assert main(["--datos", str(mundo.datos), "--personajes", str(mundo.personajes), "arte", "extraer", str(modelo),
+                 "--personaje", "pixela"]) == 0
+    return mundo
+
+
+# ── lo que se tiene que ver y saber cuando el pod transmite ese personaje ───
+
+def pixeles(captura: Path):
+    """La captura como una matriz (720, 1280, 3) de uint8, leída con FFmpeg (el proyecto no depende de Pillow)."""
+    import numpy as np
+    crudo = subprocess.run(["ffmpeg", "-v", "error", "-i", str(captura), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                           capture_output=True, check=True).stdout
+    return np.frombuffer(crudo, dtype=np.uint8).reshape(720, 1280, 3)
+
+
+def cuantos(img, condicion) -> int:
+    r, g, b = (img[..., i].astype(int) for i in range(3))
+    return int(condicion(r, g, b).sum())
+
+
+# Los colores de la escena EN VIVO de mentiras (aun con la compresión del JPEG): el fondo, el cuadro, el video, el avatar
+# y la página persistente.
+FONDO = lambda r, g, b: (r < 40) & (g < 40) & (20 < b) & (b < 70)                        # noqa: E731  (20, 20, 40)
+CUADRO = lambda r, g, b: (r > 200) & (g > 150) & (b < 90)                                # noqa: E731  (250, 200, 0)
+VIDEO = lambda r, g, b: (b > 180) & (r < 60) & (g < 60)                                  # noqa: E731  el sticker azul
+AVATAR = lambda r, g, b: (abs(r - g) < 25) & (b > r + 60) & (r > 80)                     # noqa: E731  el modelo de mentiras
+PAGINA = lambda r, g, b: (g > 200) & (r < 60) & (b < 60)                                 # noqa: E731  el cuadrito verde de viva.html
+
+
+# Qué tiene que verse (y qué no) en cada escena de mentiras: (nombre de la capa, su color, pixeles mínimos o máximos).
+ESCENAS_VISTAS = {
+    "EN VIVO": {"visto": (("el fondo", FONDO, 500_000), ("la imagen", CUADRO, 8_000), ("el video", VIDEO, 3_000),
+                          ("el avatar", AVATAR, 3_000), ("la página", PAGINA, 300)),
+                "ausente": ()},
+    "CANTO": {"visto": (("el avatar", AVATAR, 2_000),),
+              "ausente": (("el fondo de EN VIVO", FONDO, 5_000), ("la imagen de EN VIVO", CUADRO, 500), ("el video de EN VIVO", VIDEO, 500))},
+}
+
+
+def problemas_de_la_escena(img, escena: str = "EN VIVO") -> list[str]:
+    """Qué capa de la escena no está en la captura, o cuál de otra escena sigue ahí (lista vacía = es esa escena)."""
+    esperado = ESCENAS_VISTAS[escena]
+    problemas = [f"en {escena} no se ve {que} (solo {cuantos(img, c)} pixeles de su color, mínimo {minimo})"
+                 for que, c, minimo in esperado["visto"] if cuantos(img, c) < minimo]
+    problemas += [f"en {escena} se ve {que} ({cuantos(img, c)} pixeles de su color, máximo {maximo})"
+                  for que, c, maximo in esperado["ausente"] if cuantos(img, c) > maximo]
+    return problemas
+
+
+def problemas_del_estado_de_la_pagina(estado: dict, escena: str = "EN VIVO") -> list[str]:
+    """Lo que la página del show dice de sí misma: la escena pedida, sin errores, con el avatar y la música sonando."""
+    pagina = estado.get("pagina") or {}
+    problemas = []
+    if not estado.get("listo"):
+        problemas.append("la página no está lista")
+    if estado.get("escena") != escena:
+        problemas.append(f"muestra «{estado.get('escena')}», no «{escena}»")
+    if pagina.get("errores"):
+        problemas.append(f"errores de la página: {pagina['errores']}")
+    if not pagina.get("avatar_listo"):
+        problemas.append("el avatar no cargó dentro de la escena")
+    if not (estado.get("fondo") or {}).get("sonando"):
+        problemas.append("la música de fondo no suena")
+    return problemas

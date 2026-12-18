@@ -62,6 +62,11 @@ jobs:
       # Las imágenes oficiales desde el espejo de Google: el inicio de sesión anónimo de Docker Hub falla a veces (401).
       VTSHOW_PYTHON_BASE: mirror.gcr.io/library/python:3.12-slim-bookworm
       COMPOSE: docker compose -f despliegue/pod/compose.yaml
+      # El hito 3: el mismo pod con las escenas y el avatar de un personaje, su arte y sus páginas montados aparte.
+      ESCENAS: docker compose -f despliegue/pod/compose.yaml -f despliegue/pod/compose.escenas.yaml
+      VTSHOW_PERSONAJE: pixela
+      VTSHOW_PERSONAJES_HOST: ${{ github.workspace }}/tmp-mundo/personajes
+      VTSHOW_ARTE_HOST: ${{ github.workspace }}/tmp-mundo/datos/arte
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -72,7 +77,7 @@ jobs:
       - name: Lo que revisa las capturas en el runner
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
-          pip install -e .
+          pip install -e ".[dev]"
       - name: MediaMTX (con respaldo del espejo)
         run: |
           for img in bluenviron/mediamtx:1.22.1 mirror.gcr.io/bluenviron/mediamtx:1.22.1; do
@@ -156,9 +161,91 @@ jobs:
           code=$(timeout 90 docker wait pod-neg)
           docker logs pod-neg | tail -n 15
           test "$code" = 1
+      - name: El Chromium de la imagen reproduce lo que usan las escenas (webm, mp3, mp4 con H.264 y AAC)
+        run: |
+          mkdir -p tmp-codecs
+          cat > tmp-codecs/index.html <<'HTML'
+          <!doctype html><meta charset="utf-8"><body></body>
+          <script>
+          const v = document.createElement("video"), a = document.createElement("audio");
+          document.body.textContent = JSON.stringify({
+            "webm vp8": v.canPlayType('video/webm; codecs="vp8"'),
+            "webm vp9": v.canPlayType('video/webm; codecs="vp9"'),
+            "mp4 h264 + aac": v.canPlayType('video/mp4; codecs="avc1.42E01E, mp4a.40.2"'),
+            "mp3": a.canPlayType("audio/mpeg"),
+          });
+          </script>
+          HTML
+          docker run --rm --shm-size 1g --entrypoint chromium -v "$PWD/tmp-codecs:/c:ro" vtshow-pod:2.0.0a1 \
+            --headless=new --no-sandbox --disable-gpu --dump-dom file:///c/index.html > tmp-codecs/salida.html
+          cat tmp-codecs/salida.html
+          python - <<'PY'
+          import json, re
+          html = open("tmp-codecs/salida.html", encoding="utf-8").read()
+          datos = json.loads(re.search(r"<body>(.*?)</body>", html, re.S).group(1))
+          print(datos)
+          malos = [clave for clave, valor in datos.items() if not valor]
+          assert not malos, f"el Chromium de la imagen no reproduce: {malos}"
+          PY
+      - name: Las escenas y el avatar de un personaje dentro del pod (arte de mentiras; personajes/ y arte/ montados aparte)
+        run: |
+          python despliegue/pod/ci_escenas.py mundo tmp-mundo
+          $ESCENAS config -q
+          $ESCENAS up -d
+          for i in $(seq 1 80); do
+            estado=$(docker inspect --format '{{.State.Health.Status}}' "$($COMPOSE ps -q pod)" 2>/dev/null || echo desconocido)
+            echo "salud: $estado"
+            [ "$estado" = healthy ] && break
+            sleep 5
+          done
+          [ "$estado" = healthy ] || { $COMPOSE logs --no-color; $COMPOSE exec -T pod sh -c 'tail -n 40 /run/vtshow/logs/*.log' || true; exit 1; }
+          # El show abre en EN VIVO (la escena con avatar); `escenas ir` espera a que la PÁGINA diga que la muestra.
+          $ESCENAS exec -T pod vtshow escenas ir "EN VIVO"
+          sleep 10
+          $COMPOSE exec -T pod python -c "import urllib.request, sys; sys.stdout.write(urllib.request.urlopen('http://127.0.0.1:8773/v1/estado', timeout=5).read().decode())" \
+            > despliegue/pod/medicion/escenas-estado.json
+          $COMPOSE exec -T pod ffmpeg -v error -y -f x11grab -draw_mouse 0 -video_size 1280x720 -i :99.0 -frames:v 1 /tmp/en-vivo.jpg
+          docker cp "$($COMPOSE ps -q pod):/tmp/en-vivo.jpg" despliegue/pod/medicion/escenas-en-vivo.jpg
+          python despliegue/pod/ci_escenas.py estado despliegue/pod/medicion/escenas-estado.json
+          python despliegue/pod/ci_escenas.py captura despliegue/pod/medicion/escenas-en-vivo.jpg
+      - name: Medición corta con la página del show (3 min, no es la del hito) que mide todo con el perfil pedido
+        run: |
+          set +e
+          $COMPOSE exec -T pod vtshow pod medir --minutos 3 --carpeta /medicion/escenas --muestra-s 5 --captura-s 15 \
+            --sonda-min 1 --desfase-min 1 --calentamiento-s 30 --memoria-calentamiento-s 30
+          code=$?
+          echo "código de medir: $code (1 = no aprobado, 2 = no concluyente)"
+          test "$code" = 1 || test "$code" = 2
+          python despliegue/pod/ci_verificar.py despliegue/pod/medicion/escenas --min-capturas 8
+      - name: Cambiar de escena en el pod se ve en el stream
+        run: |
+          $ESCENAS exec -T pod vtshow escenas ir "CANTO"
+          sleep 4
+          $COMPOSE exec -T pod ffmpeg -v error -y -f x11grab -draw_mouse 0 -video_size 1280x720 -i :99.0 -frames:v 1 /tmp/canto.jpg
+          docker cp "$($COMPOSE ps -q pod):/tmp/canto.jpg" despliegue/pod/medicion/escenas-canto.jpg
+          python despliegue/pod/ci_escenas.py captura despliegue/pod/medicion/escenas-canto.jpg --escena CANTO
+          $ESCENAS exec -T pod vtshow escenas ir "EN VIVO"
+          $ESCENAS exec -T pod vtshow escenas ir "ESCENA QUE NO EXISTE" && { echo "::error::aceptó una escena que no existe"; exit 1; } || true
+      - name: Sin un archivo del arte el pod no sale al aire y dice cuál falta
+        run: |
+          cp -r tmp-mundo/datos/arte tmp-arte-incompleto
+          rm tmp-arte-incompleto/pixela/escenas-prueba/cuadro.png
+          code=0
+          VTSHOW_ARTE_HOST="$PWD/tmp-arte-incompleto" $ESCENAS run --rm -T pod > /tmp/incompleto.txt 2>&1 || code=$?
+          cat /tmp/incompleto.txt
+          test "$code" = 2
+          grep -q cuadro.png /tmp/incompleto.txt
+      - name: Una ruta de arte que no existe no se crea vacía y Docker no arranca el pod
+        run: |
+          code=0
+          VTSHOW_ARTE_HOST="$PWD/arte-que-no-existe" $ESCENAS run --rm -T pod > /tmp/sin-ruta.txt 2>&1 || code=$?
+          cat /tmp/sin-ruta.txt
+          test "$code" != 0
+          test ! -e arte-que-no-existe
       - name: Registros y datos de la medición
         if: always()
         run: |
+          $COMPOSE exec -T pod sh -c 'cat /run/vtshow/logs/escena.log' > despliegue/pod/medicion/escena.log 2>&1 || true
           $COMPOSE logs --no-color > despliegue/pod/medicion/compose.log 2>&1 || true
           docker logs pod-neg > despliegue/pod/medicion/pod-neg.log 2>&1 || true
       - uses: actions/upload-artifact@v4

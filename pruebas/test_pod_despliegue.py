@@ -1,5 +1,6 @@
 """Los archivos de despliegue del pod: que digan lo que el criterio del hito necesita que digan."""
 import configparser
+import os
 import re
 import shutil
 import subprocess
@@ -116,3 +117,96 @@ def test_los_archivos_del_pod_no_se_convierten_a_crlf():
     for ruta in list(POD.iterdir()) + list((RAIZ / "vtshow" / "pod").rglob("*.*")):
         if ruta.is_file() and ruta.suffix in {".py", ".yml", ".yaml", ".js", ".html", ""}:
             assert b"\r\n" not in ruta.read_bytes(), f"{ruta} trae CRLF"
+
+
+# ── las escenas y el avatar de un personaje dentro del pod (hito 3) ──
+
+ESCENAS = yaml.safe_load((POD / "compose.escenas.yaml").read_text("utf-8"))
+TEXTO_ESCENAS = (POD / "compose.escenas.yaml").read_text("utf-8")
+
+
+def test_el_compose_de_las_escenas_solo_toca_al_pod():
+    assert set(ESCENAS) == {"services"} and set(ESCENAS["services"]) == {"pod"}
+    assert set(ESCENAS["services"]["pod"]) == {"environment", "volumes"}, "ni puertos, ni límites, ni nada más"
+    assert not {"ports", "cpus", "mem_limit", "privileged", "cap_add", "network_mode"} & set(ESCENAS["services"]["pod"])
+
+
+def verificar_personajes_y_arte_entran_solo_de_lectura_y_deben_existir():
+    montajes = ESCENAS["services"]["pod"]["volumes"]
+    assert {m["target"] for m in montajes} == {"/app/personajes", "/datos/arte"}
+    for m in montajes:
+        assert m["type"] == "bind" and m["read_only"] is True, m
+        assert m["bind"] == {"create_host_path": False}, "una ruta que falta no debe crearse vacía: el pod saldría con la escena a medias"
+
+
+def test_personajes_y_arte_entran_solo_de_lectura_y_deben_existir():
+    verificar_personajes_y_arte_entran_solo_de_lectura_y_deben_existir()
+
+
+def verificar_del_disco_de_datos_solo_entra_el_arte_y_nunca_los_secretos():
+    """`datos/` del NAS lleva las bases, la voz y las API keys. El pod muestra páginas web: solo ve el arte."""
+    destinos = [m["target"] for m in ESCENAS["services"]["pod"]["volumes"]]
+    assert "/datos" not in destinos and "/datos/secretos" not in destinos
+    assert not re.search(r"secretos|openai|meta\.yaml", re.sub(r"(?m)^\s*#.*$", "", TEXTO_ESCENAS))
+
+
+def test_del_disco_de_datos_solo_entra_el_arte_y_nunca_los_secretos():
+    verificar_del_disco_de_datos_solo_entra_el_arte_y_nunca_los_secretos()
+
+
+def test_el_personaje_y_el_arte_son_obligatorios_y_el_personaje_se_pide_al_motor_sin_nombrarlo():
+    entorno = ESCENAS["services"]["pod"]["environment"]
+    montajes = {m["target"]: m["source"] for m in ESCENAS["services"]["pod"]["volumes"]}
+    assert montajes["/datos/arte"].startswith("${VTSHOW_ARTE_HOST:?")
+    assert montajes["/app/personajes"].startswith("${VTSHOW_PERSONAJES_HOST:-")
+    # los personajes los carga el motor de estas carpetas, no de rutas propias del pod
+    assert entorno["VTSHOW_PERSONAJES"] == "/app/personajes" and entorno["VTSHOW_DATOS"] == "/datos"
+    assert re.fullmatch(r"vtshow escenas servir --personaje \$\{VTSHOW_PERSONAJE:\?[^}]+\}", entorno["VTSHOW_POD_ESCENA_CMD"])
+
+
+def verificar_el_pod_transmite_la_pagina_que_sirve_el_motor_y_con_la_marca_de_desfase():
+    from urllib.parse import urlsplit
+    from vtshow.cli import crear_parser
+    entorno = ESCENAS["services"]["pod"]["environment"]
+    por_defecto = re.fullmatch(r"\$\{VTSHOW_POD_ESCENA_URL:-([^}]+)\}", entorno["VTSHOW_POD_ESCENA_URL"]).group(1)
+    url = urlsplit(por_defecto)
+    args = crear_parser().parse_args(["escenas", "servir", "--personaje", "x"])
+    assert (url.hostname, url.port) == (args.host, args.puerto), "el pod abriría una página que nadie sirve"
+    assert "medir=1" in url.query, "sin la marca, vtshow pod medir no puede medir el desfase y el veredicto queda no concluyente"
+
+
+def test_el_pod_transmite_la_pagina_que_sirve_el_motor_y_con_la_marca_de_desfase():
+    verificar_el_pod_transmite_la_pagina_que_sirve_el_motor_y_con_la_marca_de_desfase()
+
+
+def verificar_el_compose_de_las_escenas_no_pone_limites_que_falseen_la_medicion():
+    assert not {"cpus", "mem_limit", "cpu_quota", "memswap_limit", "cpu_shares", "mem_reservation"} & set(ESCENAS["services"]["pod"])
+
+
+def test_la_espera_de_arranque_por_defecto_es_la_del_pod():
+    """Subirla es la salida si el arte tarda en verificarse; pero sin tocarla no debe cambiar el comportamiento del pod."""
+    from vtshow.pod.config import Config
+    entorno = ESCENAS["services"]["pod"]["environment"]
+    por_defecto = re.fullmatch(r"\$\{VTSHOW_POD_ESPERA_ARRANQUE_S:-(\d+)\}", entorno["VTSHOW_POD_ESPERA_ARRANQUE_S"]).group(1)
+    assert float(por_defecto) == Config().espera_arranque_s
+
+
+def test_el_compose_de_las_escenas_no_pone_limites_que_falseen_la_medicion():
+    verificar_el_compose_de_las_escenas_no_pone_limites_que_falseen_la_medicion()
+    verificar_el_pod_no_tiene_limites_que_falseen_la_medicion()
+
+
+def test_el_compose_de_las_escenas_no_trae_la_clave_ni_el_destino_de_twitch():
+    assert "VTSHOW_POD_DESTINO" not in ESCENAS["services"]["pod"]["environment"], "el destino local lo fija el compose del hito 2"
+    assert "VTSHOW_POD_PERMITIR_REMOTO" not in re.sub(r"(?m)^\s*#.*$", "", TEXTO_ESCENAS)
+
+
+def test_los_dos_compose_juntos_son_validos_para_docker():
+    if shutil.which("docker") is None:
+        pytest.skip("no hay docker")
+    env = {**os.environ, "VTSHOW_PERSONAJE": "pixela", "VTSHOW_ARTE_HOST": str(RAIZ)}
+    r = subprocess.run(["docker", "compose", "-f", str(POD / "compose.yaml"), "-f", str(POD / "compose.escenas.yaml"), "config", "-q"],
+                       capture_output=True, text=True, env=env)
+    if "unknown shorthand flag" in r.stderr or "is not a docker command" in r.stderr:
+        pytest.skip("docker sin el plugin compose")
+    assert r.returncode == 0, r.stderr
