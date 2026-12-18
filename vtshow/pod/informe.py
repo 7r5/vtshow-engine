@@ -226,14 +226,23 @@ def _reinicios(muestras: list[dict]) -> tuple[int | None, list[str]]:
     return max(cuenta, 0), motivos
 
 
+RESPALDO_LECTURAS = 3          # la lectura final se respalda con la mediana de las últimas tantas lecturas
+
+
 def _desfase(desfases: list[dict]) -> dict | None:
     if not desfases:
         return None
     validos = [d["desfase_ms"] for d in desfases if d.get("desfase_ms") is not None]
     ultimo = desfases[-1]
+    # Con qué se respalda la lectura final: la mediana de las últimas lecturas válidas (la final incluida). Una sola
+    # lectura de ~12 pares puede salir ruidosa (el video tiene un fotograma cada 33 ms): dos puntos no son tendencia.
+    ultimas = validos[-RESPALDO_LECTURAS:] if ultimo.get("desfase_ms") is not None else []
     return {"inicial_ms": validos[0] if validos else None, "final_ms": ultimo.get("desfase_ms"),
             "maximo_abs_ms": max((abs(v) for v in validos), default=0.0), "medidas": len(validos), "intentos": len(desfases),
-            "motivo": ultimo.get("motivo", ""), "serie_ms": validos}
+            "motivo": ultimo.get("motivo", ""), "serie_ms": validos,
+            "final_pares": ultimo.get("pares"), "final_min_ms": ultimo.get("min_ms"), "final_max_ms": ultimo.get("max_ms"),
+            "final_dispersion_ms": ultimo.get("dispersion_ms"),
+            "respaldo_ms": round(statistics.median(ultimas), 1) if ultimas else None, "respaldo_lecturas": len(ultimas)}
 
 
 def _perfil(sondas: list[dict], meta: dict, u: Umbrales) -> dict | None:

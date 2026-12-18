@@ -604,6 +604,70 @@ def test_se_nota_que_un_registro_sin_encabezado_se_descarte_en_el_informe(tmp_pa
                         inf.verificar_un_registro_sin_encabezado_cuenta_como_registro_de_la_pc, tmp_path)
 
 
+def test_se_nota_que_una_lectura_final_ruidosa_pase_sin_respaldo():
+    original = crit.evaluar
+    detecta(lambda mp: mp.setattr(crit, "evaluar", lambda r, u=criterio.Umbrales(): original(r, dataclasses.replace(u, desfase_dispersion_max_ms=1e9))),
+            crit.verificar_una_lectura_final_ruidosa_necesita_respaldo)
+
+
+@pytest.mark.parametrize("umbral", [20.0, 80.0])
+def test_se_nota_que_el_limite_del_ruido_se_mueva(umbral):
+    original = crit.evaluar
+    detecta(lambda mp: mp.setattr(crit, "evaluar", lambda r, u=criterio.Umbrales(): original(r, dataclasses.replace(u, desfase_dispersion_max_ms=umbral))),
+            crit.verificar_la_dispersion_que_explica_la_resolucion_no_es_ruido)
+
+
+def test_se_nota_que_una_lectura_ruidosa_sin_respaldo_se_apruebe():
+    original = crit.evaluar
+
+    def sin_respaldo(r, u=criterio.Umbrales()):
+        r = {**r, "desfase": {**r["desfase"], "respaldo_lecturas": 3, "respaldo_ms": r["desfase"].get("final_ms")}} if r.get("desfase") else r
+        return original(r, u)
+    detecta(lambda mp: mp.setattr(crit, "evaluar", sin_respaldo), crit.verificar_una_lectura_final_ruidosa_necesita_respaldo)
+
+
+def test_se_nota_que_el_respaldo_afloje_la_lectura_final():
+    """El respaldo solo puede exigir más: si la lectura final sola no pasa, no pasa por mucho que el respaldo sea bueno."""
+    original = crit.evaluar
+
+    def afloja(r, u=criterio.Umbrales()):
+        v = original(r, u)
+        d = (r.get("desfase") or {})
+        if d.get("final_ms") is not None and abs(d["final_ms"]) >= u.desfase_max_ms and d.get("respaldo_ms") is not None and abs(d["respaldo_ms"]) < u.desfase_max_ms:
+            for p in v.pruebas:
+                if p.nombre == "desfase_audio_video":
+                    p.estado = criterio.OK
+            v.resultado = criterio.APROBADO
+        return v
+    detecta(lambda mp: mp.setattr(crit, "evaluar", afloja), crit.verificar_una_lectura_final_ruidosa_necesita_respaldo)
+
+
+def test_se_nota_que_la_lectura_final_use_la_misma_ventana_corta(tmp_path):
+    import test_pod_medir as medt
+    original = medir.FuentesReales.desfase
+    detecta(lambda mp: mp.setattr(medir.FuentesReales, "desfase", lambda self, final=False: original(self, False)),
+            medt.verificar_la_fuente_real_lee_mas_tiempo_para_la_lectura_final)
+
+
+def test_se_nota_que_la_lectura_final_no_se_marque(tmp_path):
+    import test_pod_medir as medt
+    original = medt.FuentesFalsas.desfase
+    detecta_en_carpetas(lambda mp: mp.setattr(medt.FuentesFalsas, "desfase", lambda self, final=False: {k: v for k, v in original(self, False).items()}),
+                        medt.verificar_solo_la_lectura_final_va_marcada_y_con_mas_pares, tmp_path)
+
+
+def test_se_nota_que_el_informe_ignore_las_ultimas_lecturas_o_su_ruido(tmp_path):
+    original = informe._desfase
+
+    def sin_respaldo(desfases):
+        d = original(desfases)
+        if d:
+            d["respaldo_ms"], d["respaldo_lecturas"] = d["final_ms"], 3
+        return d
+    detecta_en_carpetas(lambda mp: mp.setattr(informe, "_desfase", sin_respaldo),
+                        lambda d: inf.verificar_la_lectura_final_ruidosa_se_dice_y_se_respalda_con_las_ultimas(d), tmp_path)
+
+
 # ── el despliegue ────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("limite, valor", [("cpus", 2.0), ("mem_limit", "2g"), ("cpu_shares", 512)])
