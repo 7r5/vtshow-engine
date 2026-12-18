@@ -5,8 +5,9 @@ Un contenedor que dibuja una página web, la captura y la manda como video + aud
 cosa: medir en la PC del manager si el video puede vivir en Docker (criterio del hito 2). **La medición de 3 h del
 2026-12-17, en la PC y con la cocina trabajando, aprobó el criterio con la página de prueba** (CPU 12.4 % de la máquina
 en la peor ventana de 5 min, 0.007 % de fotogramas perdidos, desfase final −48 ms, memoria estable, cocina activa en el
-100 % de las ventanas de 10 min). Esa página es mínima: **falta repetirla con la página real del avatar** (hito 3), que
-gasta más. Lo demás que aquí se probó fue en un sandbox de 4 hilos (ver «Qué se probó y qué no»).
+100 % de las ventanas de 10 min). Esa página es mínima. **Con la página real del avatar (17 dic, 3 h) también aprobó el criterio, con una salvedad**: la
+página dejó de reportar su estado hacia los 57 min y la corrida no lo vigila (CPU 17.5 %, desfase final −25 ms, memoria +10 MB/h; ver `docs/decisiones.md`
+y el issue #65). Falta repetirla con la página corregida. Lo demás que aquí se probó fue en un sandbox de 4 hilos (ver «Qué se probó y qué no»).
 
 ```text
  ┌──────────────────────────── contenedor `pod` ─────────────────────────────┐        ┌── `mediamtx` ──┐
