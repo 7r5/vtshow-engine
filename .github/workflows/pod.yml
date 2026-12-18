@@ -11,13 +11,13 @@ on:
   pull_request:
     # El pod solo se prueba cuando el PR toca algo que puede afectarlo. Se parte de «todo» y se quita lo que el pod no lee
     # (lo último que coincide manda): si un archivo nuevo no está en la lista de quitados, el pod corre, que es lo seguro.
+    # Se queda dentro lo que el pod sí lee aunque no lo parezca: personajes/ (las pruebas lo copian entero), vtshow/voz
+    # (vtshow/personajes importa sus filtros) y los ayudantes de pruebas del pod. pruebas/test_ci_filtro_pod.py lo vigila.
     paths:
       - '**'
       - '!docs/**'
       - '!*.md'
-      - '!personajes/**'
       - '!vtshow/cerebro/**'
-      - '!vtshow/voz/**'
       - '!vtshow/cocina/**'
       - '!vtshow/mcp/**'
       - '!despliegue/*'
@@ -25,6 +25,9 @@ on:
       - 'pruebas/test_pod_*.py'
       - 'pruebas/pod_comun.py'
       - 'pruebas/conftest.py'
+      - 'pruebas/escenas_mundo.py'
+      - 'pruebas/avatar_mundo.py'
+      - 'pruebas/modelo_falso.py'
       - '!.github/workflows/ci.yml'
       - '!.github/workflows/docs.yml'
 
