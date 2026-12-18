@@ -16,6 +16,13 @@ meta.key
 # Binarios de arte: solo su SHA-256 en arte/manifiesto.yaml.
 *.pngRemix
 personajes/*/arte/*.png
+
+# Personajes reales: nunca al repo público. En personajes/ solo viven la plantilla y el
+# personaje de ejemplo (pixela); cualquier otra carpeta es un personaje real y git ni la
+# ve (vive en su repo privado y se carga con VTSHOW_PERSONAJES).
+personajes/*
+!personajes/_plantilla/
+!personajes/pixela/
 *.mp3
 *.wav
 

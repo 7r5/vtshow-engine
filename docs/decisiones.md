@@ -627,6 +627,7 @@ primer stream.
 | Comentario tras la canción | Confirmado: 90 caracteres | `personajes/pixela/recetas/cancion.md` (`[largo: 90]`) |
 | Historial con el nombre real del creador | Reescrito el 2026-12-17 (`git filter-repo`): el nombre de pila del creador pasó a «el manager» en prosa y a un nombre ficticio en fixtures, y los commits van con el autor `7r5` y su correo `noreply` de GitHub; las ramas abiertas se rebasaron sobre el historial nuevo | `pruebas/test_personajes_externos.py`, historial de `main` |
 | Personajes reales fuera del repo | El motor trae la plantilla y un personaje de ejemplo (`pixela`, inventado); la Biblia, los prompts, los límites y el arte de un personaje real viven en su propio repo privado y se cargan con `VTSHOW_PERSONAJES` | para que el motor pueda ser público sin mostrar cómo funciona un personaje por dentro; `despliegue/compose.yaml` (`VTSHOW_PERSONAJES_HOST`), `docs/despliegue-nas.md` |
+| Personajes reales ignorados por git (2026-12-17, #68) | `.gitignore` ignora todo `personajes/` salvo `_plantilla/` y `pixela/`: una carpeta de personaje real en el clon del motor ni se ve con `git add .` | `pruebas/test_gitignore_personajes.py` (`git check-ignore`) |
 
 ## Escenas web (hito 4) (2026-12-16)
 
