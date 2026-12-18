@@ -47,6 +47,15 @@ def test_el_escenario_publico_lleva_url_medidas_y_escalas(cliente):
     assert d["chat"] == {"url": "/paginas/chat.html", "ancho": 400, "alto": 600}
 
 
+def test_la_fuente_de_la_letra_se_anuncia_en_el_escenario_y_se_sirve_desde_el_arte(cliente, mundo):
+    d = cliente.get("/escenario.json").json()
+    assert d["fuente_letra"] == {"archivo": "fuentes/letra-prueba.ttf", "url": "/arte/fuentes/letra-prueba.ttf",
+                                 "familia": "vtshow-letra"}
+    r = cliente.get("/arte/fuentes/letra-prueba.ttf")
+    assert r.status_code == 200 and r.headers["content-type"] == "font/ttf"
+    assert r.content == (mundo.arte / "fuentes" / "letra-prueba.ttf").read_bytes()
+
+
 def test_sin_avatar_no_se_pide_ninguno(mundo):
     with TestClient(_app(mundo)) as c:
         assert c.get("/escenario.json").json()["avatar"] is None

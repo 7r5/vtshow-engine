@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
 import math
 import shutil
@@ -54,6 +55,47 @@ GRABAR_WEBM = """async ([ancho, alto, ms, color]) => {
 }"""
 
 
+def fuente_de_mentiras() -> bytes:
+    """Una tipografía generada por la prueba misma (ningún binario entra al repo): cada letra es un rectángulo
+    ancho y todas miden lo mismo, para que un texto dibujado con ella se distinga de la letra del sistema a
+    simple vista y en una captura. La usa la letra del karaoke (`fuente_letra` de escenario.yaml)."""
+    from fontTools.fontBuilder import FontBuilder
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+
+    caracteres = [chr(c) for c in range(0x20, 0x7F)] + list("áéíóúÁÉÍÓÚñÑüÜ¡¿")
+    nombres = {c: ("space" if c == " " else f"uni{ord(c):04X}") for c in caracteres}
+
+    def rectangulo(ancho: int):
+        pen = TTGlyphPen(None)
+        if ancho:
+            pen.moveTo((60, 0))
+            pen.lineTo((60, 700))
+            pen.lineTo((ancho, 700))
+            pen.lineTo((ancho, 0))
+            pen.closePath()
+        return pen.glyph()
+
+    glifos = {".notdef": rectangulo(500)}
+    metricas = {".notdef": (600, 60)}
+    for c in caracteres:
+        glifos[nombres[c]] = rectangulo(0 if c == " " else 760)
+        metricas[nombres[c]] = (840, 60)
+    fb = FontBuilder(1000, isTTF=True)
+    fb.setupGlyphOrder([".notdef"] + [nombres[c] for c in caracteres])
+    fb.setupCharacterMap({ord(c): nombres[c] for c in caracteres})
+    fb.setupGlyf(glifos)
+    fb.setupHorizontalMetrics(metricas)
+    fb.setupHorizontalHeader(ascent=800, descent=-200)
+    fb.setupNameTable({"familyName": "Letra de Mentiras", "styleName": "Regular",
+                       "uniqueFontIdentifier": "VtshowLetraDeMentiras", "fullName": "Letra de Mentiras",
+                       "psName": "LetraDeMentiras", "version": "1.0"})
+    fb.setupOS2()
+    fb.setupPost()
+    salida = io.BytesIO()
+    fb.save(salida)
+    return salida.getvalue()
+
+
 def grabar_webm(pagina, ms: int = 700, color: str = "#2060c0", ancho: int = 64, alto: int = 64) -> bytes:
     """Un video de verdad, grabado por el propio Chromium (no hace falta ffmpeg)."""
     return base64.b64decode(pagina.evaluate(GRABAR_WEBM, [ancho, alto, ms, color]))
@@ -98,6 +140,7 @@ def escenario_de_prueba() -> dict:
         "lienzo": {"ancho": 1920, "alto": 1080},
         "inicial": "YA COMENZAMOS",
         "transicion": {"archivo": "transicion.webm", "corte_ms": 500},
+        "fuente_letra": "fuentes/letra-prueba.ttf",
         "chat": CHAT,
         "musica": {"fondo": {"archivos": ["musica/a.wav", "musica/b.wav"], "volumen": 0.2},
                    "otra": {"archivos": ["musica/c.wav"], "volumen": 0.3}},
@@ -157,6 +200,7 @@ def mundo_escenas(base: Path, *, webm: bytes = b"", escenario: dict | None = Non
         (arte / nombre).parent.mkdir(parents=True, exist_ok=True)
         (arte / nombre).write_bytes(contenido)
 
+    poner("fuentes/letra-prueba.ttf", fuente_de_mentiras())
     poner("fondo.png", png(192, 108, (20, 20, 40, 255)))
     poner("cuadro.png", png(100, 50, (250, 200, 0, 255)))
     poner("verde.png", png(96, 54, (0, 255, 0, 255)))
