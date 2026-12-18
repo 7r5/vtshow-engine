@@ -379,7 +379,19 @@ del documento de diseño, con estas cifras:
 - **El escalón de memoria de FFmpeg se repitió**: +139 MB en la 1.ª corrida (a ~49 min de vida de FFmpeg) y +135 MB en
   la 2.ª (a ~57 min), en ambas una rampa de ~4 min y luego plano. No coincide con la carga de la PC. Cayó dentro del
   calentamiento y por eso no contó, pero la regla de pendiente lo habría leído como crecimiento de caer después de la
-  hora 1. Causa desconocida (sin probar: una cola de ~36 fotogramas crudos de 1280×720).
+  hora 1. Causa desconocida (sin probar: una cola de ~36 fotogramas crudos de 1280×720). **Hecho (issue 15, parte 1: medir):** de las dos
+  corridas, la forma es la misma (dos rampas de +52 y +82 MB, ~4 min en total, luego plano), no cae en un número fijo de
+  fotogramas (87,235 y 101,798) ni sigue la carga de la PC, así que la cola de fotogramas no parece la causa. La hipótesis
+  que queda son las **páginas enormes transparentes (THP)**: x264 reserva sus búferes grandes con `madvise(MADV_HUGEPAGE)`
+  (`common/base.c`, `x264_malloc`, en Linux x86-64) y, con el kernel de WSL2 en modo `madvise`, `khugepaged` (revisa cada 10 s)
+  los va juntando en páginas de 2 MB durante la primera hora; la parte de esos búferes que x264 no usa se vuelve residente de
+  golpe. **Sin probar en la PC.** Ahora `vtshow pod medir` guarda, en cada muestra, `AnonHugePages` de cada programa
+  (`thp_bytes` en `procesos`), `anon_thp` del cgroup (`detalle`) y los contadores del kernel (`thp`: `colapsos` =
+  `thp_collapse_alloc`, `fallos` = `thp_fault_alloc`), y en `meta.json` el modo de THP y el ritmo de `khugepaged`; el informe
+  trae la sección «Páginas enormes (THP) y el escalón de FFmpeg», que dice el mayor salto de FFmpeg y qué parte de él son
+  páginas enormes. Es informativa: no cambia el veredicto, ni la regla de memoria ni el pod. Falta una corrida con esta versión
+  (puede ser la de la página real, issue 19) y, si se confirma, decidir entre evitar el escalón (`PR_SET_THP_DISABLE` en FFmpeg,
+  medido antes y después) o que `memoria_estable` distinga escalón único de fuga (necesita el visto bueno del manager, issue 16).
 - **El desfase final fue la peor lectura de la serie** (−48 ms; 6 de 7 pares, con 69 ms de dispersión): pasa, pero
   conviene medir más pares al final en la próxima. **Hecho (issue 17):** la lectura final dura 26 s (~12 pares) y va marcada
   `final` en `desfases.jsonl`; el informe muestra mediana, rango y dispersión. Una lectura final con más de 40 ms de

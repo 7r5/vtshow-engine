@@ -722,3 +722,100 @@ def test_se_nota_que_el_motivo_de_un_arranque_fallido_no_traiga_lo_que_dijo_la_p
                         arr.verificar_el_motivo_de_una_escena_que_se_cierra_al_arrancar_trae_lo_ultimo_que_dijo, tmp_path)
     detecta_en_carpetas(lambda mp: mp.setattr(Servicio, "_con_cola", lambda self: ""),
                         arr.verificar_el_motivo_de_una_pieza_que_no_queda_lista_trae_lo_ultimo_que_dijo, tmp_path)
+
+
+# ── páginas enormes (THP) y el escalón de FFmpeg (issue 15) ──────────
+
+@posix
+def test_se_nota_que_las_paginas_enormes_de_un_programa_no_se_lean_o_se_lean_en_kb(tmp_path):
+    original = medir._paginas_enormes
+    detecta_en_carpetas(lambda mp: mp.setattr(medir, "_paginas_enormes", lambda ruta: None),
+                        med.verificar_los_procesos_traen_la_memoria_que_esta_en_paginas_enormes, tmp_path)
+    detecta_en_carpetas(lambda mp: mp.setattr(medir, "_paginas_enormes", lambda ruta: None if original(ruta) is None else original(ruta) // 1024),
+                        med.verificar_los_procesos_traen_la_memoria_que_esta_en_paginas_enormes, tmp_path)
+
+
+def test_se_nota_que_el_cgroup_no_traiga_las_paginas_enormes_de_la_memoria(tmp_path):
+    detecta_en_carpetas(lambda mp: mp.setattr(medir, "_DETALLE_V2", {k: v for k, v in medir._DETALLE_V2.items() if k != "anon_thp"}),
+                        lambda d: med.test_cgroup_v2(d), tmp_path / "v2")
+    detecta_en_carpetas(lambda mp: mp.setattr(medir, "_DETALLE_V1", {k: v for k, v in medir._DETALLE_V1.items() if k != "anon_thp"}),
+                        lambda d: med.test_cgroup_v1(d), tmp_path / "v1")
+
+
+def test_se_nota_que_el_vmstat_confunda_lo_que_junta_khugepaged_con_lo_que_da_al_primer_uso(tmp_path):
+    original = medir.leer_vmstat_thp
+
+    def cruzado(ruta="/proc/vmstat"):
+        r = original(ruta)
+        return {**r, "colapsos": r.get("fallos", 0), "fallos": r.get("colapsos", 0)} if r else r
+    detecta_en_carpetas(lambda mp: mp.setattr(medir, "leer_vmstat_thp", cruzado),
+                        med.verificar_el_vmstat_da_lo_que_hace_khugepaged, tmp_path)
+    detecta_en_carpetas(lambda mp: mp.setattr(medir, "leer_vmstat_thp", lambda ruta="/proc/vmstat": {}),
+                        med.verificar_el_vmstat_da_lo_que_hace_khugepaged, tmp_path)
+
+
+def test_se_nota_que_la_configuracion_de_paginas_enormes_no_diga_el_modo_elegido(tmp_path):
+    original = medir.leer_thp
+
+    def sin_elegir(raiz="/sys/kernel/mm/transparent_hugepage"):
+        r = original(raiz)
+        if "modo" in r:
+            r["modo"] = (Path(raiz) / "enabled").read_text().strip()             # «always [madvise] never» entero
+        return r
+    detecta_en_carpetas(lambda mp: mp.setattr(medir, "leer_thp", sin_elegir),
+                        med.verificar_la_configuracion_de_paginas_enormes_dice_el_modo_elegido, tmp_path)
+
+
+def _la_fuente_real_lee_el_vmstat():
+    with pytest.MonkeyPatch.context() as mp:
+        med.test_la_fuente_real_lee_el_vmstat_del_sistema(mp)
+
+
+def test_se_nota_que_la_medicion_no_guarde_lo_de_las_paginas_enormes_en_cada_muestra(tmp_path):
+    original = medir._Salida.escribir
+    detecta_en_carpetas(lambda mp: mp.setattr(medir._Salida, "escribir", lambda self, d: original(self, {k: v for k, v in d.items() if k != "thp"})),
+                        med.verificar_cada_muestra_guarda_lo_de_las_paginas_enormes_y_meta_la_configuracion, tmp_path)
+    detecta_en_carpetas(lambda mp: mp.setattr(medir, "leer_thp", lambda *a: None),
+                        med.verificar_cada_muestra_guarda_lo_de_las_paginas_enormes_y_meta_la_configuracion, tmp_path)
+    detecta(lambda mp: mp.setattr(medir.FuentesReales, "thp", lambda self: {}),
+            _la_fuente_real_lee_el_vmstat)
+
+
+def test_se_nota_que_el_informe_no_diga_cuanto_del_salto_es_de_paginas_enormes(tmp_path):
+    original = informe._thp
+
+    def sin_thp(muestras, t0, meta):
+        r = original(muestras, t0, meta)
+        if r and r.get("salto_ffmpeg"):
+            r["salto_ffmpeg"].pop("thp_mb", None)
+        return r
+    detecta_en_carpetas(lambda mp: mp.setattr(informe, "_thp", sin_thp),
+                        inf.verificar_el_informe_dice_si_el_escalon_de_ffmpeg_es_de_paginas_enormes, tmp_path)
+
+
+def test_se_nota_que_el_informe_cuente_una_subida_lenta_como_escalon(tmp_path):
+    detecta_en_carpetas(lambda mp: mp.setattr(informe, "SALTO_VENTANA_S", 1e9),
+                        inf.verificar_una_subida_lenta_no_es_un_escalon, tmp_path)
+
+
+def test_se_nota_que_el_informe_no_encuentre_el_escalon_si_la_ventana_es_corta(tmp_path):
+    detecta_en_carpetas(lambda mp: mp.setattr(informe, "SALTO_VENTANA_S", 60.0),
+                        inf.verificar_el_informe_dice_si_el_escalon_de_ffmpeg_es_de_paginas_enormes, tmp_path)
+
+
+def test_se_nota_que_el_informe_ponga_la_seccion_aunque_no_haya_datos_de_paginas_enormes(tmp_path):
+    original = informe._thp
+    detecta_en_carpetas(lambda mp: mp.setattr(informe, "_thp", lambda muestras, t0, meta: {**(original(muestras, t0, meta) or {}), "ffmpeg_rss_mb": [1.0, 1.0]}),
+                        inf.verificar_una_medicion_sin_datos_de_paginas_enormes_no_trae_la_seccion, tmp_path)
+
+
+def test_se_nota_que_el_informe_diga_que_el_escalon_es_de_paginas_enormes_cuando_no_lo_es(tmp_path):
+    original = informe._thp
+
+    def siempre(muestras, t0, meta):
+        r = original(muestras, t0, meta)
+        if r and r.get("salto_ffmpeg"):
+            r["salto_ffmpeg"]["thp_mb"] = r["salto_ffmpeg"]["mb"]
+        return r
+    detecta_en_carpetas(lambda mp: mp.setattr(informe, "_thp", siempre),
+                        inf.verificar_un_escalon_que_no_es_de_paginas_enormes_se_dice_tambien, tmp_path)

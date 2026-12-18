@@ -82,6 +82,16 @@ componente de la memoria del contenedor, y la cocina activa por tramos de 15 min
 por componente solo existe en mediciones hechas con esta versión. Se puede volver a generar el informe de una medición
 vieja con `vtshow pod informe` y se obtiene lo que sus datos permitan.
 
+La sección «Páginas enormes (THP) y el escalón de FFmpeg» dice el mayor salto de memoria de FFmpeg (+MB en 6 min) y cuánto de él
+son páginas enormes del kernel (`AnonHugePages`). Sirve para saber si el escalón único que FFmpeg dio en las corridas largas
+(~+135 MB, una vez, hacia la hora de vida) es de ahí; si lo es, se verá que casi todo el salto es THP y que `khugepaged` juntó
+páginas a la vez. Los datos crudos están en `muestras.jsonl` (`procesos.<programa>.thp_bytes`, `cgroup.detalle.anon_thp`, `thp`)
+y `meta.json` (`thp`: modo del kernel y ritmo de `khugepaged`).
+
+Para mirarlo en un pod que ya está corriendo, sin cambiar nada (solo lectura; da el modo de THP, los contadores del kernel y lo que
+tiene en páginas enormes cada programa): `docker compose -f despliegue/pod/compose.yaml exec -T pod sh -s < despliegue/pod/diagnostico-thp.sh`
+(con los mismos `-f` con que se levantó). Si `AnonHugePages` de FFmpeg ronda los 130 MB o más con ~500 MB residentes, el escalón es de ahí.
+
 ## El criterio y el veredicto
 
 | Medida (umbral del documento de diseño) | Cómo se calcula aquí |
