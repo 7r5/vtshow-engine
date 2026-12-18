@@ -33,7 +33,10 @@ ARCHIVOS_WEB = {"escenario.html": "text/html; charset=utf-8", "escenario.js": "t
 TIPOS = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
          ".css": "text/css; charset=utf-8", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp",
          ".gif": "image/gif", ".svg": "image/svg+xml", ".webm": "video/webm", ".mp4": "video/mp4",
-         ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".woff2": "font/woff2"}
+         ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".woff2": "font/woff2",
+         ".woff": "font/woff", ".ttf": "font/ttf", ".otf": "font/otf"}
+
+FAMILIA_LETRA = "vtshow-letra"      # el nombre con el que la página registra la tipografía del personaje
 
 
 class Orden(BaseModel):
@@ -87,6 +90,8 @@ def publico(m: cfg.Montaje, *, avatar_url: str | None, zona: str | None) -> dict
         "inicial": e.inicial,
         "transicion": None if e.transicion is None else {**arte(e.transicion.archivo), "corte_ms": e.transicion.corte_ms,
                                                          "volumen": e.transicion.volumen},
+        "fuente_letra": None if e.fuente_letra is None else {"archivo": e.fuente_letra, "url": f"/arte/{e.fuente_letra}",
+                                                             "familia": FAMILIA_LETRA},
         "chat": {"url": f"/paginas/{e.chat.archivo}", "ancho": e.chat.ancho, "alto": e.chat.alto},
         "musica": {n: {"volumen": x.volumen, "azar": x.azar, "pistas": [f"/arte/{a}" for a in x.archivos]}
                    for n, x in e.musica.items()},

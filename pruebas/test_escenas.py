@@ -87,14 +87,16 @@ def test_el_mundo_de_prueba_es_valido(tmp_path):
     (lambda e: e["escenas"][1].update(nombre="YA COMENZAMOS"), "nombre repetido"),
     (lambda e: e.update(inicial="NADA"), "inicial «NADA» no existe"),
     (lambda e: e["escenas"][0].update(musica="rock"), "no está declarada"),
+    (lambda e: e.update(fuente_letra="fuentes/no-esta.ttf"), "«fuentes/no-esta.ttf» no está en el manifiesto"),
+    (lambda e: e.update(fuente_letra="../fuente.ttf"), "ruta no permitida"),
     (lambda e: e["escenas"][1]["capas"].append({"tipo": "avatar", "x": 1, "y": 1, "escala": 1}), "dos capas «avatar»"),
     (lambda e: e["escenas"][1]["capas"].append({"tipo": "chat"}), "dos capas «chat»"),
     (lambda e: e["escenas"][0]["capas"][0].update(escla=2), "escla"),
     (lambda e: e["escenas"][0]["capas"][0].update(tipo="navegador"), "navegador"),
     (lambda e: e["escenas"][0].update(id="Ya Comenzamos"), "id"),
 ], ids=["archivo sin registrar", "ruta que se sale", "página que falta", "chat sin página", "id repetido", "nombre repetido",
-        "inicial que no existe", "música sin declarar", "dos avatares", "dos chats", "clave mal escrita", "tipo desconocido",
-        "id que no sirve de URL"])
+        "inicial que no existe", "música sin declarar", "fuente de la letra sin registrar", "fuente de la letra con ruta que se sale",
+        "dos avatares", "dos chats", "clave mal escrita", "tipo desconocido", "id que no sirve de URL"])
 def test_un_escenario_a_medias_se_rechaza(tmp_path, cambiar, dice):
     assert dice in _problemas(tmp_path, cambiar)
 
@@ -108,6 +110,16 @@ def test_una_imagen_sin_medidas_o_un_manifiesto_repetido_se_rechazan(tmp_path):
 
 def test_cada_nombre_logico_de_escenas_yaml_tiene_su_escena(tmp_path):
     assert "BRB apunta a «BRB»" in _problemas(tmp_path, escenas_yaml={"EN_VIVO": "EN VIVO", "BRB": "BRB"})
+
+
+def test_la_fuente_de_la_letra_que_falta_o_cambio_en_datos_se_dice_cual_es(tmp_path):
+    m = mundo_escenas(tmp_path)
+    fuente = m.arte / "fuentes" / "letra-prueba.ttf"
+    fuente.unlink()
+    assert cfg.revisar_arte(m.montaje, m.datos) == [f"falta {fuente}"]
+    fuente.write_bytes(b"otra fuente, no la registrada")
+    problemas = cfg.revisar_arte(m.montaje, m.datos)
+    assert len(problemas) == 1 and str(fuente) in problemas[0] and "SHA-256" in problemas[0]
 
 
 def test_sin_los_archivos_de_las_escenas_se_dice_cual_falta(tmp_path):

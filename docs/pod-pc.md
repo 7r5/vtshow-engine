@@ -168,7 +168,8 @@ Los dos `-f` van en **cada** comando (`up`, `ps`, `exec`, `down`). Con el compos
 página real (la medición de 2 h fue con la página de prueba; esta lleva video, avatar y música y no se sabe cuánto más cuesta: hay que repetirla con esta); leer el arte desde una
 carpeta de Windows montada en Docker Desktop (el show manda `Cache-Control: no-store`, así que Chromium vuelve a pedir cada imagen y cada
 música al cambiar de escena); que el Chromium de la imagen reproduzca los medios del arte real (el CI comprueba webm, mp3 y mp4 con H.264 y
-AAC); y la letra del karaoke, que en Linux sale con la letra del sistema, no con la de OBS. Tampoco está nada que mande órdenes al show
+AAC); y la letra del karaoke con la tipografía de verdad del personaje (`fuente_letra` de `escenario.yaml`, #29: el mecanismo
+está probado en Chromium con una fuente generada por la prueba; falta verla dentro del pod con el arte real). Tampoco está nada que mande órdenes al show
 desde fuera: las canciones ya entran al pod por su carpeta, pero quien las manda a cantar es el Conductor, y todavía no corre dentro del pod.
 
 ## Contrato con la página de escena (para el avatar web)
