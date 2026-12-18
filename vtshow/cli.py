@@ -130,6 +130,37 @@ def cmd_token_nuevo(args) -> int:
     return 0
 
 
+def cmd_token_revocar(args) -> int:
+    from .api.auth import Tokens
+    ruta = _datos(args) / "secretos" / "tokens.yaml"
+    tokens = Tokens.desde_archivo(ruta)
+    quitados = tokens.revocar(args.cliente, args.personaje)
+    if not quitados:
+        print(f"aviso: no hay tokens de «{args.cliente}» para «{args.personaje}»; no se quitó nada",
+              file=sys.stderr)
+        return 1
+    tokens.guardar(ruta)
+    print(f"✓ {quitados} token(s) de «{args.cliente}» para «{args.personaje}» revocado(s); "
+          "el Núcleo deja de aceptarlo(s) al reiniciar (lee tokens.yaml al arrancar)")
+    return 0
+
+
+def cmd_token_listar(args) -> int:
+    from .api.auth import Tokens
+    tokens = Tokens.desde_archivo(_datos(args) / "secretos" / "tokens.yaml")
+    if not tokens.entradas:
+        print("no hay tokens; crea uno con `vtshow token nuevo`")
+        return 0
+    for e in tokens.listar():
+        linea = (f"{e['cliente']:<10} personajes: {', '.join(e['personajes']) or '—'}"
+                 f" · alcances: {', '.join(e['alcances']) or '—'}"
+                 f" · creado: {e['creado'] or '—'} · huella: {e['huella']}…")
+        if e["nota"]:
+            linea += f" · nota: {e['nota']}"
+        print(linea)
+    return 0
+
+
 def cmd_servir(args) -> int:
     import uvicorn
     from .api.app import crear_app
@@ -552,6 +583,12 @@ def crear_parser() -> argparse.ArgumentParser:
     s.add_argument("--personaje", action="append", help="repetible; sin él, todos")
     s.add_argument("--nota")
     s.set_defaults(f=cmd_token_nuevo)
+    s = tok.add_parser("revocar", help="quita los tokens de un cliente para un personaje (rotación)")
+    s.add_argument("--cliente", required=True, choices=["conductor", "ingesta", "cerebro", "cocina", "muse", "panel"])
+    s.add_argument("--personaje", required=True)
+    s.set_defaults(f=cmd_token_revocar)
+    s = tok.add_parser("listar", help="lista los tokens sin mostrar hashes completos")
+    s.set_defaults(f=cmd_token_listar)
 
     s = sub.add_parser("servir", help="levanta la API y el Programador")
     s.add_argument("--host", default="0.0.0.0")
