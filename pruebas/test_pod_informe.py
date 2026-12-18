@@ -5,7 +5,7 @@ import pytest
 
 from pod_comun import FuentesFalsas, correr_simulacion, csv_de_la_pc
 from vtshow import cli
-from vtshow.pod import informe
+from vtshow.pod import informe, medir
 from vtshow.pod.criterio import APROBADO, NO_APROBADO, NO_CONCLUYENTE, Umbrales
 from vtshow.reloj import RelojFalso
 
@@ -442,3 +442,99 @@ def test_una_lectura_final_limpia_no_menciona_ruido(tmp_path):
     r, v = evaluar(tmp_path, desfase=lambda t: -20.0)
     assert prueba(v, "desfase_audio_video").estado == "ok" and "ruidosa" not in prueba(v, "desfase_audio_video").detalle
     assert r["desfase"]["final_dispersion_ms"] == 3.0
+
+
+# ── páginas enormes (THP) y el escalón de FFmpeg (issue 15) ──────────
+
+def _sube(t, desde, dura):
+    """0 antes de `desde`, 1 después de `desde + dura`, y una rampa entre los dos."""
+    return min(max((t - desde) / dura, 0.0), 1.0)
+
+
+def _pod_con_escalon(thp_es_del_escalon=True, extra_ffmpeg=lambda t: 0.0):
+    """FFmpeg sube 135 MB entre el min 50 y el 54; `thp_es_del_escalon`: 130 de ellos están en páginas enormes."""
+    return dict(
+        rss_mb=lambda g, t: {"chromium": 900.0, "ffmpeg": 250.0 + 135 * _sube(t, 3000, 240) + extra_ffmpeg(t)}[g],
+        thp_mb=lambda g, t: (130 * _sube(t, 3000, 240) if thp_es_del_escalon else 0.0) if g == "ffmpeg" else 0.0,
+        thp_sistema=lambda t: {"colapsos": int(65 * _sube(t, 3000, 240)) if thp_es_del_escalon else 0, "fallos": 40, "paginas": 48},
+        detalle_mb=lambda t: {"anon": 600.0, "anon_thp": 130 * _sube(t, 3000, 240) if thp_es_del_escalon else 0.0})
+
+
+KERNEL = {"modo": "madvise", "khugepaged_pausa_ms": 10000, "khugepaged_paginas": 4096}
+
+
+def evaluar_con_kernel(tmp_path, config=KERNEL, **kw):
+    """Lo mismo que `evaluar`, con la configuración de páginas enormes que se diga en vez de la del equipo que corre la prueba."""
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(medir, "leer_thp", lambda *a: dict(config))
+        return evaluar(tmp_path, **kw)
+
+
+def verificar_el_informe_dice_si_el_escalon_de_ffmpeg_es_de_paginas_enormes(tmp_path):
+    r, _ = evaluar_con_kernel(tmp_path, **_pod_con_escalon())
+    assert r["thp"]["configuracion"] == KERNEL
+    salto = r["thp"]["salto_ffmpeg"]
+    assert salto["mb"] == pytest.approx(135, abs=2), salto
+    assert salto.get("thp_mb") == pytest.approx(130, abs=2) and salto.get("colapsos") == pytest.approx(65, abs=2), salto
+    assert 49 <= salto["desde_min"] <= 51 and 53 <= salto["hasta_min"] <= 55, salto
+    assert r["thp"]["ffmpeg_thp_mb"] == [pytest.approx(0, abs=1), pytest.approx(130, abs=1)]
+    assert r["thp"]["contenedor_thp_mb"] == [pytest.approx(0, abs=1), pytest.approx(130, abs=1)]
+    assert r["thp"]["colapsos"] == pytest.approx(65, abs=2)
+    md = (tmp_path / "informe.md").read_text()
+    assert "## Páginas enormes (THP)" in md and "no cambia el veredicto" in md
+    assert "(96 % del salto)" in md and "≈ 130 MB" in md and "es de páginas enormes" in md
+    assert "ffmpeg 385 (de ellos 130)" in md
+    assert "modo `madvise`; `khugepaged` revisa cada 10 s, 4096 páginas por vuelta" in md
+
+
+def test_el_informe_dice_si_el_escalon_de_ffmpeg_es_de_paginas_enormes(tmp_path):
+    verificar_el_informe_dice_si_el_escalon_de_ffmpeg_es_de_paginas_enormes(tmp_path)
+
+
+def verificar_un_escalon_que_no_es_de_paginas_enormes_se_dice_tambien(tmp_path):
+    r, _ = evaluar_con_kernel(tmp_path, **_pod_con_escalon(thp_es_del_escalon=False))
+    salto = r["thp"]["salto_ffmpeg"]
+    assert salto["mb"] == pytest.approx(135, abs=2) and salto.get("thp_mb") == pytest.approx(0, abs=1) and salto.get("colapsos") == 0, salto
+    assert "(0 % del salto)" in (tmp_path / "informe.md").read_text()
+
+
+def test_un_escalon_que_no_es_de_paginas_enormes_se_dice_tambien(tmp_path):
+    verificar_un_escalon_que_no_es_de_paginas_enormes_se_dice_tambien(tmp_path)
+
+
+def verificar_una_subida_lenta_no_es_un_escalon(tmp_path):
+    """20 MB/h de FFmpeg (una fuga lenta, 40 MB en toda la medición) no es un salto: en 6 min sube 2 MB."""
+    r, _ = evaluar_con_kernel(tmp_path, rss_mb=lambda g, t: {"chromium": 900.0, "ffmpeg": 250.0 + 20 * t / 3600}[g],
+                   thp_mb=lambda g, t: 0.0, thp_sistema=lambda t: {"colapsos": 0, "fallos": 40, "paginas": 48})
+    assert "salto_ffmpeg" not in r["thp"], r["thp"]
+    assert "ningún salto de 20 MB" in (tmp_path / "informe.md").read_text()
+
+
+def test_una_subida_lenta_no_es_un_escalon(tmp_path):
+    verificar_una_subida_lenta_no_es_un_escalon(tmp_path)
+
+
+def test_el_escalon_de_ffmpeg_en_paginas_enormes_no_cambia_el_veredicto(tmp_path):
+    """Es informativo: el escalón dentro de la hora de calentamiento no cuenta, con o sin THP; el veredicto es el mismo."""
+    _, con = evaluar(tmp_path / "con", calentamiento_min=60, **_pod_con_escalon())
+    _, sin = evaluar(tmp_path / "sin", calentamiento_min=60, rss_mb=lambda g, t: {"chromium": 900.0, "ffmpeg": 250.0 + 135 * _sube(t, 3000, 240)}[g])
+    assert con.resultado == sin.resultado
+    assert [(p.nombre, p.estado) for p in con.pruebas] == [(p.nombre, p.estado) for p in sin.pruebas]
+
+
+def verificar_una_medicion_sin_datos_de_paginas_enormes_no_trae_la_seccion(tmp_path):
+    r, _ = evaluar_con_kernel(tmp_path, config={})                        # como las dos primeras corridas largas
+    assert r["thp"] is None
+    assert "Páginas enormes" not in (tmp_path / "informe.md").read_text()
+
+
+def test_una_medicion_sin_datos_de_paginas_enormes_no_trae_la_seccion(tmp_path):
+    verificar_una_medicion_sin_datos_de_paginas_enormes_no_trae_la_seccion(tmp_path)
+
+
+def test_el_salto_se_calcula_tambien_en_una_medicion_vieja_sin_paginas_enormes(tmp_path):
+    """Las dos corridas largas ya hechas (sin THP) igual dicen cuánto fue el salto de FFmpeg y cuándo."""
+    r, _ = evaluar_con_kernel(tmp_path, config={}, rss_mb=lambda g, t: {"chromium": 900.0, "ffmpeg": 250.0 + 135 * _sube(t, 3000, 240)}[g])
+    assert r["thp"]["salto_ffmpeg"]["mb"] == pytest.approx(135, abs=2) and "thp_mb" not in r["thp"]["salto_ffmpeg"]
+    md = (tmp_path / "informe.md").read_text()
+    assert "Mayor salto de la memoria de FFmpeg: +135 MB entre el minuto 50 y el 54" in md and "% del salto" not in md

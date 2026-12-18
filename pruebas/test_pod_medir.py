@@ -22,7 +22,7 @@ MB = 1024 * 1024
 def cgroup_v2(raiz: Path, *, uso=800 * MB, inactivo=300 * MB, cpu=12_345_678):
     raiz.mkdir(parents=True, exist_ok=True)
     (raiz / "memory.current").write_text(f"{uso}\n")
-    (raiz / "memory.stat").write_text(f"anon 1000\nfile 2000\nkernel 70\nshmem 300\ninactive_file {inactivo}\nactive_file 5\n")
+    (raiz / "memory.stat").write_text(f"anon 1000\nanon_thp 4096\nfile 2000\nkernel 70\nshmem 300\ninactive_file {inactivo}\nactive_file 5\n")
     (raiz / "cpu.stat").write_text(f"usage_usec {cpu}\nuser_usec 1\nsystem_usec 2\nnr_periods 0\n")
     return raiz
 
@@ -32,7 +32,7 @@ def cgroup_v1(raiz: Path, *, uso=800 * MB, inactivo=300 * MB, cpu_ns=12_345_678_
     (raiz / "cpuacct").mkdir(parents=True, exist_ok=True)
     (raiz / "memory" / "memory.usage_in_bytes").write_text(f"{uso}\n")
     (raiz / "memory" / "memory.stat").write_text(f"cache 1\ntotal_rss 1000\ntotal_cache 2000\ntotal_shmem 300\n"
-                                                 f"total_inactive_file {inactivo}\ntotal_active_file 5\n")
+                                                 f"total_inactive_file {inactivo}\ntotal_active_file 5\ntotal_rss_huge 8192\n")
     (raiz / "cpuacct" / "cpuacct.usage").write_text(f"{cpu_ns}\n")
     return raiz
 
@@ -49,13 +49,14 @@ def test_cgroup_v2(tmp_path):
     r = medir.leer_cgroup(str(cgroup_v2(tmp_path)))
     assert r == {"version": 2, "cpu_us": 12_345_678, "mem_bytes": 500 * MB,
                  "detalle": {"anon": 1000, "archivo": 2000, "compartida": 300, "archivo_activo": 5, "archivo_inactivo": 300 * MB,
-                             "nucleo": 70}}
+                             "nucleo": 70, "anon_thp": 4096}}
 
 
 def test_cgroup_v1(tmp_path):
     r = medir.leer_cgroup(str(cgroup_v1(tmp_path)))
     assert r == {"version": 1, "cpu_us": 12_345_678, "mem_bytes": 500 * MB,
-                 "detalle": {"anon": 1000, "archivo": 2000, "compartida": 300, "archivo_activo": 5, "archivo_inactivo": 300 * MB}}
+                 "detalle": {"anon": 1000, "archivo": 2000, "compartida": 300, "archivo_activo": 5, "archivo_inactivo": 300 * MB,
+                             "anon_thp": 8192}}
 
 
 def test_el_desglose_omite_lo_que_el_cgroup_no_trae(tmp_path):
@@ -121,6 +122,71 @@ def test_los_procesos_se_agrupan_por_programa(tmp_path):
 def test_un_programa_con_parentesis_en_el_nombre_se_lee_bien(tmp_path):
     proceso(tmp_path, 5, "Web Content) (x", 1, (7, 3), 10)
     assert medir.leer_procesos(str(tmp_path))["otros"]["cpu_ticks"] == 10
+
+
+def smaps(proc: Path, pid: int, kb: int):
+    (proc / str(pid) / "smaps_rollup").write_text(f"55e0-7ffd [rollup]\nRss:              9999 kB\nAnonymous:         9999 kB\n"
+                                                  f"AnonHugePages:  {kb:8d} kB\nShmemPmdMapped:       0 kB\n")
+
+
+def verificar_los_procesos_traen_la_memoria_que_esta_en_paginas_enormes(tmp_path):
+    """FFmpeg con 135 MB en páginas enormes (el archivo da kB); Chromium suma los de todos sus procesos; sin archivo, sin dato."""
+    proceso(tmp_path, 10, "chromium", 1, (1, 1), 1000)
+    proceso(tmp_path, 11, "chrome", 10, (1, 1), 500)
+    proceso(tmp_path, 12, "ffmpeg", 1, (4, 1), 200)
+    proceso(tmp_path, 13, "Xvfb", 1, (1, 1), 50)                              # sin smaps_rollup (otro usuario, kernel sin él)
+    smaps(tmp_path, 10, 0)
+    smaps(tmp_path, 11, 2048)
+    smaps(tmp_path, 12, 135 * 1024)
+    g = medir.leer_procesos(str(tmp_path))
+    assert g["ffmpeg"].get("thp_bytes") == 135 * MB, g
+    assert g["chromium"].get("thp_bytes") == 2 * MB, g
+    assert "thp_bytes" not in g["xvfb"], g
+    (tmp_path / "13" / "smaps_rollup").write_text("AnonHugePages: mucho kB\n")           # roto: sin dato, y lo demás igual
+    assert "thp_bytes" not in medir.leer_procesos(str(tmp_path))["xvfb"]
+
+
+@posix
+def test_los_procesos_traen_la_memoria_que_esta_en_paginas_enormes(tmp_path):
+    verificar_los_procesos_traen_la_memoria_que_esta_en_paginas_enormes(tmp_path)
+
+
+def verificar_el_vmstat_da_lo_que_hace_khugepaged(tmp_path):
+    (tmp_path / "vmstat").write_text("nr_free_pages 5\nnr_anon_transparent_hugepages 48\nthp_fault_alloc 137\n"
+                                     "thp_collapse_alloc 10\nthp_collapse_alloc_failed 3\nthp_split_page 1\n")
+    assert medir.leer_vmstat_thp(str(tmp_path / "vmstat")) == {"colapsos": 10, "fallos": 137, "paginas": 48}
+    (tmp_path / "otro").write_text("nr_free_pages 5\nthp_collapse_alloc 7\n")          # lo que falte se omite
+    assert medir.leer_vmstat_thp(str(tmp_path / "otro")) == {"colapsos": 7}
+    (tmp_path / "roto").write_text("thp_collapse_alloc muchos\n")
+    assert medir.leer_vmstat_thp(str(tmp_path / "roto")) == {}
+    assert medir.leer_vmstat_thp(str(tmp_path / "no_existe")) == {}
+
+
+def test_el_vmstat_da_lo_que_hace_khugepaged(tmp_path):
+    verificar_el_vmstat_da_lo_que_hace_khugepaged(tmp_path)
+
+
+def verificar_la_configuracion_de_paginas_enormes_dice_el_modo_elegido(tmp_path):
+    r = tmp_path / "thp"
+    (r / "khugepaged").mkdir(parents=True)
+    (r / "enabled").write_text("always [madvise] never\n")
+    (r / "defrag").write_text("always defer defer+madvise madvise [never]\n")
+    (r / "khugepaged" / "scan_sleep_millisecs").write_text("10000\n")
+    (r / "khugepaged" / "pages_to_scan").write_text("4096\n")
+    assert medir.leer_thp(str(r)) == {"modo": "madvise", "defrag": "never", "khugepaged_pausa_ms": 10000, "khugepaged_paginas": 4096}
+    (r / "defrag").unlink()
+    (r / "khugepaged" / "pages_to_scan").write_text("nada\n")
+    assert medir.leer_thp(str(r)) == {"modo": "madvise", "khugepaged_pausa_ms": 10000}      # lo que falte o esté roto se omite
+    assert medir.leer_thp(str(tmp_path / "no_existe")) == {}
+
+
+def test_la_configuracion_de_paginas_enormes_dice_el_modo_elegido(tmp_path):
+    verificar_la_configuracion_de_paginas_enormes_dice_el_modo_elegido(tmp_path)
+
+
+def test_la_fuente_real_lee_el_vmstat_del_sistema(monkeypatch):
+    monkeypatch.setattr(medir, "leer_vmstat_thp", lambda: {"colapsos": 123})
+    assert medir.FuentesReales(Config(), "rtmp://x/y", None, "y").thp() == {"colapsos": 123}
 
 
 @posix
@@ -291,6 +357,21 @@ def test_el_bucle_deja_lo_pedido_con_la_cadencia_pedida(tmp_path):
     assert meta["perfil"]["ancho"] == 1280 and meta["plan"]["duracion_s"] == 3600 and "clk_tck" in meta
 
 
+def verificar_cada_muestra_guarda_lo_de_las_paginas_enormes_y_meta_la_configuracion(tmp_path):
+    reloj = RelojFalso()
+    fuentes = FuentesFalsas(reloj, thp_sistema=lambda t: {"colapsos": int(t // 60), "fallos": 40, "paginas": 48},
+                            thp_mb=lambda g, t: 135.0 if g == "ffmpeg" else 0.0)
+    medir.correr(medir.Opciones(carpeta=tmp_path, duracion_ms=5 * MINUTO), fuentes, reloj, Config())
+    muestras = leer(tmp_path, "muestras.jsonl")
+    assert all((m.get("thp") or {}).get("fallos") == 40 for m in muestras), muestras[0]
+    assert (muestras[-1].get("thp") or {}).get("colapsos", 0) >= 4 and muestras[-1]["procesos"]["ffmpeg"].get("thp_bytes") == 135 * MB
+    assert isinstance(json.loads((tmp_path / "meta.json").read_text()).get("thp"), dict)    # la configuración del kernel, la que haya
+
+
+def test_cada_muestra_guarda_lo_de_las_paginas_enormes_y_meta_la_configuracion(tmp_path):
+    verificar_cada_muestra_guarda_lo_de_las_paginas_enormes_y_meta_la_configuracion(tmp_path)
+
+
 def test_lo_ultimo_que_se_mide_es_el_desfase_al_final(tmp_path):
     reloj = RelojFalso()
     medir.correr(medir.Opciones(carpeta=tmp_path, duracion_ms=5 * MINUTO), FuentesFalsas(reloj, desfase=lambda t: 0.0 if t < 200 else 77.0),
@@ -391,3 +472,25 @@ def test_una_imagen_ilegible_no_se_da_por_limpia(tmp_path):
     (tmp_path / "rota.jpg").write_bytes(b"no soy un jpg")
     with pytest.raises(OSError):
         medir.esquinas_con_navegador(tmp_path / "rota.jpg")
+
+
+@posix
+def test_el_diagnostico_de_paginas_enormes_solo_lee_y_dice_lo_que_hay(tmp_path):
+    ruta = Path(__file__).resolve().parent.parent / "despliegue" / "pod" / "diagnostico-thp.sh"
+    texto = ruta.read_text()
+    assert not any(x in texto for x in ("rm ", "kill", "echo > ", "tee ", ">>", "madvise >", "> /sys", "> /proc")), "solo lectura"
+    r = subprocess.run(["sh", str(ruta)], capture_output=True, text=True, timeout=30, cwd=tmp_path)
+    assert r.returncode == 0, r.stderr
+    for seccion in ("== configuración de THP ==", "== contadores del kernel", "== procesos (kB) ==", "== cgroup =="):
+        assert seccion in r.stdout, r.stdout
+    assert list(tmp_path.iterdir()) == []                                      # no dejó nada
+
+
+@posix
+def test_el_diagnostico_sale_bien_aunque_no_exista_el_cgroup_v1(tmp_path):
+    """En un cgroup v2 no hay `memory/memory.stat`: el último `[ -r … ]` falso no puede volverse el código de salida."""
+    ruta = Path(__file__).resolve().parent.parent / "despliegue" / "pod" / "diagnostico-thp.sh"
+    sin_v1 = ruta.read_text().replace("/sys/fs/cgroup/memory/memory.stat", str(tmp_path / "no-existe"))
+    (tmp_path / "d.sh").write_text(sin_v1)
+    r = subprocess.run(["sh", str(tmp_path / "d.sh")], capture_output=True, text=True, timeout=30, cwd=tmp_path)
+    assert r.returncode == 0, r.stderr

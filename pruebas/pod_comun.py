@@ -34,12 +34,14 @@ class FuentesFalsas:
                  desfase: Callable[[float], float | None] = lambda t: -20.0, reinicios_en: tuple[float, ...] = (),
                  sonda: Callable[[float], dict] | None = None, congelado: bool = False, fps: int = 30,
                  rss_mb: Callable[[str, float], float] | None = None, detalle_mb: Callable[[float], dict] | None = None,
-                 dispersion: Callable[[float], float] = lambda t: 3.0):
+                 dispersion: Callable[[float], float] = lambda t: 3.0,
+                 thp_mb: Callable[[str, float], float] | None = None, thp_sistema: Callable[[float], dict] | None = None):
         self.reloj = reloj
         self.t0 = reloj.ahora() / 1000
         self.hilos, self.mem_mb, self.dup_por_s, self.drop_por_s = hilos, mem_mb, dup_por_s, drop_por_s
         self.desfase_f, self.reinicios_en, self.sonda_f, self.congelado, self.fps = desfase, reinicios_en, sonda, congelado, fps
         self.rss_mb, self.detalle_mb, self.dispersion_f = rss_mb, detalle_mb, dispersion
+        self.thp_mb, self.thp_sistema = thp_mb, thp_sistema
         self._cpu_us = 5_000_000.0
         self._propio_us = 0.0
         self._ultimo = self.t0
@@ -72,8 +74,15 @@ class FuentesFalsas:
     def procesos(self):
         t = self._t()
         rss = self.rss_mb or (lambda programa, t: {"chromium": 900.0, "ffmpeg": 250.0}[programa])
-        return {"chromium": {"n": 12, "cpu_ticks": int(t * 100 * 2.0), "rss_bytes": int(rss("chromium", t) * 1024 * 1024)},
-                "ffmpeg": {"n": 1, "cpu_ticks": int(t * 100 * 1.0), "rss_bytes": int(rss("ffmpeg", t) * 1024 * 1024)}}
+        g = {"chromium": {"n": 12, "cpu_ticks": int(t * 100 * 2.0), "rss_bytes": int(rss("chromium", t) * 1024 * 1024)},
+             "ffmpeg": {"n": 1, "cpu_ticks": int(t * 100 * 1.0), "rss_bytes": int(rss("ffmpeg", t) * 1024 * 1024)}}
+        if self.thp_mb:
+            for nombre, datos in g.items():
+                datos["thp_bytes"] = int(self.thp_mb(nombre, t) * 1024 * 1024)
+        return g
+
+    def thp(self):
+        return self.thp_sistema(self._t()) if self.thp_sistema else {}
 
     def estado_pod(self):
         t = self._t()

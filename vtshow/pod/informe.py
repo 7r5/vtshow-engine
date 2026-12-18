@@ -170,7 +170,8 @@ def _memoria(muestras: list[dict], t0: float, u: Umbrales) -> dict | None:
 
 
 _NOMBRES_COMPONENTE = {"anon": "memoria de los programas (anon)", "archivo": "caché de archivos", "compartida": "memoria compartida (shm)",
-                       "archivo_activo": "caché activa", "archivo_inactivo": "caché inactiva", "nucleo": "núcleo"}
+                       "archivo_activo": "caché activa", "archivo_inactivo": "caché inactiva", "nucleo": "núcleo",
+                       "anon_thp": "de la anónima, en páginas enormes (THP)"}
 
 
 def _componentes(muestras: list[dict], t0: float, u: Umbrales) -> dict[str, float]:
@@ -183,6 +184,59 @@ def _componentes(muestras: list[dict], t0: float, u: Umbrales) -> dict[str, floa
         for k, v in ((m.get("cgroup") or {}).get("detalle") or {}).items():
             series.setdefault(k, []).append((t / 3600, v / MB))
     return {k: pendiente([x for x, _ in pts], [y for _, y in pts]) for k, pts in series.items() if len(pts) >= 12}
+
+SALTO_VENTANA_S = 360.0          # el escalón de FFmpeg de las corridas de 3 h cabía en ~5 min: dos rampas de ~2 min con una pausa
+SALTO_MIN_MB = 20.0              # menos que esto es el vaivén normal de la memoria residente, no un escalón
+
+
+def _thp(muestras: list[dict], t0: float, meta: dict) -> dict | None:
+    """Páginas enormes (THP) y el mayor salto de memoria de FFmpeg: ¿el escalón de FFmpeg es de páginas enormes?
+
+    Informativo: no entra al veredicto. La hipótesis (issue 15) es que x264 pide páginas enormes para sus búferes grandes y
+    `khugepaged` las va juntando durante la primera hora, con lo que la memoria residente de FFmpeg sube de golpe una vez.
+    Aquí queda lo necesario para confirmarla o descartarla con los datos de la propia medición.
+    """
+    r: dict[str, Any] = {}
+    if meta.get("thp"):
+        r["configuracion"] = meta["thp"]
+    vm = [m["thp"] for m in muestras if m.get("thp")]
+    if len(vm) >= 2:
+        for k in ("colapsos", "fallos"):
+            if k in vm[0] and k in vm[-1]:
+                r[k] = vm[-1][k] - vm[0][k]
+    anon = [(m.get("cgroup") or {}).get("detalle", {}).get("anon_thp") for m in muestras]
+    anon = [x for x in anon if x is not None]
+    if anon:
+        r["contenedor_thp_mb"] = [anon[0] / MB, anon[-1] / MB]
+    ff = [(m["epoch_ms"] / 1000 - t0, m["procesos"]["ffmpeg"]) for m in muestras if (m.get("procesos") or {}).get("ffmpeg")]
+    if ff:
+        r["ffmpeg_rss_mb"] = [ff[0][1]["rss_bytes"] / MB, ff[-1][1]["rss_bytes"] / MB]
+        if all("thp_bytes" in d for _, d in ff):
+            r["ffmpeg_thp_mb"] = [ff[0][1]["thp_bytes"] / MB, ff[-1][1]["thp_bytes"] / MB]
+    final = (muestras[-1].get("procesos") or {}) if muestras else {}
+    if any("thp_bytes" in d for d in final.values()):
+        r["por_programa_final_mb"] = {g: [d["rss_bytes"] / MB, d["thp_bytes"] / MB] for g, d in final.items() if "thp_bytes" in d}
+    mejor = None
+    for j in range(1, len(ff)):
+        ventana = [i for i in range(j) if ff[j][0] - ff[i][0] <= SALTO_VENTANA_S]
+        if not ventana:
+            continue
+        i = min(ventana, key=lambda k: (ff[k][1]["rss_bytes"], -k))     # el punto más bajo antes de subir (el último, si hay varios)
+        sube = (ff[j][1]["rss_bytes"] - ff[i][1]["rss_bytes"]) / MB
+        if sube >= SALTO_MIN_MB and (mejor is None or sube > mejor[0]):
+            mejor = (sube, i, j)
+    if mejor:
+        sube, i, j = mejor
+        salto = {"mb": sube, "desde_min": ff[i][0] / 60, "hasta_min": ff[j][0] / 60}
+        if "thp_bytes" in ff[i][1] and "thp_bytes" in ff[j][1]:
+            salto["thp_mb"] = (ff[j][1]["thp_bytes"] - ff[i][1]["thp_bytes"]) / MB
+        tiempos = {id(m): m["epoch_ms"] / 1000 - t0 for m in muestras}
+        antes = next((m["thp"] for m in muestras if abs(tiempos[id(m)] - ff[i][0]) < 1e-6 and m.get("thp")), None)
+        despues = next((m["thp"] for m in muestras if abs(tiempos[id(m)] - ff[j][0]) < 1e-6 and m.get("thp")), None)
+        if antes and despues and "colapsos" in antes and "colapsos" in despues:
+            salto["colapsos"] = despues["colapsos"] - antes["colapsos"]
+        r["salto_ffmpeg"] = salto
+    return None if set(r) <= {"ffmpeg_rss_mb"} else r          # sin nada de páginas enormes ni un salto, no hay sección
 
 
 def _fotogramas(muestras: list[dict], t0: float, u: Umbrales) -> dict | None:
@@ -334,6 +388,7 @@ def resumir(carpeta: Path, *, hilos_maquina: float = 16.0, umbrales: Umbrales = 
     r["cpu"] = _cpu(muestras, t0, umbrales, hilos_maquina)
     r["por_programa"] = _por_programa(muestras, t0, umbrales, meta.get("clk_tck", 100))
     r["memoria"] = _memoria(muestras, t0, umbrales)
+    r["thp"] = _thp(muestras, t0, meta)
     r["fotogramas"] = _fotogramas(muestras, t0, umbrales)
     r["reinicios"], r["motivos_reinicio"] = _reinicios(muestras)
     r["desfase"] = _desfase(desfases)
@@ -389,6 +444,41 @@ def _memoria_a_markdown(m: dict | None, u: Umbrales) -> list[str]:
     return L
 
 
+def _thp_a_markdown(t: dict | None) -> list[str]:
+    """Qué parte de la memoria está en páginas enormes y si el mayor salto de FFmpeg lo explican. Informativo."""
+    if not t:
+        return []
+    L = ["## Páginas enormes (THP) y el escalón de FFmpeg (informativo; no cambia el veredicto)", ""]
+    c = t.get("configuracion")
+    if c:
+        L += ["Kernel: páginas enormes en modo `" + str(c.get("modo", "?")) + "`"
+              + (f"; `khugepaged` revisa cada {c['khugepaged_pausa_ms'] / 1000:g} s, {c['khugepaged_paginas']} páginas por vuelta"
+                 if "khugepaged_pausa_ms" in c and "khugepaged_paginas" in c else "") + ".", ""]
+    if t.get("por_programa_final_mb"):
+        L += ["Al final, memoria residente y la parte en páginas enormes (MB): " + ", ".join(
+            f"{g} {rss:.0f} (de ellos {thp:.0f})" for g, (rss, thp) in sorted(t["por_programa_final_mb"].items(), key=lambda kv: -kv[1][0])) + ".", ""]
+    if t.get("ffmpeg_thp_mb"):
+        a, b = t["ffmpeg_thp_mb"]
+        L += [f"FFmpeg en páginas enormes: {a:.0f} MB al empezar → {b:.0f} MB al terminar.", ""]
+    if t.get("contenedor_thp_mb"):
+        a, b = t["contenedor_thp_mb"]
+        L += [f"Contenedor, memoria anónima en páginas enormes: {a:.0f} MB → {b:.0f} MB.", ""]
+    if "colapsos" in t:
+        L += [f"`khugepaged` juntó {t['colapsos']} páginas enormes en toda la medición (≈ {t['colapsos'] * 2} MB; es el contador de toda la "
+              f"máquina virtual, no solo del pod)" + (f"; el kernel dio {t['fallos']} al primer uso" if "fallos" in t else "") + ".", ""]
+    s = t.get("salto_ffmpeg")
+    if s:
+        L += [f"Mayor salto de la memoria de FFmpeg: +{s['mb']:.0f} MB entre el minuto {s['desde_min']:.0f} y el {s['hasta_min']:.0f}."]
+        if "thp_mb" in s:
+            L += [f"En ese tramo sus páginas enormes subieron {s['thp_mb']:+.0f} MB ({s['thp_mb'] / s['mb'] * 100:.0f} % del salto)"
+                  + (f" y `khugepaged` juntó {s['colapsos']} páginas (≈ {s['colapsos'] * 2} MB)" if "colapsos" in s else "") + ". "
+                  "Si es casi todo el salto, el escalón es de páginas enormes; si no, es otra cosa."]
+        L += [""]
+    elif t.get("ffmpeg_rss_mb"):
+        L += [f"La memoria de FFmpeg no dio ningún salto de {SALTO_MIN_MB:g} MB o más en {SALTO_VENTANA_S / 60:g} min.", ""]
+    return L
+
+
 def a_markdown(r: dict, v: Veredicto, u: Umbrales) -> str:
     sello = {"ok": "✓", "falla": "✗", "sin_datos": "?"}
     L = [f"# Informe del pod de stream · {v.resultado.replace('_', ' ').upper()}", "",
@@ -410,6 +500,7 @@ def a_markdown(r: dict, v: Veredicto, u: Umbrales) -> str:
         L += ["", "La memoria de cada programa es la residente de todos sus procesos: lo compartido se cuenta en cada uno, "
                   "así que no suma lo que gasta el contenedor. Sirve para ver cuál crece.", ""]
     L += _memoria_a_markdown(r.get("memoria"), u)
+    L += _thp_a_markdown(r.get("thp"))
     if r.get("bitrate"):
         L += [f"Bitrate recibido por MediaMTX: {r['bitrate']['medio_kbps']:.0f} kbps (video {r['meta'].get('perfil', {}).get('kbps', '?')} + "
               f"audio {r['meta'].get('perfil', {}).get('audio_kbps', '?')} + envoltura).", ""]
