@@ -5,7 +5,8 @@ name: docs
 # que el repo (documentación incluida) no traiga ninguna API key.
 on:
   pull_request:
-    paths: ['docs/**', '*.md']
+    # También cuando cambia este mismo check (si no, un cambio en el revisor de enlaces nunca se probaría en un PR).
+    paths: ['docs/**', '*.md', '.github/workflows/docs.yml', '.github/scripts/**']
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
