@@ -10,6 +10,7 @@ import hashlib
 import hmac
 import secrets
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 import yaml
@@ -68,8 +69,28 @@ class Tokens:
             raise ValueError(f"cliente desconocido: {cliente}; usa uno de {sorted(ALCANCES_POR_CLIENTE)}")
         token = f"vts_{secrets.token_urlsafe(32)}"
         self.entradas.append({"sha256": _huella(token), "cliente": cliente, "personajes": list(personajes),
-                              "alcances": sorted(ALCANCES_POR_CLIENTE[cliente]), "nota": nota})
+                              "alcances": sorted(ALCANCES_POR_CLIENTE[cliente]), "nota": nota,
+                              "creado": date.today().isoformat()})
         return token
+
+    def revocar(self, cliente: str, personaje: str) -> int:
+        """Quita las entradas de `cliente` que cubren a `personaje` y dice cuántas quitó.
+
+        Una entrada es un solo token: si cubre a más personajes, revocarla lo apaga para
+        todos (es lo que se quiere al rotar: el token viejo deja de existir, no se recorta).
+        """
+        antes = len(self.entradas)
+        self.entradas = [e for e in self.entradas
+                         if not (e.get("cliente") == cliente
+                                 and (personaje in e.get("personajes", []) or "*" in e.get("personajes", [])))]
+        return antes - len(self.entradas)
+
+    def listar(self) -> list[dict]:
+        """Vista segura para imprimir: nunca el hash completo, solo su prefijo de 8."""
+        return [{"cliente": e.get("cliente"), "personajes": list(e.get("personajes", [])),
+                 "alcances": list(e.get("alcances", [])), "creado": e.get("creado"),
+                 "nota": e.get("nota"), "huella": str(e.get("sha256", ""))[:8]}
+                for e in self.entradas]
 
     def verificar(self, token: str | None) -> Credencial | None:
         if not token:

@@ -39,6 +39,15 @@ revisa `VTSHOW_PERSONAJES_HOST` antes que nada. Para actualizar al personaje: `g
    docker compose -f despliegue/compose.yaml exec nucleo vtshow token nuevo --cliente muse --personaje <slug>
    docker compose -f despliegue/compose.yaml restart nucleo   # lee tokens.yaml al arrancar
    ```
+   Para **rotar** un token no se edita `tokens.yaml` a mano. `revocar` quita **todos** los tokens de ese cliente para ese
+   personaje, también uno nuevo si ya lo creaste: por eso se revoca primero el viejo y luego se crea el nuevo. El Núcleo
+   lee el archivo al arrancar, así que el reinicio aplica los dos cambios a la vez:
+   ```bash
+   docker compose -f despliegue/compose.yaml exec nucleo vtshow token listar   # cliente, personaje, alcances y fecha; nunca el hash completo
+   docker compose -f despliegue/compose.yaml exec nucleo vtshow token revocar --cliente cocina --personaje <slug>
+   docker compose -f despliegue/compose.yaml exec nucleo vtshow token nuevo --cliente cocina --personaje <slug>   # el token nuevo, para repartirlo
+   docker compose -f despliegue/compose.yaml restart nucleo
+   ```
 5. **Probar en local**: `curl http://127.0.0.1:8781/salud` → `{"ok": true…}`; sin token, `/mcp` responde 401.
 6. **Publicar** con tu cloudflared actual (recomendado, ver abajo).
 7. **Probar por fuera**: `curl -i https://<host>/mcp` debe dar 401 (no 404 ni 502). Luego registra el conector en Muse con `https://<host>/mcp` y el token.
