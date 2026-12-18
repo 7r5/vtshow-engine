@@ -12,6 +12,22 @@ contenedores, redes ni datasets del sistema actual (7r5/vtshow).
 
 Antes de levantar: `ss -ltn | grep -E ':(8770|8781)\b'` debe salir vacío.
 
+## Salud de los servicios (`docker compose ps`)
+
+La imagen trae un healthcheck que mira el API en el 8770, y solo el `nucleo` escucha ahí. Cada servicio
+declara el suyo según lo que de verdad hace, para que un `unhealthy` siempre signifique algo:
+
+| Servicio | Su healthcheck mira |
+|---|---|
+| `nucleo` | el de la imagen: el API en el 8770 |
+| `mcp` | su `/salud` en el 8771 |
+| `respaldo` | la edad del respaldo más reciente en `/respaldos`: con `--cada-min 60`, más de 2 h sin uno nuevo es fallo |
+| `cerebro` / `cerebro-meta` | que su proceso (el PID 1 del contenedor) siga siendo el Cerebro; no escuchan en ningún puerto |
+
+Tras levantar, `docker compose ps` debe mostrar `nucleo`, `mcp` y `respaldo` en `healthy`. Una prueba
+(`pruebas/test_despliegue_nas.py`) falla si un servicio con la imagen del Núcleo que no sirve el API
+hereda el healthcheck del 8770.
+
 ## Los personajes viven aparte
 
 Este repo solo trae la plantilla y un personaje de ejemplo (`pixela`). Los personajes reales (Biblia, recetas, límites,
