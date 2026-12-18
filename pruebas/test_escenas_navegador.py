@@ -293,6 +293,28 @@ def test_fondo_de_color_fuera_y_la_letra_del_canto_la_pinta_la_escena(show, avat
     esperar(lambda: pagina.evaluate("document.querySelector('#letra .base').textContent") == "", 5, "la letra se quedó")
 
 
+def test_la_letra_del_karaoke_se_dibuja_con_la_fuente_del_personaje(show):
+    pagina = show.abrir()
+    esperar(lambda: (show.foto()["pagina"].get("fuente_letra") or {}).get("estado") == "lista", 8,
+            "la fuente de la letra no cargó")
+    assert show.foto()["pagina"]["fuente_letra"]["archivo"] == "fuentes/letra-prueba.ttf"
+    assert pagina.evaluate("[...document.fonts].some((f) => f.family === 'vtshow-letra' && f.status === 'loaded')")
+    anchos = pagina.evaluate("""() => { const g = document.createElement('canvas').getContext('2d');
+        g.font = '700 52px "vtshow-letra"'; const suya = g.measureText('primera línea').width;
+        g.font = '700 52px sans-serif'; const sistema = g.measureText('primera línea').width;
+        return [suya, sistema]; }""")
+    assert anchos[0] > anchos[1] * 1.4, f"la letra no se mide con la fuente del personaje: {anchos}"
+    assert pagina.evaluate("getComputedStyle(document.querySelector('#letra')).fontFamily").split(",")[0].strip(' "') == "vtshow-letra"
+    pagina.evaluate("""() => { const c = document.querySelector('#letra'); c.hidden = false;
+        c.querySelector('.base').textContent = 'primera línea';
+        c.querySelector('.lleno').textContent = 'primera línea'; }""")
+    esperar(lambda: pagina.evaluate("document.querySelector('#letra .base').getBoundingClientRect().width") > 0, 5)
+    con_la_suya = pagina.locator("#letra").screenshot()
+    pagina.evaluate("document.querySelector('#letra').style.fontFamily = 'sans-serif'")
+    con_la_del_sistema = pagina.locator("#letra").screenshot()
+    assert con_la_suya != con_la_del_sistema, "la captura de la letra no cambia con la fuente del personaje"
+
+
 def test_una_escena_fija_se_ve_sola_sin_sonar_ni_reportar(show, avatar):
     pagina = show.abrir("/escena/en-vivo", esperar_listo=False)
     esperar(lambda: pagina.evaluate("window.vtshow && window.vtshow.escena") == "EN VIVO", 10)

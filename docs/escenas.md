@@ -58,6 +58,25 @@ de 3 s no cuenta). El canto se lo pasa al avatar.
 - El chat y las páginas `persistente: true` siguen vivas entre escenas (como una fuente de OBS que no se apaga).
 - Igual que el avatar: van en 127.0.0.1, sin tokens; no se exponen fuera de la máquina.
 
+## La tipografía de la letra del karaoke
+
+En OBS la letra salía con una tipografía del personaje; en Linux esa fuente no existe y la página no pide
+nada de fuera, así que sin declarar nada la letra sale con la del sistema. Para que salga con la suya:
+
+```yaml
+# escenario.yaml
+fuente_letra: fuentes/<la-del-personaje>.woff2
+```
+
+- El archivo es un binario más del arte: se registra en `manifiesto.yaml` con su SHA-256 (como las
+  imágenes), vive en `datos/arte/…` y entra con `vtshow escenas traer`, igual que el resto. Ningún binario
+  de fuente va en el repo.
+- `vtshow escenas servir` verifica el arte antes de levantar: si la fuente declarada no está en el
+  manifiesto, o falta en `datos/` o no es la registrada, no se levanta y dice qué archivo es.
+- La página la carga desde `/arte/…` y la registra con el nombre `vtshow-letra`; el estado que reporta
+  (`pagina.fuente_letra`) dice el archivo y si quedó `lista`. Si la carga falla en el navegador, el error
+  sale en `pagina.errores` con el nombre del archivo y el show sigue con la fuente del sistema.
+
 ## En el pod
 
 ```text
@@ -84,7 +103,7 @@ Todavía no hay un proceso del Conductor que use `EscenaWeb` en vivo dentro del 
 | Alertas de StreamElements | No están (piden internet). Las ventanas de eventos muestran subs, raids, bits y follows cuando la ingesta (hito 5) los mande |
 | Chat unido | La misma ventana; los mensajes llegan con la ingesta (hito 5). Los emotes salen con su nombre |
 | Encuesta propia, piñata, dueto con Nube | No se hicieron: cancelada, de única vez y fuera de estos hitos |
-| Letra del karaoke en Segoe UI | En Linux no existe: sale en la letra del sistema |
+| Letra del karaoke en Segoe UI | En Linux no existe: con `fuente_letra` declarada en `escenario.yaml` sale con la tipografía del personaje (ver «La tipografía de la letra del karaoke»); sin declarar, con la del sistema |
 | La cama sonidera baja sola cuando se habla (compresor) | La receta sube y baja el volumen |
 | Micrófono y audio de escritorio | No son de una escena: la voz sale por el avatar |
 

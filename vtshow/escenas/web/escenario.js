@@ -35,6 +35,7 @@ let musica = null; // {clave, archivo, audio, base, desde, hacia, inicio, ms}
 const persistentes = new Map(); // clave → {el, cola}
 let avatar = null; // {el, origen, listo}
 let letraCapa = LETRA_POR_DEFECTO;
+let fuenteLetra = null; // {archivo, estado: "cargando" | "lista" | "error"} — la tipografía del personaje
 
 function error(texto) {
   errores.push(String(texto).slice(0, 300));
@@ -128,6 +129,27 @@ function encuadrar() {
 }
 
 // ── la letra ──────────────────────────────────────────────────────
+
+/** La tipografía del personaje para la letra del karaoke: se declara en escenario.yaml (`fuente_letra`), vive en
+ *  el arte (registrada en el manifiesto con su SHA-256, verificada antes de servir) y llega por /arte/. Sin ella
+ *  la letra sale con la del sistema. Si no carga, se reporta con el nombre del archivo y el show sigue: una
+ *  fuente no tumba el stream, pero tampoco pasa en silencio. */
+async function cargarFuenteLetra() {
+  const f = cfg.fuente_letra;
+  if (!f) return;
+  fuenteLetra = { archivo: f.archivo, estado: "cargando" };
+  try {
+    const cara = new FontFace(f.familia, `url("${f.url}")`);
+    await cara.load();
+    document.fonts.add(cara);
+    $("letra").style.fontFamily = `"${f.familia}", "Segoe UI", "Trebuchet MS", system-ui, sans-serif`;
+    fuenteLetra = { archivo: f.archivo, estado: "lista" };
+  } catch (e) {
+    fuenteLetra = { archivo: f.archivo, estado: "error" };
+    error(`la fuente de la letra «${f.archivo}» no cargó (${e?.message ?? e})`);
+  }
+  reportar(true);
+}
 
 function mostrarLetra(texto, progreso, siguiente) {
   const caja = $("letra");
@@ -471,7 +493,7 @@ function foto() {
     fondo: fondo ? { lista: fondo.lista, pista: fondo.i, sonando: !fondo.audio.paused, volumen: +fondo.audio.volume.toFixed(3) } : null,
     medios: Object.fromEntries([...medios].map(([k, m]) => [k, m.estado])),
     efectos,
-    pagina: { ancho: s?.ancho, alto: s?.alto, avatar_listo: Boolean(avatar?.listo), errores },
+    pagina: { ancho: s?.ancho, alto: s?.alto, avatar_listo: Boolean(avatar?.listo), errores, fuente_letra: fuenteLetra },
   };
 }
 
@@ -536,6 +558,7 @@ async function arrancar() {
   window.addEventListener("resize", () => location.reload());
   crearPersistentes();
   crearAvatar();
+  cargarFuenteLetra();
   listo = true;
   if (FIJA) {
     const escena = cfg.escenas.find((e) => e.id === FIJA);
