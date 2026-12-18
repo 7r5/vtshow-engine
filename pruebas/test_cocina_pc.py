@@ -7,8 +7,8 @@ import time
 import psutil
 import pytest
 
-from vtshow.cocina.pc import (Candado, ConfigPC, Diario, DiarioDanado, Proceso, Pulso, cocinas_vivas, leer_cola, sondear,
-                              ultima_actividad, ultimo_json)
+from vtshow.cocina.pc import (CPU_MINIMO_S, Candado, ConfigPC, Diario, DiarioDanado, Proceso, Pulso, cocinas_vivas, leer_cola,
+                              sondear, ultima_actividad, ultimo_json)
 
 from cocina_comun import AQUI, OtroConElCandado, config, esperar
 
@@ -114,7 +114,10 @@ def test_gastar_cpu_es_avanzar(tmp_path, hijos):
     pulso = Pulso(proc, tmp_path / "no-hay.log", [tmp_path / "no-hay"], sin_progreso_s=5, reloj=lambda: ahora[0])
     assert pulso.avanza()
     for t in (10, 20, 30):
-        time.sleep(0.7)
+        # Esperar a que el hijo gaste de verdad lo que cuenta como avanzar, no un tiempo fijo: con la máquina cargada (las
+        # pruebas corren en paralelo) un hijo que da vueltas recibe menos CPU y 0.7 s no le alcanzaban para CPU_MINIMO_S.
+        antes = proc.cpu_s()
+        esperar(lambda: proc.cpu_s() - antes >= CPU_MINIMO_S + 0.1, timeout=30)
         ahora[0] = t
         assert pulso.avanza()
 
