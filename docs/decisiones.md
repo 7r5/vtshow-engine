@@ -384,6 +384,32 @@ del documento de diseño, con estas cifras:
   conviene medir más pares al final en la próxima.
 - Siguen siendo definiciones mías: «sostenida» = peor ventana de 5 min y «estable» = pendiente de toda la ventana ≤ 5 %/h.
 
+### Resultado de la medición de 3 h con la página real (2026-12-17): aprobada con salvedad
+
+Misma corrida (`--horas 3 --calentamiento-min 60`, cocina real trabajando), pero el pod transmitiendo el show de un personaje con su arte
+real en la escena EN VIVO (escenas web y avatar, `compose.escenas.yaml`). De 15:21 a 18:21 hora de México; la bitácora dice código de salida 0.
+La hizo Muse en la PC del manager. El informe dice `VEREDICTO: APROBADO`, con estas cifras:
+
+| Prueba | Resultado | Umbral |
+|---|---|---|
+| CPU sostenida (peor ventana de 5 min) | 17.5 % de la máquina (2.80 de 16 hilos; media 15.7 %) | ≤ 25 % |
+| Fotogramas perdidos | 0 duplicados + 18 descartados de 215,292 | < 0.5 % |
+| Desfase audio/video al final | −25 ms (al principio −4; mayor 77) | < 100 ms |
+| Memoria | 1810 → 1829 MB, máximo 1865 (+10.0 MB/h, +0.6 %) | ≤ 5 %/h |
+| Condiciones | 3 h completas, 0 reinicios, cocina activa | |
+
+Antes de empezar el reloj, el arte (106 archivos) y las escenas (46) coincidían con su manifiesto, la página mostraba «EN VIVO» con `errores: []`,
+`avatar_listo: true` y `fondo.sonando: true`, y el desfase calibrado con esta página fue −36 ms.
+
+- **Salvedad: la página dejó de reportar su estado hacia los 57 min** (16:18:38) y no volvió: `edad_ms` valía 244,794 a las 16:22 y 7,742,228 en la
+  foto final, con la escena en «EN VIVO». Ninguna medida del informe mira eso, así que no se sabe si la página siguió dibujando o solo dejó de reportar.
+  Causa probable, sin probar: `reportar()` espera un `fetch` sin tiempo máximo y una sola petición colgada deja `enVuelo` en `true` para siempre
+  (vtshow-engine #65). En vivo, el Conductor vería la escena como caída. **La aprobación del hito 3 queda condicionada a repetir la corrida con la página corregida**, con
+  los mismos umbrales.
+- **Lo medido es la escena EN VIVO quieta**: sin nadie hablando ni cantando y sin las otras escenas (video, canto; #30).
+- La primera calibración de 5 min murió sin informe porque una tarea programada de reconstrucción del pod recreó el contenedor a las 15:10:51, antes de
+  empezar el reloj; se repitió y no afectó la corrida de 3 h (el contenedor no se recreó después).
+
 ## Las escenas y el avatar dentro del pod (hito 3) (2026-12-17)
 
 El pod transmite el show de un personaje: `despliegue/pod/compose.escenas.yaml` + `vtshow escenas servir`. Guía y lo que no
@@ -418,7 +444,7 @@ montada en Docker Desktop (el show manda `no-store`), y la letra del karaoke (en
 - Los *scopes* exactos de EventSub para canjes de puntos y mensajes retenidos por AutoMod (hito 5).
 - Que OpenAI responda como supone el falso (ver «Cerebro con OpenAI»): `vtshow cerebro probar --completo` con la key real.
 - Meta: probado con su key real el 2026-12-17 (200, caché, esquema); falta ver dónde viene el razonamiento en `usage` y el `finish_reason` de un rechazo (ver «Meta (Muse Ember) como segundo proveedor»).
-- **Hito 2:** la primera medición de 2 horas (16 dic) **no aprobó** por mi regla (memoria +13.5 %/h, que en realidad es un escalón único de +133 MB y luego 80 min planos; cocina activa 46 % de las muestras). La de 3 h (17 dic, 11:06 a 14:07 hora de México) **aprobó** con la página de prueba (ver «Resultado de la medición de 3 h»); falta repetirla con la página real del avatar.
+- **Hito 2:** la primera medición de 2 horas (16 dic) **no aprobó** por mi regla (memoria +13.5 %/h, que en realidad es un escalón único de +133 MB y luego 80 min planos; cocina activa 46 % de las muestras). La de 3 h (17 dic, 11:06 a 14:07 hora de México) **aprobó** con la página de prueba (ver «Resultado de la medición de 3 h»); con la página real del avatar (17 dic, 3 h) también **aprobó, con salvedad** (la página dejó de reportar a ~57 min; ver «Resultado de la medición de 3 h con la página real»): falta repetirla con la página corregida (#65).
 
 ## Servidor MCP para Muse (2026-12-16)
 
