@@ -1,0 +1,22 @@
+name: Preparar el CI del pod
+description: Python, lo que revisa las capturas en el runner y MediaMTX (con respaldo del espejo); lo comparten los jobs de la imagen del pod.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+        cache: pip
+        cache-dependency-path: pyproject.toml
+    - name: Lo que revisa las capturas en el runner
+      shell: bash
+      run: |
+        sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+        pip install -e ".[dev]"
+    - name: MediaMTX (con respaldo del espejo)
+      shell: bash
+      run: |
+        for img in bluenviron/mediamtx:1.22.1 mirror.gcr.io/bluenviron/mediamtx:1.22.1; do
+          if docker pull "$img"; then echo "MEDIAMTX_IMAGE=$img" >> "$GITHUB_ENV"; exit 0; fi
+        done
+        exit 1
