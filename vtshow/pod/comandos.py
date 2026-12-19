@@ -98,6 +98,9 @@ def argv_ffmpeg(c: Config) -> list[str]:
     `-fps_mode cfr` mantiene 30 fotogramas por segundo exactos: si la captura se atrasa, FFmpeg duplica o
     descarta, y lo cuenta (`dup_frames`, `drop_frames`): de ahí sale lo de «fotogramas perdidos o retrasados».
     `-progress pipe:1` lo entrega en un formato que no cambia entre versiones.
+
+    El destino es `c.destino_ffmpeg`: cuando se sale a Twitch es la URL del relevo local, con un marcador
+    en el lugar de la clave, para que la clave de transmisión no aparezca en esta línea (se ve con `ps`).
     """
     g = c.fotogramas_por_clave
     kbps = f"{c.kbps}k"
@@ -115,5 +118,5 @@ def argv_ffmpeg(c: Config) -> list[str]:
         "-g", str(g), "-keyint_min", str(g), "-sc_threshold", "0",
         "-fps_mode", "cfr", "-r", str(c.fps),
         "-c:a", "aac", "-b:a", f"{c.audio_kbps}k", "-ar", "48000", "-ac", "2",
-        "-f", "flv", "-flvflags", "no_duration_filesize", c.destino,
+        "-f", "flv", "-flvflags", "no_duration_filesize", c.destino_ffmpeg,
     ]

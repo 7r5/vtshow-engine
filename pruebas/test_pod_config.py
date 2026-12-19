@@ -39,9 +39,13 @@ def test_el_error_del_destino_no_escribe_la_clave_de_transmision():
 
 
 def test_el_remoto_solo_se_permite_a_proposito():
-    c = Config(destino="rtmp://live.twitch.tv/app/clave", permitir_remoto=True)
-    assert c.destino.endswith("clave")
-    assert Config.desde_entorno({"VTSHOW_POD_DESTINO": "rtmp://live.twitch.tv/app/c", "VTSHOW_POD_PERMITIR_REMOTO": "1"}).permitir_remoto
+    # Permitirlo a propósito ya no basta (hito 7, #46): sin la clave en su archivo de secretos y sin la
+    # autorización del manager, el pod no sale. El detalle está en test_pod_twitch.py.
+    with pytest.raises(ConfigPodInvalida) as e:
+        Config(destino="rtmps://live.twitch.tv/app", permitir_remoto=True)
+    assert e.value.codigo == "sin_clave_twitch"
+    with pytest.raises(ConfigPodInvalida):
+        Config.desde_entorno({"VTSHOW_POD_DESTINO": "rtmps://live.twitch.tv/app", "VTSHOW_POD_PERMITIR_REMOTO": "1"})
     with pytest.raises(ConfigPodInvalida):
         Config.desde_entorno({"VTSHOW_POD_DESTINO": "rtmp://live.twitch.tv/app/c", "VTSHOW_POD_PERMITIR_REMOTO": "0"})
 

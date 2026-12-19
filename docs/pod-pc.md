@@ -1,7 +1,9 @@
 # El pod de stream en la PC (hito 2)
 
 Un contenedor que dibuja una página web, la captura y la manda como video + audio a un servidor RTMP **local**
-(MediaMTX). **No transmite a Twitch**: si el destino no es local el pod se niega a arrancar. Sirve para una sola
+(MediaMTX). Por defecto **no transmite a Twitch**: si el destino no es local el pod se niega a arrancar. La
+salida a Twitch existe desde el hito 7, pero solo con la clave en su archivo de secretos y la autorización
+del manager (ver «Salida a Twitch», abajo). Sirve para una sola
 cosa: medir en la PC del manager si el video puede vivir en Docker (criterio del hito 2). **La medición de 3 h del
 2026-12-17, en la PC y con la cocina trabajando, aprobó el criterio con la página de prueba** (CPU 12.4 % de la máquina
 en la peor ventana de 5 min, 0.007 % de fotogramas perdidos, desfase final −48 ms, memoria estable, cocina activa en el
@@ -191,7 +193,11 @@ figura que respira, un audio en bucle) y las escenas web ([`escenas.md`](escenas
 
 | Variable | Por defecto | Para qué |
 |---|---|---|
-| `VTSHOW_POD_DESTINO` | `rtmp://mediamtx:1935/escena` | Solo destinos locales (esquema `rtmp://`, red privada o un nombre de servicio). Cualquier otro: el pod no arranca (código 3) y el error no escribe la clave |
+| `VTSHOW_POD_DESTINO` | `rtmp://mediamtx:1935/escena` | Solo destinos locales (esquema `rtmp://`, red privada o un nombre de servicio). Cualquier otro: el pod no arranca (código 3) y el error no escribe la clave. Saliendo a Twitch: un servidor de ingesta de la lista oficial, por `rtmps` y **sin la clave** (`rtmps://live.twitch.tv/app`) |
+| `VTSHOW_POD_PERMITIR_REMOTO` | — | `1` = pido salir a un destino remoto a propósito. Sin esto, un destino no local no arranca nunca |
+| `VTSHOW_POD_CLAVE_ARCHIVO` | — | El archivo de secretos con la clave de transmisión de Twitch (una línea). Obligatorio para salir; la clave no va en ninguna variable de entorno ni en el destino |
+| `VTSHOW_POD_AUTORIZACION_ARCHIVO` | — | El archivo de secretos con la autorización del manager (`{"personaje": "…", "hasta": <epoch>}`, la de `autorizar_autonomia`). Obligatorio y vigente para salir |
+| `VTSHOW_POD_RELE_PUERTO` | 1936 | El puerto local (solo 127.0.0.1) del relevo al que transmite FFmpeg cuando se sale a Twitch |
 | `VTSHOW_POD_ANCHO`, `_ALTO`, `_FPS`, `_KBPS`, `_PRESET` | 1280, 720, 30, 3000, `veryfast` | El perfil de codificación (bitrate **fijo**, fotograma clave cada 2 s) |
 | `VTSHOW_POD_REPOSO_S` | 8 | Espera entre «Chromium ya pinta» y arrancar FFmpeg (ver «El reposo» en `docs/decisiones.md`) |
 | `VTSHOW_POD_AUDIO_RETARDO_MS` | 0 | Corrige un desfase **constante** medido (+ atrasa el audio, − lo adelanta). Solo con el informe en la mano (ver «Calibrar») |
@@ -210,6 +216,35 @@ figura que respira, un audio en bucle) y las escenas web ([`escenas.md`](escenas
   20 s. Cada llamada gasta ~0.5 s de CPU: entra en la medición, y es una fracción de milésima de la máquina.
 - El estado vive en `/run/vtshow/pod.json` y los registros de cada pieza en `/run/vtshow/logs/`
   (`docker compose … exec pod tail -n 50 /run/vtshow/logs/ffmpeg.log`).
+
+## Salida a Twitch
+
+El pod sale a Twitch solo si se juntan las tres cosas; sin cualquiera, no arranca (código 3):
+
+1. **`VTSHOW_POD_PERMITIR_REMOTO=1`**: alguien lo pide a propósito.
+2. **La clave, en su archivo de secretos**: `VTSHOW_POD_DESTINO` lleva el servidor de ingesta de la lista
+   oficial de Twitch, por TLS y **sin la clave** (`rtmps://live.twitch.tv/app`), y la clave va en el archivo
+   que apunta `VTSHOW_POD_CLAVE_ARCHIVO` (montado de solo lectura, p. ej. desde `datos/secretos/`).
+3. **La autorización del manager**: el archivo que apunta `VTSHOW_POD_AUTORIZACION_ARCHIVO`, con el
+   `{"personaje": "…", "hasta": <epoch>}` de cuando el manager autorizó con `autorizar_autonomia`, vigente a
+   la hora de arrancar.
+
+**La clave no sale en `ps`.** FFmpeg recibe la URL completa como argumento, así que la clave quedaría a la
+vista de cualquiera que mire los procesos del contenedor. Por eso FFmpeg no habla con Twitch directamente:
+publica a un **relevo local** (`rtmp://127.0.0.1:1936/app/<marcador>`, donde el marcador ocupa el lugar de la
+clave y tiene su mismo largo) y el relevo —un hilo del propio supervisor, no un proceso— abre la conexión
+TLS con el servidor de ingesta y sustituye el marcador por la clave en los primeros bytes, que es donde va
+el `publish` de RTMP. La clave tampoco va en variables de entorno, ni en los registros, ni en `pod.json`
+(que guarda el destino sin la ruta). El detalle y la decisión están en `docs/decisiones.md`.
+
+**Cambiar de destino tiene un corte breve.** El destino se decide al arrancar el pod: pasar del MediaMTX
+local a Twitch (o al revés) es recrear el contenedor con el nuevo entorno, y el stream se corta lo que tarda
+en levantarse. FFmpeg es la única pieza que conoce el destino (las demás ni lo miran), así que una
+conmutación sin recrear el pod solo tendría que relanzarlo a él; hoy no existe ese paso.
+
+**La prueba real contra Twitch no se ha hecho**: se hace en el ensayo general (#50) y en el primer stream
+(#52), con el manager presente. Esto se probó con un servidor de ingesta de mentira en local (el relevo lleva
+la clave, y solo a ese servidor).
 
 ## Qué se probó y qué no
 

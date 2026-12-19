@@ -81,6 +81,43 @@ def test_se_nota_que_la_clave_quede_en_el_estado_del_pod(tmp_path):
     detecta_en_carpetas(lambda mp: mp.setattr(arranque, "_sin_clave", lambda url: url), arr.verificar_el_estado_no_guarda_la_clave, tmp_path)
 
 
+# ── la salida a Twitch (hito 7, #46) ─────────────────────────────────
+
+import test_pod_twitch as tw
+
+from vtshow.pod import twitch
+
+
+def test_se_nota_que_se_pueda_salir_a_twitch_sin_la_clave(tmp_path):
+    detecta_en_carpetas(lambda mp: mp.setattr(twitch, "cargar_clave", lambda ruta: "clave_cualquiera_123"),
+                        tw.verificar_la_salida_exige_la_variable_la_clave_y_la_autorizacion, tmp_path)
+
+
+def test_se_nota_que_se_pueda_salir_a_twitch_sin_autorizacion_del_manager(tmp_path):
+    detecta_en_carpetas(lambda mp: mp.setattr(twitch, "leer_autorizacion", lambda ruta, ahora: {"personaje": "x", "hasta": 1}),
+                        tw.verificar_la_salida_exige_la_variable_la_clave_y_la_autorizacion, tmp_path)
+
+
+def test_se_nota_que_cualquier_destino_remoto_valga_como_twitch(tmp_path):
+    detecta_en_carpetas(lambda mp: mp.setattr(twitch, "es_destino_twitch", lambda url: True),
+                        tw.verificar_el_destino_remoto_solo_puede_ser_twitch_y_sin_la_clave, tmp_path)
+
+
+def test_se_nota_que_la_clave_vaya_en_la_linea_de_ffmpeg(tmp_path):
+    detecta_en_carpetas(lambda mp: mp.setattr(twitch, "marcador", lambda clave: clave),
+                        tw.verificar_la_clave_no_sale_en_la_linea_de_ffmpeg, tmp_path)
+
+
+def test_se_nota_que_el_relevo_no_sustituya_el_marcador():
+    class SinSustituir(twitch.Sustituidor):
+        def alimentar(self, datos):
+            return datos
+
+        def vaciar(self):
+            return b""
+    detecta(lambda mp: mp.setattr(twitch, "Sustituidor", SinSustituir), tw.verificar_el_sustituidor_cambia_el_marcador_por_la_clave)
+
+
 # ── el perfil de codificación y de captura ───────────────────────────
 
 def _sin_opcion(*nombres):
