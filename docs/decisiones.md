@@ -563,7 +563,7 @@ Hito 3, la voz: ElevenLabs con caché, y una voz local para probar sin keys. Có
 | Tema | Decisión | Por qué |
 |---|---|---|
 | Dónde se sintetiza | En el Núcleo (rutas `voz/*`, alcance `voz` del Conductor); quien reproduce recibe el WAV ya hecho | Lo decidido en el hito 1: la caché vive en un solo lugar y el pod queda tonto |
-| Formato | ElevenLabs `pcm_22050` (mono, 16 bits, 22.05 kHz), sin decodificadores | Es lo que usa el sistema actual y no necesita ffmpeg ni pagar más |
+| Formato | ElevenLabs `mp3_44100_128` (MP3, 44.1 kHz, 128 kbps), decodificado a PCM al entrar con ffmpeg (la imagen del Núcleo lo trae instalado) | Decisión del manager en el #22 (2026-12-19): comparación ciega de 3 frases, 2 de 3 por el MP3, y cierre por lo técnico — pesa ~3× menos que el `pcm_22050`, cuesta lo mismo por carácter y no corta los agudos en ~11 kHz. Sin normalización de volumen: nadie oyó diferencia y la voz limpia sigue saliendo tal cual la entrega el proveedor |
 | Modelo | `flash` es `eleven_flash_v2_5`, con `language_code` = `es` (multilingual_v2 no lo acepta y no se manda) | Es el modelo que hoy transmite |
 | Voz por defecto | Sin key de ElevenLabs, sin el id de la voz o con `VTSHOW_VOZ=local`: voz local de pruebas (`espeak-ng` si está, si no un murmullo). Nunca sale a la red | Lo pidió el manager para probar en local sin keys |
 | Que se note | La voz de pruebas viaja marcada (`de_pruebas`): cabecera, `voz estado`, y una alarma `aviso` `voz_de_pruebas` la primera vez que suena en el Núcleo | Que no se transmita con la voz chafa sin saberlo |
@@ -594,9 +594,10 @@ Hito 3, la voz: ElevenLabs con caché, y una voz local para probar sin keys. Có
 4. **30 ms por letra** como piso de un audio completo (una voz normal dice unas 60). Si una voz muy rápida lo
    dispara, se baja en `proveedores.MS_MINIMOS_POR_LETRA`.
 5. **Voz local `es-419`** de `espeak-ng` para `es-MX`.
-6. **Formato `pcm_22050`** en vez del `mp3_44100_128` de la receta. La voz y los ajustes son los mismos; cambia el
-   muestreo (22.05 kHz: sin agudos por arriba de 11 kHz). `pcm_44100` pide el plan Pro de ElevenLabs. Se compara a oído
-   con `muestras/flash-stream-natural.mp3` del paquete de voz con la key real, antes del primer stream.
+6. ~~**Formato `pcm_22050`** en vez del `mp3_44100_128` de la receta.~~ Resuelto por el manager (#22, 2026-12-19):
+   la comparación ciega de 3 frases en los dos formatos salió 2 de 3 para el MP3 y el cierre fue técnico
+   (ver la fila «Formato»). El formato es `mp3_44100_128`; el relleno del codificador MP3 agrega decenas de
+   ms de silencio en los bordes y no se recorta, porque ninguna frase se corta.
 7. **Pronunciación de «7r5».** La tabla del sistema actual dice «siete erre cinco»; se portó tal cual aunque en el aire
    se le dice «manager». Solo suena si alguien escribe ese usuario. Quitarla es borrar tres líneas de `personaje.yaml`.
 8. **Espacios dentro del nombre.** La tabla vieja aceptaba «7 r 5» y «nube canal» con cualquier separador; aquí solo

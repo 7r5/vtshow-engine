@@ -25,7 +25,10 @@ from ..reloj import Reloj, RelojReal
 from .audio import FRECUENCIA, Audio, AudioInvalido
 
 URL_ELEVENLABS = "https://api.elevenlabs.io"
-FORMATO_ELEVENLABS = "pcm_22050"
+# El formato aprobado por el manager (#22, comparación ciega del 2026-12-19): MP3 de 44.1 kHz a
+# 128 kbps. Pesa ~3× menos que el PCM, cuesta lo mismo por carácter y no corta los agudos en
+# ~11 kHz como el viejo `pcm_22050`. Llega como MP3 y se decodifica a PCM al entrar (`Audio.desde_mp3`).
+FORMATO_ELEVENLABS = "mp3_44100_128"
 MODELOS_ELEVENLABS = {"flash": "eleven_flash_v2_5", "turbo": "eleven_turbo_v2_5",
                       "multilingual": "eleven_multilingual_v2"}
 # `language_code` solo lo aceptan estos modelos (multilingual_v2 lo rechaza).
@@ -106,7 +109,7 @@ class ElevenLabs:
             else:
                 if r.status_code == 200:
                     try:
-                        return comprobar(Audio.desde_pcm(r.content, FRECUENCIA), texto)
+                        return comprobar(Audio.desde_mp3(r.content), texto)
                     except (AudioInvalido, VozNoDisponible) as e:
                         ultimo = getattr(e, "codigo", "audio_invalido")
                 elif r.status_code in (401, 403):
