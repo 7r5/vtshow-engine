@@ -10,6 +10,7 @@ import shutil
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 from .reloj import Reloj
 
@@ -19,7 +20,14 @@ class RespaldoInvalido(RuntimeError):
 
 
 def _integridad(ruta: Path) -> None:
-    con = sqlite3.connect(ruta)
+    # El archivo tal cual, sin escribir nada en él (immutable): comprobar un
+    # respaldo no debe exigir poder escribir en su carpeta. Los respaldos se
+    # montan de solo lectura al restaurar (ver docs/despliegue-nas.md) y ahí
+    # SQLite no puede abrirlos ni siquiera con mode=ro («unable to open
+    # database file», verificado en el NAS el 2026-12-19); immutable=1 sí.
+    # Es seguro aquí porque _integridad solo se aplica a respaldos: archivos
+    # sueltos de la API de respaldo, sin -wal ni -shm que hagan falta.
+    con = sqlite3.connect(f"file:{quote(str(ruta))}?immutable=1", uri=True)
     try:
         resultado = con.execute("PRAGMA integrity_check").fetchone()[0]
     finally:
