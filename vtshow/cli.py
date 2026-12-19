@@ -390,10 +390,10 @@ def cmd_cocina_probar(args) -> int:
 
 
 def cmd_cocina_revisar(args) -> int:
-    from .cocina.revision import revisar
+    from .cocina.revision import DesafiosJS, revisar
     cfg, cliente, metadatos = _cocina_pc(args)
     lineas = revisar(cfg, cliente, metadatos, (args.buscar, args.artista) if args.buscar else None, generos=_generos(cfg),
-                     letras=_letras(cfg))
+                     letras=_letras(cfg), desafios=DesafiosJS())
     for ok, texto in lineas:
         print(("✓ " if ok else "✗ ") + texto)
     return 0 if all(ok for ok, _ in lineas) else 1
