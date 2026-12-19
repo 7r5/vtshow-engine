@@ -151,6 +151,17 @@ class Comunidad:
             return self.db.valor("SELECT id FROM interacciones WHERE red = ? AND mensaje_id = ?", (red, mensaje_id)), False
         return cur.lastrowid, True
 
+    def restringir_interacciones_de(self, persona_id: int) -> int:
+        """Aplica `no_recordar` a lo ya guardado: borra texto y url de las interacciones de la
+        persona y las marca restringidas (la misma limpieza que `olvidar()` hace sobre las
+        interacciones, sin borrar temas ni reglas). Regresa cuántas traían texto o url."""
+        pid = self.canonica(persona_id)
+        cur = self.db.ejecutar(
+            "UPDATE interacciones SET texto = NULL, url = NULL, restringida = 1 "
+            "WHERE identidad_id IN (SELECT id FROM identidades WHERE persona_id = ?) "
+            "AND (texto IS NOT NULL OR url IS NOT NULL)", (pid,))
+        return cur.rowcount
+
     def purgar_textos_vencidos(self) -> int:
         cur = self.db.ejecutar(
             "UPDATE interacciones SET texto = NULL WHERE texto IS NOT NULL AND borrar_texto_en IS NOT NULL "
