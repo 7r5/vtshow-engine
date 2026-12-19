@@ -656,3 +656,42 @@ primer stream.
    los archivos en `datos/`, como el arte del avatar.
 5. **No se hicieron** la encuesta propia (cancelada), la piñata (de única vez), el dueto con Nube (fuera de los
    hitos), las alertas de StreamElements ni la captura del juego. Ver [`escenas.md`](escenas.md).
+
+## El Conductor dentro del pod (issue 26) (2026-12-18)
+
+1. **Un comando, `vtshow conductor`.** Arma `ClienteHttp` (la fila) + `VozReal` (`ClienteVoz` + un
+   `ReproductorPod`) + `EscenaWeb`/`AvatarWeb` contra el show del propio pod (`127.0.0.1:8773` y `:8772`) y
+   corre el mismo `Conductor` de la simulación: el motor no cambia, cambia el cableado. Vive en
+   `vtshow/conductor/servicio.py`, como el Cerebro vive en `vtshow/cerebro/servicio.py`.
+2. **El reproductor del pod es la página.** `ReproductorPod` deja el WAV de cada línea en
+   `<personaje>/voz/` (la raíz que el servidor del avatar sirve en `/audio/<ref>`, la misma de las canciones)
+   y manda `hablar` con la `ref` y el SHA-256 de lo escrito; el fin de la línea se lee del estado que la
+   página reporta (`voz_estado`), no de un reloj propio. Escritura atómica (tmp + renombrar): la página
+   verifica el SHA-256 al bajar el audio, y un archivo a medias no debe poder sonar.
+3. **El token entra como archivo, y el compose del repo no monta el secreto.** El Conductor solo acepta el
+   token por `--token-archivo` (o `VTSHOW_TOKEN_CONDUCTOR` fuera del pod): el comando del supervisor lleva
+   solo la ruta, el servicio tapa el token en los registros, y el pod no arranca al Conductor si el archivo
+   falta o está vacío. El montaje del archivo (bind de solo lectura a `/run/secrets/token_conductor`) se
+   hace con un compose propio del despliegue documentado en `docs/pod-pc.md`: ni la ruta de la máquina ni el
+   archivo viven en el repo. En `compose.escenas.yaml` solo van las variables que no son el secreto y la
+   carpeta `voz/` — la única de escritura del pod, porque es una salida del Conductor y nace vacía.
+4. **El Conductor es la única pieza que el supervisor repone.** Las demás siguen tirando el pod al caer
+   (una escena reiniciada a media canción sería peor que un pod caído), pero el estado del Conductor vive
+   en la fila del Núcleo — lease, recuperación, «¿ya ocurrió?» — así que un proceso nuevo retoma sin repetir
+   lo que ya sonó. Tope: 3 reinicios (`VTSHOW_POD_CONDUCTOR_MAX_REINICIOS`), cada uno registrado y contado
+   en `pod.json`; agotados, el pod cae y `salud` lo reporta. Por defecto viene **apagado**
+   (`VTSHOW_POD_CONDUCTOR=0`): un pod de medición sin NAS no lo puede alimentar, y un Conductor hambriento
+   no debe tumbar una medición.
+5. **Cantar se precarga y, en el pod, se espera más.** Al empezar el paso `cantar`, el Conductor manda
+   `precargar` (la página baja la mezcla y verifica su SHA-256 mientras suena la presentación): eso es lo
+   que quita el arranque en frío. La espera del arranque queda en la de escena (3 s) salvo que se pida
+   otra con `espera_canto_ms`; el servicio del pod la pone en 5 s (`--espera-canto-ms`), el valor con el
+   que la prueba del avatar ya lo medía, porque su mezcla llega por la red y no de un disco local. El
+   ajuste fino con la red real (pod ↔ NAS) se mide en #31.
+6. **La API solo por la red privada.** `VTSHOW_API_URL` se valida al configurar el pod: esquema http/https,
+   host local, IP privada o nombre de servicio sin puntos, y **sin credenciales en la URL**. El túnel de
+   Cloudflare sigue publicando solo el MCP; el pod no publica ningún puerto nuevo.
+
+**No verificado (es de #31, en la PC y el NAS):** el Conductor real contra el Núcleo real por la red
+privada, el `espera_canto_ms` medido con esa red, y el pod completo conduciendo un show con el arte de
+verdad. Aquí todo corre contra un Núcleo de mentira por HTTP (`pruebas/test_pod_conductor.py`).
