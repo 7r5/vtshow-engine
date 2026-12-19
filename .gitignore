@@ -38,3 +38,5 @@ dist/
 # Datos crudos de las mediciones del pod (capturas, muestras): nunca al repo.
 despliegue/pod/medicion/
 medicion/
+# Los WAV que el Conductor deja al conducir el show dentro del pod: audio vivo, nunca al repo.
+despliegue/pod/voz-del-pod/

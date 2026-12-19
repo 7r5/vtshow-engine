@@ -1,0 +1,160 @@
+"""El Conductor como servicio: el proceso que corre dentro del pod (y en cualquier máquina con el show).
+
+    vtshow conductor --api <URL del Núcleo> --personaje <slug> --token-archivo <archivo>
+
+Arma el Conductor de verdad contra la API del Núcleo:
+
+    ClienteHttp ──► la fila del Núcleo (token «conductor», alcances fila y voz)
+    VozReal     ──► ClienteVoz (pide el audio al Núcleo) + ReproductorPod (lo deja en la carpeta de
+                    audio que sirve la página del avatar y le manda `hablar`)
+    EscenaWeb / AvatarWeb ──► el show que ya sirve el pod (127.0.0.1:8773 y :8772, sin publicar)
+
+El token entra por archivo (`--token-archivo`, en el pod un secreto montado) o por
+`VTSHOW_TOKEN_CONDUCTOR`: nunca como argumento, nunca en los registros.
+"""
+from __future__ import annotations
+
+import hashlib
+import logging
+import os
+import signal
+import sys
+import threading
+from pathlib import Path
+from typing import Mapping
+
+import httpx
+
+from ..adaptadores.voz import VozReal
+from ..avatar.cliente import AvatarWeb
+from ..errores import ErrorVtshow
+from ..escenas.cliente import EscenaWeb
+from ..reloj import Reloj, RelojReal
+from ..voz.cliente import ClienteVoz
+from ..voz.servicio import Dicho
+from .cliente import ClienteHttp
+from .conductor import Conductor
+
+log = logging.getLogger("vtshow.conductor")
+
+TOKEN_ENV = "VTSHOW_TOKEN_CONDUCTOR"
+
+
+class SinToken(ErrorVtshow):
+    estado_http = 500
+
+
+def leer_token(entorno: Mapping[str, str], archivo: str | None) -> str:
+    """El token del Conductor: primero el archivo (el secreto montado del pod), luego el entorno.
+
+    Nunca un argumento de la línea de comandos: eso se ve en `ps` y en los registros de Docker."""
+    if archivo:
+        try:
+            token = Path(archivo).read_text(encoding="utf-8").strip()
+        except OSError as e:
+            raise SinToken("falta_token_conductor", f"no se pudo leer el token del Conductor en {archivo} ({type(e).__name__})") from e
+        if token:
+            return token
+        raise SinToken("falta_token_conductor", f"el archivo del token del Conductor está vacío: {archivo}")
+    token = (entorno.get(TOKEN_ENV) or "").strip()
+    if not token:
+        raise SinToken("falta_token_conductor",
+                       f"falta el token del Conductor: --token-archivo o {TOKEN_ENV} "
+                       "(se crea en el NAS con `vtshow token nuevo --cliente conductor --personaje <slug>`)")
+    return token
+
+
+class _FiltroToken(logging.Filter):
+    """El token no sale en ningún registro: si algo lo trae en el mensaje, se tapa."""
+
+    def __init__(self, token: str):
+        super().__init__()
+        self._token = token
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if self._token and self._token in record.getMessage():
+            record.msg = record.getMessage().replace(self._token, "•••")
+            record.args = ()
+        return True
+
+
+# ── el reproductor del pod ──────────────────────────────────────────
+
+class ReproductorPod:
+    """La bocina del pod es la página del avatar: el WAV se deja en la carpeta de audio que ella sirve
+    (`<carpeta>/voz/…`, la misma raíz de `/audio/<ref>` de donde salen las canciones) y se le manda
+    `hablar` con la `ref` y el SHA-256 de lo escrito. Que terminó se lee de su estado, no de un reloj:
+    si la página no reporta, no se sabe, y el Conductor espera y avisa como con todo lo demás."""
+
+    def __init__(self, carpeta_audio: Path | str, avatar: AvatarWeb):
+        self.carpeta = Path(carpeta_audio) / "voz"
+        self.avatar = avatar
+        self.refs: dict[str, str] = {}
+
+    def iniciar(self, clave: str, dicho: Dicho) -> None:
+        datos = dicho.a_wav()
+        nombre = f"{hashlib.sha256(clave.encode()).hexdigest()[:16]}.wav"
+        self.carpeta.mkdir(parents=True, exist_ok=True)
+        destino = self.carpeta / nombre
+        tmp = destino.with_suffix(".tmp")
+        tmp.write_bytes(datos)
+        os.replace(tmp, destino)                    # entero o nada: la página verifica el SHA-256 al bajarlo
+        ref = f"voz/{nombre}"
+        self.refs[clave] = ref
+        self.avatar.hablar(clave, ref, hashlib.sha256(datos).hexdigest())
+
+    def estado(self, clave: str) -> str:
+        return self.avatar.voz_estado(clave)
+
+    def detener(self) -> None:
+        self.avatar.callar()
+
+
+# ── armar y servir ──────────────────────────────────────────────────
+
+def armar(api: str, slug: str, token: str, carpeta_audio: Path | str, *, reloj: Reloj | None = None,
+          url_avatar: str = "http://127.0.0.1:8772", url_escenas: str = "http://127.0.0.1:8773",
+          transporte: httpx.BaseTransport | None = None, espera_canto_ms: int = 5000) -> Conductor:
+    """El Conductor del pod, pieza por pieza. `transporte` es solo para las pruebas (un Núcleo de mentira)."""
+    reloj = reloj or RelojReal()
+
+    def cliente(base_url: str | None) -> httpx.Client:
+        kw: dict = {"timeout": 30.0}
+        if base_url:
+            kw["base_url"] = base_url
+        if transporte is not None:
+            kw["transport"] = transporte
+        return httpx.Client(**kw)
+
+    avatar = AvatarWeb(url_avatar, cliente=cliente(url_avatar))
+    escena = EscenaWeb(url_escenas, avatar=avatar, cliente=cliente(url_escenas))
+    voz = VozReal(ClienteVoz(api, slug, token, cliente=cliente(None)),
+                  ReproductorPod(carpeta_audio, avatar), reloj)
+    kw = {} if espera_canto_ms is None else {"espera_canto_ms": espera_canto_ms}
+    return Conductor(ClienteHttp(api, slug, token, cliente=cliente(api)), voz, escena, avatar, reloj, **kw)
+
+
+def servir(*, api: str, slug: str, carpeta_audio: Path | str, token_archivo: str | None = None,
+           entorno: Mapping[str, str] | None = None, url_avatar: str = "http://127.0.0.1:8772",
+           url_escenas: str = "http://127.0.0.1:8773", espera_canto_ms: int = 5000) -> int:
+    entorno = os.environ if entorno is None else entorno
+    try:
+        token = leer_token(entorno, token_archivo)
+    except SinToken as e:
+        print(f"✗ {e.detalle or e}", file=sys.stderr)
+        return 2
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    for h in logging.getLogger().handlers:
+        h.addFilter(_FiltroToken(token))
+    logging.getLogger("httpx").setLevel(logging.WARNING)      # no cuenta cada petición: la fila se sondea seguido
+    conductor = armar(api, slug, token, carpeta_audio, url_avatar=url_avatar, url_escenas=url_escenas,
+                      espera_canto_ms=espera_canto_ms)
+    parar = threading.Event()
+    for senal in (signal.SIGTERM, signal.SIGINT):
+        try:
+            signal.signal(senal, lambda *_: parar.set())
+        except ValueError:                                    # fuera del hilo principal (pruebas): sin señales
+            pass
+    log.info("Conductor de %s contra %s; el show en %s y el avatar en %s", slug, api, url_escenas, url_avatar)
+    conductor.correr(seguir=lambda: not parar.is_set())
+    return 0
