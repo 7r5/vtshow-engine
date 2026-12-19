@@ -89,6 +89,9 @@ def registrar_voz(app: FastAPI, nucleo: Nucleo, voz_: Callable, precalentar_: Ca
     @app.post(P + "/audio")
     def audio(cuerpo: LineaIn, p: NucleoPersonaje = Depends(voz_)):
         dicho = servicio(p).audio(cuerpo.texto, cuerpo.filtro, cuerpo.filtro_parametros)
+        if dicho.de_respaldo:
+            p.salud.alarma("voz", "aviso", "el proveedor de voz cayó: las líneas están sonando con la voz "
+                           "local de respaldo hasta que vuelva", clave="voz_en_respaldo")
         wav = dicho.a_wav()
         return Response(wav, media_type="audio/wav", headers={
             "X-Vtshow-Voz": dicho.proveedor, "X-Vtshow-De-Pruebas": "1" if dicho.de_pruebas else "0",
