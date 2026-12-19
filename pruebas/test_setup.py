@@ -21,6 +21,7 @@ def revisar_de(tmp_path, **kw):
     kw.setdefault("puerto_libre", lambda p: True)
     kw.setdefault("version", lambda exe: "ffmpeg version 6.0 (falso)")
     kw.setdefault("sonda_pod", lambda docker: ("bien", "pod: 3 contenedor(es) de vtshow en marcha y sin unhealthy"))
+    kw.setdefault("sonda_http", lambda p: False)
     return revisar(tmp_path / "datos", tmp_path / "personajes", **kw)
 
 
@@ -88,10 +89,113 @@ def test_key_con_forma_de_otro_proveedor_bloquea(completo):
     assert "LLM_eso-es-de-meta" not in "\n".join(t for _, t in lineas)
 
 
-def test_puerto_ocupado_bloquea(completo):
-    lineas = revisar_de(completo, puerto_libre=lambda p: p != 8770)
+def test_puerto_ocupado_por_el_propio_vtshow_no_bloquea(completo):
+    """La instalación sana y corriendo: los puertos los tiene vtshow y setup no lo marca roto."""
+    lineas = revisar_de(completo, puerto_libre=lambda p: False, sonda_http=lambda p: True)
+    assert not bloquea(lineas)
+    assert any("lo tiene el propio vtshow" in t for _, t in lineas)
+
+
+def test_puerto_ocupado_por_otro_programa_es_aviso_no_bloqueo(completo):
+    lineas = revisar_de(completo, puerto_libre=lambda p: p != 8770, sonda_http=lambda p: False)
+    assert not bloquea(lineas)
+    assert any(e == "aviso" and "8770" in t and "VTSHOW_PUERTO" in t for e, t in lineas)
+
+
+def test_los_puertos_salen_del_entorno(completo):
+    vistos = []
+
+    def libre(p):
+        vistos.append(p)
+        return True
+
+    revisar_de(completo, entorno={"VTSHOW_PUERTO": "9770"}, puerto_libre=libre)
+    assert 9770 in vistos and 8770 not in vistos
+
+
+def test_llave_sola_en_una_linea_se_acepta(completo):
+    """El archivo con la llave sola, sin `api_key:`, es el que cargar_llave del Cerebro acepta."""
+    (completo / "datos" / "secretos" / "openai.yaml").write_text(CANARIO + "\n", encoding="utf-8")
+    lineas = revisar_de(completo)
+    assert not bloquea(lineas)
+    assert any("con la forma de OpenAI" in t for _, t in lineas)
+    assert CANARIO not in "\n".join(t for _, t in lineas)
+
+
+def test_llave_por_variable_de_entorno(completo, tmp_path):
+    suelta = tmp_path / "llave-openai.txt"
+    suelta.write_text(CANARIO + "\n", encoding="utf-8")
+    (completo / "datos" / "secretos" / "openai.yaml").unlink()
+    lineas = revisar_de(completo, entorno={"OPENAI_API_KEY_FILE": str(suelta)})
+    assert any("con la forma de OpenAI" in t for _, t in lineas)
+    assert CANARIO not in "\n".join(t for _, t in lineas)
+
+
+def test_token_con_alcances_viejos_bloquea(completo):
+    (completo / "datos" / "secretos" / "tokens.yaml").write_text(
+        yaml.safe_dump({"tokens": [{"sha256": "b" * 64, "cliente": "cerebro", "personajes": ["pixela"],
+                                    "alcances": ["cerebro"]}]}), encoding="utf-8")
+    lineas = revisar_de(completo)
     malas = [t for e, t in lineas if e == "mal"]
-    assert any("puerto(s) ocupado(s): 8770" in t for t in malas)
+    assert any("voz_precalentar" in t and "token nuevo" in t for t in malas)
+
+
+def _docker_falso(tmp_path, filas):
+    script = tmp_path / "docker"
+    cuerpo = "\n".join(f"print({f!r})" for f in filas)
+    script.write_text(f"#!/usr/bin/env python3\n{cuerpo}\n", encoding="utf-8")
+    script.chmod(0o755)
+    return str(script)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="el docker falso es un script ejecutable")
+def test_pod_con_un_contenedor_salido_y_un_servicio_ausente(tmp_path):
+    from vtshow.instalacion import _pod
+    docker = _docker_falso(tmp_path, [
+        "vtshow-v2-nucleo-1\tUp 2 hours (healthy)\tnucleo",
+        "vtshow-v2-mcp-1\tExited (1) 3 minutes ago\tmcp",
+    ])
+    linea = _pod(docker)
+    assert linea is not None and linea[0] == "mal"
+    assert "ya salió" in linea[1] and "respaldo" in linea[1]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="el docker falso es un script ejecutable")
+def test_pod_sano_con_los_servicios_esperados(tmp_path):
+    from vtshow.instalacion import _pod
+    docker = _docker_falso(tmp_path, [
+        "vtshow-v2-nucleo-1\tUp 2 hours (healthy)\tnucleo",
+        "vtshow-v2-mcp-1\tUp 2 hours (healthy)\tmcp",
+        "vtshow-v2-respaldo-1\tUp 2 hours\trespaldo",
+    ])
+    linea = _pod(docker)
+    assert linea is not None and linea[0] == "bien"
+
+
+def test_setup_lee_el_env_file_de_compose(completo, tmp_path, capsys, monkeypatch):
+    env_file = tmp_path / "instalacion.env"
+    env_file.write_text(f"VTSHOW_DATOS_HOST={completo / 'datos'}\n"
+                        f"VTSHOW_PERSONAJES_HOST={completo / 'personajes'}\n", encoding="utf-8")
+    monkeypatch.delenv("VTSHOW_DATOS", raising=False)
+    monkeypatch.delenv("VTSHOW_DATOS_HOST", raising=False)
+    monkeypatch.chdir(tmp_path)
+    codigo = main(["setup", "--env-file", str(env_file)])
+    salida = capsys.readouterr().out
+    assert codigo == 0, salida
+    assert "VTSHOW_PERSONAJES_HOST: 1 paquete(s)" in salida
+    assert CANARIO not in salida
+
+
+def test_arreglar_sin_terminal_no_truena(completo, capsys, monkeypatch):
+    monkeypatch.setenv("VTSHOW_DATOS", str(completo / "datos"))
+    monkeypatch.setenv("VTSHOW_PERSONAJES", str(completo / "personajes"))
+
+    def sin_terminal(prompt=""):
+        raise EOFError
+
+    monkeypatch.setattr("builtins.input", sin_terminal)
+    assert main(["setup", "--arreglar"]) == 0
+    assert "sin arreglos" in capsys.readouterr().out
 
 
 def test_sin_docker_es_aviso_no_bloqueo(completo):
@@ -121,12 +225,14 @@ def test_el_comando_sale_con_error_si_algo_bloquea(tmp_path, capsys, monkeypatch
 @pytest.mark.skipif(os.name != "posix", reason="los permisos 0600 son de POSIX")
 def test_arreglar_solo_lo_seguro(tmp_path):
     datos = tmp_path / "datos"
-    hechos = arreglar(datos, [])
+    hechos = arreglar(datos)
     assert datos.is_dir() and (datos / "secretos").is_dir() and hechos
+    if os.name == "posix":
+        assert stat.S_IMODE((datos / "secretos").stat().st_mode) == 0o700
     secreto = datos / "secretos" / "openai.yaml"
     secreto.write_text(f"api_key: {CANARIO}\n", encoding="utf-8")
     secreto.chmod(0o644)
-    hechos = arreglar(datos, [])
+    hechos = arreglar(datos)
     assert stat.S_IMODE(secreto.stat().st_mode) == 0o600
     assert any("0600" in h for h in hechos)
     # Y nunca crea la carpeta de personajes del host: un directorio vacío ahí escondería el error.
