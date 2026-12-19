@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -14,9 +15,43 @@ from .sinventana import sin_ventana
 Linea = tuple[bool, str]
 
 
+class DesafiosJS:
+    """Lo que yt-dlp necesita para resolver los desafíos de YouTube: el paquete `yt-dlp-ejs` en el mismo
+    Python de la cocina y Node para correrlo. Sin eso las bajadas dan 403 a puñados (#58: 11 de 29)."""
+
+    def __init__(self, correr=subprocess.run, cual=shutil.which):
+        self._correr, self._cual = correr, cual
+
+    def comprobar(self, python: str) -> list[Linea]:
+        r: list[Linea] = []
+        try:
+            sal = self._correr([python, "-c",
+                                "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('yt_dlp_ejs') else 1)"],
+                               capture_output=True, text=True, timeout=30, **sin_ventana())
+            if sal.returncode == 0:
+                r.append((True, "yt-dlp-ejs está en el python de la cocina"))
+            else:
+                r.append((False, "falta yt-dlp-ejs en el python de la cocina: sin él YouTube da 403 al bajar "
+                                 f"(instálalo en ese python: {python} -m pip install yt-dlp-ejs)"))
+        except (OSError, subprocess.SubprocessError) as e:
+            r.append((False, f"no puedo comprobar yt-dlp-ejs en el python de la cocina ({python}): {e}"))
+        nodo = self._cual("node")
+        if not nodo:
+            r.append((False, "falta Node: yt-dlp-ejs lo necesita para resolver los desafíos de YouTube"))
+        else:
+            try:
+                sal = self._correr([nodo, "--version"], capture_output=True, text=True, timeout=30, **sin_ventana())
+                version = (sal.stdout or "").strip()
+                r.append((True, f"node responde: {version}") if sal.returncode == 0 and version
+                         else (False, "node está en el PATH pero no responde"))
+            except (OSError, subprocess.SubprocessError) as e:
+                r.append((False, f"no puedo correr node ({nodo}): {e}"))
+        return r
+
+
 def revisar(cfg: ConfigPC, cliente: ClienteHttp | None, metadatos: fuente.Metadatos | None,
             buscar: tuple[str, str | None] | None = None, generos: genero.Generos | None = None,
-            letras: letra_internet.Letras | None = None) -> list[Linea]:
+            letras: letra_internet.Letras | None = None, desafios: DesafiosJS | None = None) -> list[Linea]:
     r: list[Linea] = []
 
     def ok(cond: bool, bien: str, mal: str) -> bool:
@@ -44,6 +79,8 @@ def revisar(cfg: ConfigPC, cliente: ClienteHttp | None, metadatos: fuente.Metada
             ok(sal.returncode == 0, f"{nombre} responde: {(sal.stdout or '').splitlines()[0][:60]}", f"{nombre} falló")
         except (OSError, subprocess.SubprocessError, IndexError) as e:
             ok(False, "", f"no puedo correr {nombre} ({exe}): {e}")
+    if desafios is not None:
+        r.extend(desafios.comprobar(cfg.python))
     c = Candado(cfg.estado / "cocina.lock", cfg.mutex)
     libre = c.tomar()
     c.soltar()

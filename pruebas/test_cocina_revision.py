@@ -254,6 +254,53 @@ def test_revisar_prueba_tambien_la_busqueda_de_la_letra_con_la_duracion_del_vide
     assert any("letra por internet apagada en la configuración" in t for t in apagada)
 
 
+class DesafiosFalsos:
+    """Los desafíos de YouTube de mentiras: regresa las líneas dadas y anota qué python le pidieron."""
+    def __init__(self, lineas):
+        self.lineas, self.pedidos = lineas, []
+    def comprobar(self, python):
+        self.pedidos.append(python)
+        return list(self.lineas)
+
+
+def test_revisar_comprueba_los_desafios_de_youtube_en_el_python_de_la_cocina(pc):
+    cfg = config(pc, yt_dlp=sys.executable, ffprobe=sys.executable)
+    falsos = DesafiosFalsos([(True, "yt-dlp-ejs está en el python de la cocina"), (True, "node responde: v24.0.0")])
+    todo = textos(revisar(cfg, None, None, desafios=falsos))
+    assert falsos.pedidos == [cfg.python], "se comprueba en el python de la configuración, no en otro"
+    assert any(t.startswith("✓ yt-dlp-ejs está") for t in todo) and any(t.startswith("✓ node responde") for t in todo)
+    faltan = DesafiosFalsos([(False, "falta yt-dlp-ejs en el python de la cocina"), (False, "falta Node")])
+    todo = textos(revisar(cfg, None, None, desafios=faltan))
+    assert any(t.startswith("✗ falta yt-dlp-ejs") for t in todo) and any(t.startswith("✗ falta Node") for t in todo)
+    assert textos(revisar(cfg, None, None)) and not any("yt-dlp-ejs" in t for t in textos(revisar(cfg, None, None))), \
+        "sin el comprobador no se inventa la línea"
+
+
+def _correr_falso(resultados):
+    """Un subprocess.run de mentiras: decide por el comando (ejs si el código menciona yt_dlp_ejs, node si no)."""
+    def correr(cmd, **kw):
+        class R:
+            returncode, stdout, stderr = 0, "", ""
+        r = R()
+        clave = "ejs" if "yt_dlp_ejs" in " ".join(map(str, cmd)) else "node"
+        r.returncode, r.stdout = resultados[clave]
+        return r
+    return correr
+
+
+def test_desafios_js_dice_si_falta_el_paquete_o_node():
+    from vtshow.cocina.revision import DesafiosJS
+    bien = DesafiosJS(correr=_correr_falso({"ejs": (0, ""), "node": (0, "v24.22.1\n")}), cual=lambda n: "/usr/bin/node")
+    lineas = bien.comprobar(sys.executable)
+    assert lineas == [(True, "yt-dlp-ejs está en el python de la cocina"), (True, "node responde: v24.22.1")]
+    sin_ejs = DesafiosJS(correr=_correr_falso({"ejs": (1, ""), "node": (0, "v24.22.1\n")}), cual=lambda n: "/usr/bin/node")
+    malas = [t for ok, t in sin_ejs.comprobar(sys.executable) if not ok]
+    assert len(malas) == 1 and "falta yt-dlp-ejs" in malas[0] and "-m pip install yt-dlp-ejs" in malas[0]
+    sin_node = DesafiosJS(correr=_correr_falso({"ejs": (0, ""), "node": (0, "")}), cual=lambda n: None)
+    malas = [t for ok, t in sin_node.comprobar(sys.executable) if not ok]
+    assert malas == ["falta Node: yt-dlp-ejs lo necesita para resolver los desafíos de YouTube"]
+
+
 def test_la_letra_por_internet_viene_prendida_y_el_cli_la_apaga_con_la_configuracion(pc):
     from vtshow.cli import _letras
     from vtshow.cocina.letra_internet import LetrasLRCLIB

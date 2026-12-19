@@ -64,8 +64,10 @@ copy despliegue\cocina-pc.ejemplo.yaml <carpeta de la cocina>\vtshow\cocina-pc.y
 vtshow cocina revisar --config <carpeta de la cocina>\vtshow\cocina-pc.yaml --buscar "Amor eterno" --artista "Rocío Dúrcal"
 ```
 
-`revisar` comprueba rutas y permisos, `yt-dlp` y `ffprobe`, el candado, que no haya cocinas vivas, que la API
+`revisar` comprueba rutas y permisos, `yt-dlp` y `ffprobe`, que `yt-dlp-ejs` esté en el python de la cocina
+y que Node responda (sin eso YouTube da 403 al bajar: #58), el candado, que no haya cocinas vivas, que la API
 reconozca el token con alcance de cocina y, con `--buscar`, qué versión elegiría (la ves tú antes de cocinar).
+El paquete se instala en ese mismo python: `python -m pip install yt-dlp-ejs` (y Node, en el PATH).
 
 **Prueba completa sin el NAS** (la primera, y la que sirve para afinar la búsqueda y la guía): cocina UNA canción
 de verdad —la cocina real de tu PC, ~15–20 min— con un Núcleo efímero en una carpeta temporal:
