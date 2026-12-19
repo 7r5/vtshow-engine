@@ -116,6 +116,28 @@ No toca los hostnames que ya tienes.
 
 Alternativa (túnel propio): pon `CLOUDFLARE_TUNNEL_TOKEN` en `.env` y agrega `--profile tunel` al `up`; ahí el servicio es `http://mcp:8771`.
 
+## Respaldos
+
+El servicio `respaldo` copia todas las bases con la API de respaldo de SQLite cada 60 min (`--cada-min 60`) y conserva las 72 más recientes de cada una, en `VTSHOW_RESPALDOS_HOST` (`<respaldos>/anfitrion/` y `<respaldos>/<slug>/`). Al 2026-12-19 ese dataset vive en el mismo pool que los datos: **no hay todavía una copia fuera de ese pool**; si el pool se pierde, se pierden datos y respaldos juntos.
+
+### Restaurar de verdad (procedimiento probado en el NAS el 2026-12-19)
+
+Siempre sobre una copia, nunca sobre la carpeta de datos real:
+
+```bash
+mkdir -p /tmp/restaurado/personajes/<slug>
+docker compose -f despliegue/compose.yaml run --rm \
+  -v /tmp/restaurado:/restaurado -v <respaldos>:/respaldos:ro nucleo sh -c \
+  "vtshow restaurar /respaldos/anfitrion/<anfitrion-marca>.db /restaurado/anfitrion.db && \
+   vtshow restaurar /respaldos/<slug>/<slug>-nucleo-<marca>.db /restaurado/personajes/<slug>/nucleo.db"
+docker compose -f despliegue/compose.yaml run --rm \
+  -v /tmp/restaurado:/restaurado nucleo vtshow --datos /restaurado migrar
+```
+
+`restaurar` verifica `integrity_check` leyendo la fuente tal cual (`immutable=1`, sin escribir nada en su carpeta), así que el montaje `:ro` de los respaldos funciona tal cual: con la apertura normal, SQLite no puede abrir un respaldo en un sistema de archivos de solo lectura. Después se arranca un Núcleo aparte con la copia (`vtshow --datos /restaurado servir --puerto 8799 --sin-programador`, en un contenedor temporal con la carpeta de personajes montada) y se comprueba que `GET /v1/salud` responde y que los conteos de filas de cada tabla coinciden con los del respaldo de origen.
+
+En la prueba del 2026-12-19 (respaldo de las 18:05 UTC de ese día): las dos bases restauraron con integridad ok, `migrar` las dejó al día y los conteos de las 38 tablas del personaje y las 8 del anfitrión coincidieron fila por fila con el respaldo; el Núcleo temporal respondió `{"ok": true}` en `/v1/salud` y se apagó y borró al terminar, junto con la copia restaurada.
+
 ## Revertir
 
 `docker compose -f despliegue/compose.yaml down` quita v2 sin tocar nada del sistema actual (los datos quedan en sus datasets). Borra el hostname nuevo del túnel para quitar la publicación.

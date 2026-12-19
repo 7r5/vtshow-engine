@@ -1,12 +1,15 @@
 """Pruebas de aceptación del hito 1: shows completos simulados, salud, respaldos y migraciones."""
 
+import shutil
+import sqlite3
+
 import pytest
 
 from vtshow.db import Base, migrar
 from vtshow.db.migraciones import MigracionAlterada
 from vtshow.nucleo.app import Nucleo
 from vtshow.reloj import HORA, MINUTO, RelojFalso
-from vtshow.respaldo import RespaldoInvalido, respaldar_todo, restaurar
+from vtshow.respaldo import RespaldoInvalido, respaldar, respaldar_todo, restaurar
 from vtshow.simulacion import Escenario, Simulacion
 
 from conftest import chat, en_vivo
@@ -79,6 +82,36 @@ def test_respaldo_restaurado_conserva_el_estado(nucleo, p, reloj, datos, persona
     chat(p2, "ana", "volví", mid="otro")
     assert p2.db.valor("SELECT COUNT(*) FROM llegadas") == 1, "ana ya estaba saludada en el respaldo"
     assert p2.db.valor("SELECT COUNT(*) FROM tareas WHERE tipo = 'saludo'") == 1
+
+
+def test_restaurar_desde_una_fuente_de_solo_lectura(tmp_path, reloj):
+    """El procedimiento de despliegue monta los respaldos en solo lectura al
+    restaurar: la comprobación de integridad no puede exigir escribir en la
+    fuente (en el NAS, con el montaje en solo lectura, la apertura normal
+    fallaba con «unable to open database file»)."""
+    origen = tmp_path / "origen.db"
+    con = sqlite3.connect(origen)
+    con.execute("CREATE TABLE t (x)")
+    con.execute("INSERT INTO t VALUES (7)")
+    con.commit()
+    con.close()
+    copia = respaldar(origen, tmp_path / "respaldos", reloj)
+    fuente_dir = tmp_path / "fuente"
+    fuente_dir.mkdir()
+    fuente = fuente_dir / "respaldo.db"
+    shutil.copy2(copia, fuente)
+    fuente.chmod(0o444)
+    fuente_dir.chmod(0o555)
+    try:
+        destino = restaurar(fuente, tmp_path / "restaurado.db")
+    finally:
+        fuente_dir.chmod(0o755)
+        fuente.chmod(0o644)
+    con = sqlite3.connect(destino)
+    try:
+        assert con.execute("SELECT x FROM t").fetchone()[0] == 7
+    finally:
+        con.close()
 
 
 def test_un_respaldo_corrupto_no_se_restaura(tmp_path):
