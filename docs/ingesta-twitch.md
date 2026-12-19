@@ -21,14 +21,22 @@ contesta.
 ## Las reglas que cumple
 
 - **Sin duplicados tras una reconexión.** EventSub puede reentregar mensajes
-  al reconectar (y Twitch pide reconectar con `session_reconnect`: las
-  suscripciones migran solas, no se vuelve a suscribir). El adaptador lleva un
-  registro de los `mensaje_id` ya entregados y no los reenvía; si algo se le
-  escapara, el Núcleo deduplica igual por (`red`, `mensaje_id`).
-- **Salida a lo más una vez.** Antes de avisar `enviado`, el id del mensaje
-  queda guardado en `datos/ingesta-twitch-enviados.json`. Si el adaptador se
-  cae entre publicar en Twitch y avisar al Núcleo, al volver ve el registro y
-  solo avisa: no republica.
+  al reconectar. Solo en la reconexión que pide Twitch (`session_reconnect`)
+  las suscripciones migran solas y no se vuelve a suscribir; en cualquier
+  otra conexión nueva (silencio de keepalive, socket cerrado) la sesión
+  anterior muere con todo y suscripciones, y el adaptador vuelve a suscribir
+  al llegar el welcome — si no, el chat se quedaría mudo sin error. El
+  adaptador lleva un registro de los `mensaje_id` ya entregados y no los
+  reenvía; si algo se le escapara, el Núcleo deduplica igual por (`red`,
+  `mensaje_id`). Y si el Núcleo no responde un momento, la entrega se
+  reintenta en el adaptador con backoff acotado: EventSub no reentrega a
+  una sesión nueva lo que no se entregó.
+- **Salida a lo más una vez.** El id del mensaje se marca «en vuelo» antes
+  de llamar a Helix y queda guardado en el registro de enviados
+  (`ingesta-twitch-enviados.json`, en el subdirectorio propio del servicio)
+  antes de avisar `enviado`. Si la respuesta de Helix se pierde o el
+  adaptador se cae entre publicar en Twitch y avisar al Núcleo, al volver
+  ve la marca y solo avisa: no republica.
 - **Ritmo de Twitch.** A lo más 20 mensajes cada 30 s (el límite de una
   cuenta normal; si el bot es moderador, Twitch permite más, pero el tope
   seguro es este). El limitador espera lo que falte antes de cada envío.
@@ -76,9 +84,12 @@ Servicio `ingesta-twitch` de `despliegue/compose.yaml`, en su propio perfil:
     docker compose -f despliegue/compose.yaml --env-file despliegue/.env --profile ingesta up -d
 
 El archivo `twitch.yaml` se monta de lectura **y escritura** (solo ese
-archivo) porque el refresco necesita guardar el par de tokens nuevo; el
-resto de `datos/` se monta como en los demás servicios. No publica puertos:
-habla hacia afuera con Twitch y hacia adentro con la API del Núcleo.
+archivo) porque el refresco necesita guardar el par de tokens nuevo. El
+resto de `datos/` **no** se monta: el servicio solo ve su propio
+subdirectorio (`datos/ingesta/`, donde vive su registro de enviados), así
+que la base del Núcleo y los demás secretos quedan fuera de su alcance. No
+publica puertos: habla hacia afuera con Twitch y hacia adentro con la API
+del Núcleo.
 
 ## Cómo se prueba
 

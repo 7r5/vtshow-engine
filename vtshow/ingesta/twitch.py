@@ -11,10 +11,11 @@ Núcleo deduplica por (`red`, `mensaje_id`).
 Escribir: Helix `POST /helix/chat/messages`. Twitch limita el ritmo (20
 mensajes cada 30 s para una cuenta normal; 100 si el bot es mod): el
 `LimitadorRitmo` lo hace cumplir antes de cada envío. Y cada mensaje del
-Núcleo se publica **a lo más una vez**: el id queda en un registro en disco
-(`RegistroEnviados`) ANTES de avisar `enviado`, así que si el adaptador se
-cae entre publicar y avisar, al volver no lo republica: avisa `enviado`
-directamente.
+Núcleo se publica **a lo más una vez**: el id queda marcado «en vuelo» ANTES
+de llamar a Helix y en un registro en disco (`RegistroEnviados`) tras
+publicar, ANTES de avisar `enviado`; así que si la respuesta de Helix se
+pierde o el adaptador se cae entre publicar y avisar, al volver no lo
+republica: avisa `enviado` directamente.
 
 Los susurros (DM) nunca son chat: este adaptador no se suscribe a
 `user.whisper.message` y, si una notificación de ese tipo llegara, se
@@ -35,10 +36,18 @@ from typing import Callable, Protocol
 import httpx
 
 from . import secretos
-from .cliente import ClienteIngesta
-from .secretos import Credenciales, ErrorTwitch
+from .cliente import ClienteIngesta, ErrorRed
+from .secretos import Credenciales, ErrorIrreparable, ErrorTwitch
 
 log = logging.getLogger("vtshow.ingesta.twitch")
+
+
+class ConexionCerrada(Exception):
+    """El WebSocket de EventSub se cerró (o murió): toca reconectar en fresco y volver a suscribir."""
+
+
+class EnvioInseguro(ErrorTwitch):
+    """La llamada a Helix no tuvo respuesta (tiempo agotado, red caída): el mensaje pudo salir o no."""
 
 RED = "twitch"
 URL_EVENTSUB = "wss://eventsub.wss.twitch.tv/ws"
@@ -51,6 +60,9 @@ TIPO_SUSURRO = "user.whisper.message"
 RITMO_MAX = 20
 RITMO_VENTANA_S = 30.0
 VISTOS_MAX = 5000
+# El silencio máximo de una conexión es el keepalive que anuncia la sesión más este margen:
+# con un timeout fijo de 60 s, un socket muerto tardaba hasta un minuto en notarse.
+MARGEN_KEEPALIVE_S = 10.0
 
 
 # ── conversión de notificaciones ──────────────────────────────────
@@ -138,6 +150,7 @@ class RegistroEnviados:
     def __init__(self, ruta: Path):
         self.ruta = Path(ruta)
         self._ids: set[int] = set()
+        self._en_vuelo: set[int] = set()
         self._candado = threading.Lock()
         try:
             self._ids = {int(x) for x in json.loads(self.ruta.read_text(encoding="utf-8"))}
@@ -148,9 +161,25 @@ class RegistroEnviados:
         with self._candado:
             return mensaje_id in self._ids
 
+    def en_vuelo(self, mensaje_id: int) -> bool:
+        """¿Ya se intentó publicar este id y la respuesta se perdió? Pudo salir: no se reenvía."""
+        with self._candado:
+            return mensaje_id in self._en_vuelo
+
+    def marcar_en_vuelo(self, mensaje_id: int) -> None:
+        """Se marca ANTES de llamar a Helix: si la respuesta se pierde, el id ya consta como intentado."""
+        with self._candado:
+            self._en_vuelo.add(mensaje_id)
+
+    def olvidar_en_vuelo(self, mensaje_id: int) -> None:
+        """Twitch rechazó el mensaje con respuesta clara (no salió): un reintento sí puede reenviar."""
+        with self._candado:
+            self._en_vuelo.discard(mensaje_id)
+
     def marcar(self, mensaje_id: int) -> None:
         with self._candado:
             self._ids.add(mensaje_id)
+            self._en_vuelo.discard(mensaje_id)
             self.ruta.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.ruta.with_suffix(".tmp")
             tmp.write_text(json.dumps(sorted(self._ids)), encoding="utf-8")
@@ -193,17 +222,24 @@ class Helix:
         self.ruta_secretos = Path(ruta_secretos)
         self.http = cliente or httpx.Client(timeout=30.0)
         self.base_url, self.url_token = base_url.rstrip("/"), url_token
+        self._candado_refresco = threading.Lock()
 
     def _pedir(self, metodo: str, ruta: str, **kw) -> httpx.Response:
         for intento in (1, 2):
+            cred_usada = self.cred
             try:
-                r = self.http.request(metodo, self.base_url + ruta, headers=self.cred.encabezados(), **kw)
+                r = self.http.request(metodo, self.base_url + ruta, headers=cred_usada.encabezados(), **kw)
             except httpx.HTTPError as e:
-                raise ErrorTwitch(secretos.ocultar(
+                raise EnvioInseguro(secretos.ocultar(
                     f"sin red hacia Twitch ({type(e).__name__})", self.cred)) from None
             if r.status_code == 401 and intento == 1:      # token vencido: refrescar una vez y reintentar
-                self.cred = secretos.refrescar(self.cred, self.ruta_secretos, cliente=self.http,
-                                               url_token=self.url_token)
+                # Helix lo comparten el hilo de entrada y el de salida, y el refresh_token es
+                # rotativo: dos refrescos a la vez con el mismo token viejo quemarían el par.
+                # Con candado y doble chequeo: si otro hilo ya refrescó, se reintenta con el nuevo.
+                with self._candado_refresco:
+                    if self.cred is cred_usada:
+                        self.cred = secretos.refrescar(self.cred, self.ruta_secretos, cliente=self.http,
+                                                       url_token=self.url_token)
                 continue
             if r.status_code == 429:
                 raise ErrorTwitch("Twitch frenó el ritmo (HTTP 429); el mensaje no se mandó")
@@ -255,12 +291,18 @@ class TransporteWebsockets:
 class _ConexionWebsockets:
     def __init__(self, ws):
         self.ws = ws
+        # El silencio máximo antes de dar la conexión por muerta: el adaptador lo pone al
+        # llegar el welcome (keepalive anunciado + margen). Sin welcome, el de la librería.
+        self.espera_s: float | None = None
 
     def recibir(self) -> str | None:
+        from websockets.exceptions import ConnectionClosed
         try:
-            return self.ws.recv(timeout=60)
+            return self.ws.recv(timeout=self.espera_s if self.espera_s is not None else 60)
         except TimeoutError:
             return None
+        except ConnectionClosed:
+            raise ConexionCerrada("Twitch cerró el WebSocket de EventSub") from None
 
     def cerrar(self) -> None:
         try:
@@ -270,10 +312,13 @@ class _ConexionWebsockets:
 
 
 class SesionEventSub:
-    """Una sesión de EventSub: saluda, se suscribe (solo la primera vez) y despacha notificaciones.
+    """Una sesión de EventSub: saluda, se suscribe y despacha notificaciones.
 
     En una reconexión pedida por Twitch (`session_reconnect`) las
     suscripciones migran solas a la sesión nueva: NO se vuelve a suscribir.
+    En cualquier OTRA conexión nueva (corte por silencio, red caída, socket
+    cerrado) las suscripciones de la sesión vieja mueren con ella: al llegar
+    el welcome hay que suscribir otra vez, o el chat se queda mudo sin error.
     El registro de vistos vive en el adaptador, así que una reentrega tras la
     reconexión no duplica el evento en el Núcleo.
     """
@@ -284,6 +329,13 @@ class SesionEventSub:
         self.keepalive_s: int | None = None
         self._suscrito = False
         self.url_reconexion: str | None = None
+
+    def al_conectar(self, desde_reconexion: bool) -> None:
+        """Se abre una conexión. Si NO viene de un `session_reconnect`, es una sesión nueva:
+        la suscripción anterior no migra y el welcome tiene que volver a suscribir."""
+        if not desde_reconexion:
+            self._suscrito = False
+        self.url_reconexion = None
 
     def procesar(self, crudo: str) -> str:
         """Procesa un mensaje del WebSocket. Regresa qué pasó: welcome, keepalive, evento, reconectar, otro."""
@@ -337,7 +389,9 @@ class AdaptadorTwitch:
     def __init__(self, cliente: ClienteIngesta, helix: Helix, *, dueno: str = "ingesta-twitch",
                  transporte: TransporteWS | None = None, url_eventsub: str = URL_EVENTSUB,
                  ritmo: LimitadorRitmo | None = None, vistos: RegistroVistos | None = None,
-                 enviados: RegistroEnviados | None = None, espera_salida_ms: int = 20_000):
+                 enviados: RegistroEnviados | None = None, espera_salida_ms: int = 20_000,
+                 entrega_intentos: int = 4, entrega_espera_s: float = 0.5,
+                 dormir: Callable[[float], None] = time.sleep):
         self.cliente, self.helix, self.dueno = cliente, helix, dueno
         self.transporte = transporte or TransporteWebsockets()
         self.url_eventsub = url_eventsub
@@ -345,39 +399,83 @@ class AdaptadorTwitch:
         self.vistos = vistos or RegistroVistos()
         self.enviados = enviados
         self.espera_salida_ms = espera_salida_ms
+        self.entrega_intentos, self.entrega_espera_s, self.dormir = entrega_intentos, entrega_espera_s, dormir
         self.sesion = SesionEventSub(helix, self._entregar, self.vistos)
         self.parar = threading.Event()
 
     # entrada ──────────────────────────────────────────────────────
 
     def _entregar(self, evento: dict) -> None:
-        self.cliente.evento(evento)
+        """Entrega el evento al Núcleo reintentando aquí mismo, con espera creciente y acotada.
+
+        EventSub por WebSocket NO reentrega a una sesión nueva lo que no se
+        entregó: soltar el socket ante un tropiezo del Núcleo perdería el
+        mensaje. La entrega es idempotente (el Núcleo deduplica por
+        `mensaje_id`), así que reintentar no duplica.
+        """
+        espera = self.entrega_espera_s
+        for intento in range(1, self.entrega_intentos + 1):
+            try:
+                self.cliente.evento(evento)
+                return
+            except ErrorRed:
+                if intento >= self.entrega_intentos:
+                    raise
+                log.warning("el Núcleo no recibió el evento %s (intento %d de %d); reintento en %.1f s",
+                            evento.get("mensaje_id"), intento, self.entrega_intentos, espera)
+                self.dormir(espera)
+                espera *= 2
 
     def bucle_entrada(self, max_mensajes: int | None = None) -> int:
-        """Conecta, procesa mensajes y reconecta cuando Twitch lo pide. Regresa los mensajes procesados."""
-        procesados, url = 0, self.url_eventsub
-        while not self.parar.is_set():
-            conexion = self.transporte.conectar(url)
-            url = self.url_eventsub
-            try:
+        """Conecta, procesa mensajes y reconecta cuando Twitch lo pide. Regresa los mensajes procesados.
+
+        Solo la reconexión pedida por Twitch conserva las suscripciones (y la
+        conexión vieja se cierra tras el welcome de la nueva, como pide
+        EventSub); cualquier otra conexión es fresca y vuelve a suscribir.
+        """
+        procesados, url, es_reconexion = 0, self.url_eventsub, False
+        conexion: ConexionWS | None = None
+        vieja: ConexionWS | None = None   # la anterior en una reconexión pedida: vive hasta el welcome nuevo
+        try:
+            while not self.parar.is_set():
+                nueva = self.transporte.conectar(url)
+                self.sesion.al_conectar(es_reconexion)
+                if es_reconexion:
+                    vieja, conexion = conexion, nueva
+                else:
+                    if conexion is not None:
+                        conexion.cerrar()
+                    conexion = nueva
+                url, es_reconexion = self.url_eventsub, False
                 while not self.parar.is_set():
-                    crudo = conexion.recibir()
-                    if crudo is None:                       # silencio: keepalive vencido, se reconecta abajo
+                    try:
+                        crudo = conexion.recibir()
+                    except ConexionCerrada:
+                        break                       # socket muerto: reconexión fresca (y a suscribir)
+                    if crudo is None:               # silencio: keepalive vencido, se reconecta abajo
                         if self.sesion.keepalive_s is not None:
                             break
                         continue
                     resultado = self.sesion.procesar(crudo)
                     procesados += 1
+                    if resultado == "welcome":
+                        if self.sesion.keepalive_s is not None:
+                            conexion.espera_s = self.sesion.keepalive_s + MARGEN_KEEPALIVE_S
+                        if vieja is not None:
+                            vieja.cerrar()
+                            vieja = None
                     if resultado == "reconectar":
                         url = self.sesion.url_reconexion or self.url_eventsub
+                        es_reconexion = self.sesion.url_reconexion is not None
                         break
                     if max_mensajes is not None and procesados >= max_mensajes:
                         return procesados
-            finally:
+            return procesados
+        finally:
+            if conexion is not None:
                 conexion.cerrar()
-            if max_mensajes is not None and procesados >= max_mensajes:
-                return procesados
-        return procesados
+            if vieja is not None:
+                vieja.cerrar()
 
     # salida ───────────────────────────────────────────────────────
 
@@ -390,10 +488,25 @@ class AdaptadorTwitch:
         if self.enviados is not None and self.enviados.ya(mid):
             self.cliente.chat_enviado(mid, self.dueno)      # ya se publicó antes de una caída: no se repite
             return True
+        if self.enviados is not None and self.enviados.en_vuelo(mid):
+            # Ya se intentó publicar y la respuesta se perdió: el mensaje pudo salir.
+            # Republicarlo sería duplicarlo en el chat; se avisa enviado, como con el registro.
+            self.cliente.chat_enviado(mid, self.dueno)
+            return True
         self.ritmo.esperar()
+        if self.enviados is not None:
+            self.enviados.marcar_en_vuelo(mid)              # ANTES de Helix: si la respuesta se pierde, consta
         try:
             self.helix.mandar_chat(mensaje["texto"])
+        except ErrorIrreparable:
+            raise                                           # el servicio debe parar, no avisar fallido
+        except EnvioInseguro as e:
+            # Sin respuesta: pudo salir. Queda en vuelo y el siguiente tomar lo avisa enviado.
+            self.cliente.chat_fallido(mid, self.dueno, secretos.ocultar(str(e), self.helix.cred))
+            return True
         except ErrorTwitch as e:
+            if self.enviados is not None:
+                self.enviados.olvidar_en_vuelo(mid)         # Twitch lo rechazó con respuesta: no salió
             self.cliente.chat_fallido(mid, self.dueno, secretos.ocultar(str(e), self.helix.cred))
             return True
         if self.enviados is not None:
@@ -406,6 +519,9 @@ class AdaptadorTwitch:
         while not self.parar.is_set() and (max_pasos is None or pasos < max_pasos):
             try:
                 self.paso_salida()
+            except ErrorIrreparable:
+                self.parar.set()
+                raise                                       # sin vuelta atrás: que el servicio pare
             except Exception:                               # un fallo de red no tumba la salida; el lease decide
                 log.exception("falló un paso de salida; sigo")
                 self.parar.wait(1.0)

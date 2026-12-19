@@ -7,9 +7,12 @@ El token del Núcleo (cliente «ingesta») viene de `--token-archivo` o de
 `datos/secretos/twitch.yaml` (0600). Ninguno de los dos se imprime jamás.
 
 Si la entrada se cae (red, EventSub cerrado), reconecta con espera creciente:
-Twitch reentrega lo que se haya perdido y el registro de vistos (más la
+la entrega al Núcleo se reintenta en el adaptador con backoff acotado
+(EventSub no reentrega a una sesión nueva) y el registro de vistos (más la
 deduplicación del Núcleo) evita duplicados. Si las credenciales no están o
 Twitch las rechaza de plano, el servicio sale con el motivo, sin secretos.
+Un paro fatal (la API rechaza el token, o el par de tokens nuevo no se pudo
+guardar tras un refresco) sale con código distinto de 0.
 """
 from __future__ import annotations
 
@@ -70,6 +73,8 @@ def servir(*, datos: Path, api: str, slug: str, token_archivo: str | None = None
             except Exception:
                 log.warning("sin red para latir; sigo", exc_info=True)
 
+    motivo_fatal: list[str] = []
+
     def entrada() -> None:
         espera = 1.0
         while not adaptador.parar.is_set():
@@ -78,6 +83,12 @@ def servir(*, datos: Path, api: str, slug: str, token_archivo: str | None = None
                 espera = 1.0
             except (NoAutenticado, SinPermiso) as e:
                 log.error("la API rechazó el token de la ingesta (%s); paro", e)
+                motivo_fatal.append("la API rechazó el token de la ingesta")
+                adaptador.parar.set()
+                return
+            except secretos.ErrorIrreparable as e:
+                log.error("%s; paro", e)
+                motivo_fatal.append(str(e))
                 adaptador.parar.set()
                 return
             except Exception:
@@ -95,6 +106,9 @@ def servir(*, datos: Path, api: str, slug: str, token_archivo: str | None = None
             adaptador.bucle_salida(max_pasos=1)
     except KeyboardInterrupt:
         pass
+    except secretos.ErrorIrreparable as e:
+        log.error("%s; paro", e)
+        motivo_fatal.append(str(e))
     finally:
         adaptador.parar.set()
-    return 0
+    return 1 if motivo_fatal else 0

@@ -13,9 +13,10 @@ import pytest
 import yaml
 
 from vtshow.ingesta import secretos
-from vtshow.ingesta.cliente import ClienteLocal
-from vtshow.ingesta.twitch import (AdaptadorTwitch, Helix, LimitadorRitmo, RegistroEnviados,
-                                   RegistroVistos, SesionEventSub, evento_desde_notificacion)
+from vtshow.ingesta.cliente import ClienteLocal, ErrorRed
+from vtshow.ingesta.twitch import (AdaptadorTwitch, ConexionCerrada, Helix, LimitadorRitmo,
+                                   RegistroEnviados, RegistroVistos, SesionEventSub,
+                                   evento_desde_notificacion)
 from vtshow.nucleo import chat as chat_nucleo
 
 from conftest import en_vivo
@@ -170,6 +171,72 @@ def test_la_entrada_registra_sin_duplicar_tras_reconectar(p, tmp_path):
     verificar_entrada_sin_duplicados(p, tmp_path)
 
 
+def test_tras_el_silencio_de_keepalive_se_vuelve_a_suscribir(p, tmp_path):
+    """La reconexión que NO viene de session_reconnect abre una sesión nueva: las
+    suscripciones de la vieja no migran y el welcome tiene que volver a suscribir.
+    Sin esto, el chat se quedaba mudo sin error tras el primer corte."""
+    transporte = TransporteFalso([bienvenida()], [bienvenida("sesion-2")])
+    ad, falso = adaptador(p, tmp_path, transporte=transporte)
+    ad.bucle_entrada(max_mensajes=2)
+    assert len(falso.suscripciones) == 2
+    assert transporte.urls[1] == transporte.urls[0]     # la URL base, no una de reconexión
+
+
+class ConexionQueSeCierra:
+    def __init__(self, mensajes):
+        self.mensajes = list(mensajes)
+
+    def recibir(self):
+        if self.mensajes:
+            return self.mensajes.pop(0)
+        raise ConexionCerrada("cerrada de mentira")
+
+    def cerrar(self):
+        pass
+
+
+def test_si_el_socket_se_cierra_se_reconecta_en_fresco_y_se_resuscribe(p, tmp_path):
+    class TransporteQueSeCierra:
+        def __init__(self):
+            self.urls = []
+            self._n = 0
+
+        def conectar(self, url):
+            self.urls.append(url)
+            self._n += 1
+            return ConexionQueSeCierra([bienvenida(f"sesion-{self._n}")])
+
+    ad, falso = adaptador(p, tmp_path, transporte=TransporteQueSeCierra())
+    ad.bucle_entrada(max_mensajes=2)
+    assert len(falso.suscripciones) == 2
+
+
+def test_la_entrega_al_nucleo_se_reintenta_sin_soltar_el_socket(tmp_path):
+    """EventSub no reentrega a una sesión nueva: si el Núcleo tropieza un momento,
+    el adaptador reintenta la entrega con backoff en vez de tirar el WebSocket."""
+    class ClienteQueFallaDosVeces:
+        def __init__(self):
+            self.llamadas = 0
+            self.eventos = []
+
+        def evento(self, evento):
+            self.llamadas += 1
+            if self.llamadas < 3:
+                raise ErrorRed("la API no responde de mentira")
+            self.eventos.append(evento)
+            return {}
+
+    cliente = ClienteQueFallaDosVeces()
+    cred, ruta = credenciales(tmp_path)
+    falso = HelixFalso()
+    ad = AdaptadorTwitch(cliente, falso.helix(cred, ruta),
+                         transporte=TransporteFalso([bienvenida(), mensaje_chat("m-9", "sigo aquí")]),
+                         dormir=lambda s: None)
+    ad.bucle_entrada(max_mensajes=2)
+    assert cliente.llamadas == 3
+    assert [e["mensaje_id"] for e in cliente.eventos] == ["m-9"]
+
+
 def test_la_sesion_se_suscribe_al_chat_del_canal(tmp_path):
     falso = HelixFalso()
     cred, ruta = credenciales(tmp_path)
@@ -280,3 +347,64 @@ def test_el_registro_de_enviados_sobrevive_al_proceso(tmp_path):
     RegistroEnviados(ruta).marcar(7)
     assert RegistroEnviados(ruta).ya(7) is True
     assert RegistroEnviados(ruta).ya(8) is False
+
+
+def test_un_envio_sin_respuesta_no_se_republica(p, reloj, tmp_path):
+    """Helix acepta el mensaje pero la respuesta se pierde (timeout): al volver a
+    tomarlo, el adaptador lo avisa enviado SIN mandar un segundo POST a Twitch."""
+    mid = _encolar(p, reloj)
+    intentos = []
+
+    def manejar(request):
+        if request.url.path.endswith("/chat/messages"):
+            intentos.append(1)
+            raise httpx.ConnectTimeout("se perdió la respuesta", request=request)
+        return httpx.Response(404, json={})
+
+    cred, ruta = credenciales(tmp_path)
+    helix = Helix(cred, ruta, cliente=httpx.Client(transport=httpx.MockTransport(manejar)))
+    ad = AdaptadorTwitch(ClienteLocal(p), helix, transporte=TransporteFalso([]),
+                         enviados=RegistroEnviados(tmp_path / "enviados.json"))
+    assert ad.paso_salida() is True
+    reloj.avanzar(2000)                                       # la pausa mínima entre mensajes del Núcleo
+    assert ad.paso_salida() is True
+    assert len(intentos) == 1                                 # ni un POST más: pudo haber salido
+    fila = p.db.uno("SELECT estado FROM mensajes_chat WHERE id = ?", (mid,))
+    assert fila["estado"] == "enviado"
+
+
+def test_si_guardar_el_par_nuevo_falla_es_irreparable(tmp_path, monkeypatch):
+    """El refresh_token viejo ya no sirve cuando el nuevo no se pudo guardar:
+    eso es un paro del servicio, no un reintento más."""
+    cred, ruta = credenciales(tmp_path)
+    falso = HelixFalso()
+
+    def guardar_roto(ruta_, cred_):
+        raise OSError("disco lleno de mentira")
+
+    monkeypatch.setattr(secretos, "guardar", guardar_roto)
+    with pytest.raises(secretos.ErrorIrreparable):
+        secretos.refrescar(cred, ruta, cliente=falso.http)
+
+
+def test_la_salida_irreparable_detiene_el_bucle():
+    class ClienteStub:
+        def chat_tomar(self, dueno, red, espera_ms):
+            return {"id": 5, "texto": "hola"}
+
+        def chat_enviado(self, mid, dueno):
+            raise AssertionError("no debió avisar enviado")
+
+        def chat_fallido(self, mid, dueno, motivo):
+            raise AssertionError("un irreparable no se avisa como fallido")
+
+    class HelixStub:
+        cred = None
+
+        def mandar_chat(self, texto):
+            raise secretos.ErrorIrreparable("el par nuevo no se pudo guardar")
+
+    ad = AdaptadorTwitch(ClienteStub(), HelixStub(), transporte=TransporteFalso([]), enviados=None)
+    with pytest.raises(secretos.ErrorIrreparable):
+        ad.bucle_salida(max_pasos=1)
+    assert ad.parar.is_set()

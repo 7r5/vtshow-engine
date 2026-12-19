@@ -147,7 +147,10 @@ services:
   # ESCRITURA en un solo archivo: al refrescar el token OAuth, Twitch rota el
   # refresh_token y el adaptador guarda el par nuevo en ese mismo archivo.
   # El token del Núcleo va en el entorno (VTSHOW_TOKEN_INGESTA, de despliegue/.env).
-  # No abre la base y no publica puertos.
+  # No abre la base y no publica puertos. Y NO monta /datos entero: solo su propio
+  # subdirectorio (ingesta/, para el registro de enviados), así la base SQLite y los
+  # demás secretos quedan fuera de su alcance; sus credenciales van en el bind de
+  # un solo archivo de abajo.
   ingesta-twitch:
     profiles: ["ingesta"]
     image: vtshow-nucleo:2.0.0a1
@@ -159,7 +162,7 @@ services:
       VTSHOW_TOKEN_INGESTA: ${VTSHOW_TOKEN_INGESTA:-}
       TWITCH_SECRETOS_FILE: /run/secretos/twitch.yaml
     volumes:
-      - ${VTSHOW_DATOS_HOST}:/datos
+      - ${VTSHOW_DATOS_HOST}/ingesta:/datos
       - type: bind
         source: ${VTSHOW_DATOS_HOST}/secretos/twitch.yaml
         target: /run/secretos/twitch.yaml
