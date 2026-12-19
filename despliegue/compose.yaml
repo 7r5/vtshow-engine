@@ -48,7 +48,8 @@ services:
     cpus: 0.25
 
   # El puente del manager (Muse) por MCP: una capa delgada sobre la API con
-  # los mismos tokens. No publica puertos: solo el túnel llega a él.
+  # los mismos tokens. Publica su puerto solo en la interfaz que elija
+  # VTSHOW_MCP_BIND (por defecto 127.0.0.1) y siempre exige token.
   mcp:
     image: vtshow-nucleo:2.0.0a1
     restart: unless-stopped
