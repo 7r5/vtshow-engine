@@ -378,8 +378,12 @@ def escribir_perfil_chromium(c: Config) -> None:
 
 
 def esperar_destino(c: Config, dormir: Callable[[float], None] = time.sleep, ahora: Callable[[], float] = time.monotonic) -> None:
-    """Que el destino RTMP ya acepte conexiones: con `docker compose up`, MediaMTX y el pod arrancan a la vez."""
-    partes = urlsplit(c.destino)
+    """Que el destino RTMP ya acepte conexiones: con `docker compose up`, MediaMTX y el pod arrancan a la vez.
+
+    Se espera al destino que recibe FFmpeg (`destino_ffmpeg`): saliendo a Twitch es el relevo local, que ya
+    está escuchando para cuando esto corre (lo arranca el `antes` de FFmpeg, ver `construir_servicios`).
+    """
+    partes = urlsplit(c.destino_ffmpeg)
     puerto = partes.port or 1935
     limite = ahora() + c.espera_arranque_s
     while True:
@@ -418,6 +422,15 @@ def construir_servicios(c: Config, estado: EstadoPod) -> list[Servicio]:
         d.mkdir(parents=True, exist_ok=True)
         d.chmod(0o700)
     espera = c.espera_arranque_s
+    if c.en_twitch:
+        # El relevo local de la salida a Twitch: lo arranca el `antes` de FFmpeg (la última pieza), cuando
+        # todo lo demás ya está listo, y vive lo que vive el supervisor. Sin él, FFmpeg no tiene a quién
+        # publicar: su URL es la del relevo, con el marcador en el lugar de la clave.
+        from . import twitch
+        rele = twitch.crear_rele(c)
+        antes_ffmpeg = lambda: (rele.iniciar(), esperar_destino(c))
+    else:
+        antes_ffmpeg = lambda: esperar_destino(c)
     servicios = [
         Servicio("xvfb", cmd.argv_xvfb(c), listo=lambda: xvfb_listo(c), espera_s=espera, log=logs / "xvfb.log"),
         Servicio("pulseaudio", cmd.argv_pulseaudio(c), entorno=pulse,
@@ -431,7 +444,7 @@ def construir_servicios(c: Config, estado: EstadoPod) -> list[Servicio]:
         Servicio("ffmpeg", cmd.argv_ffmpeg(c), entorno=ambiente, listo=ffmpeg_listo(estado), espera_s=espera,
                  senal_de_cierre=signal.SIGINT, gracia_s=10.0, log=logs / "ffmpeg.log",
                  al_stdout=estado.linea_progreso, al_stderr=lambda l: (estado.linea_advertencia(l), _registrar(f"ffmpeg: {l.rstrip()}")),
-                 cierre_normal=(0, 255), antes=lambda: esperar_destino(c)),         # FFmpeg sale con 255 al recibir SIGINT: es su cierre normal
+                 cierre_normal=(0, 255), antes=antes_ffmpeg),         # FFmpeg sale con 255 al recibir SIGINT: es su cierre normal
     ]
     return servicios
 

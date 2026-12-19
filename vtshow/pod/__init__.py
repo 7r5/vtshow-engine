@@ -6,6 +6,7 @@ kiosco + FFmpeg, transmitiendo a un servidor RTMP local (nunca a Twitch), y un m
     config      lo que se puede ajustar (VTSHOW_POD_*) y la regla de que el destino sea local
     comandos    la línea exacta de cada programa (Xvfb, PulseAudio, Chromium, FFmpeg)
     arranque    el supervisor: arranca en orden, comprueba cada pieza y, si una cae, cae todo
+    twitch      la salida a Twitch (hito 7): clave desde los secretos, autorización del manager y el relevo local
     medir       el medidor de las 2 h: CPU, memoria, fotogramas, sondas, capturas, desfase
     desfase     cuánto se adelanta o atrasa el audio respecto al video, medido en el stream
     criterio    los umbrales y el veredicto (aprobado / no aprobado / no concluyente)

@@ -2,7 +2,9 @@
 
 El destino de la transmisión tiene que ser local. Es la regla del hito: «MediaMTX como destino RTMP local
 (nunca Twitch)». Una URL pública se rechaza al arrancar, antes de abrir nada, salvo que alguien lo pida
-a propósito con `VTSHOW_POD_PERMITIR_REMOTO=1` (hito 7, con la clave en los secretos, no aquí).
+a propósito con `VTSHOW_POD_PERMITIR_REMOTO=1` — y aun así, salir (hito 7) exige que el destino sea un
+servidor de ingesta de Twitch sin la clave, que la clave esté en su archivo de secretos y que el manager
+haya autorizado el turno: lo valida `vtshow/pod/twitch.py`, no esto.
 """
 from __future__ import annotations
 
@@ -67,6 +69,9 @@ class Config:
     sumidero: str = "escena"               # el sumidero virtual de PulseAudio; su monitor es lo que se graba
     destino: str = "rtmp://mediamtx:1935/escena"
     permitir_remoto: bool = False
+    clave_archivo: str = ""                # la clave de Twitch, en un archivo de secretos (nunca en el destino ni en el entorno)
+    autorizacion_archivo: str = ""         # el JSON de la autorización del manager (autorizar_autonomia), también en los secretos
+    rele_puerto: int = 1936                # el relevo local al que transmite FFmpeg cuando el destino es Twitch (ver twitch.py)
     escena_url: str = "http://127.0.0.1:8780/"
     escena_puerto: int = 8780
     escena_dir: str = ""                   # vacío: la página mínima del paquete
@@ -96,6 +101,28 @@ class Config:
                 "destino_no_local",
                 "el hito 2 transmite solo a un servidor RTMP local (rtmp://mediamtx:1935/escena), nunca a Twitch. "
                 f"«{_sin_clave(self.destino)}» no es local")
+        if not 1024 <= self.rele_puerto <= 65535:
+            raise ConfigPodInvalida("config_pod", f"el puerto del relevo va de 1024 a 65535, no {self.rele_puerto}")
+        if self.en_twitch:                   # remoto y permitido a propósito: tiene que ser Twitch, con todo lo suyo
+            from . import twitch
+            twitch.validar_salida(self)
+
+    @property
+    def en_twitch(self) -> bool:
+        """El destino no es el MediaMTX local: es la salida a Twitch del hito 7 (si la configuración es válida)."""
+        return not es_destino_local(self.destino)
+
+    @property
+    def destino_ffmpeg(self) -> str:
+        """La URL que recibe FFmpeg: el destino tal cual, o la del relevo local cuando se sale a Twitch.
+
+        La del relevo lleva un marcador donde iría la clave, para que la clave no salga en la línea de
+        comandos de FFmpeg (se ve con `ps`): ver `vtshow/pod/twitch.py`.
+        """
+        if not self.en_twitch:
+            return self.destino
+        from . import twitch
+        return twitch.url_para_ffmpeg(self)
 
     @property
     def fotogramas_por_clave(self) -> int:
@@ -132,6 +159,9 @@ class Config:
             sumidero=texto("VTSHOW_POD_SUMIDERO", "sumidero"),
             destino=texto("VTSHOW_POD_DESTINO", "destino"),
             permitir_remoto=e.get("VTSHOW_POD_PERMITIR_REMOTO") == "1",
+            clave_archivo=e.get("VTSHOW_POD_CLAVE_ARCHIVO", ""),
+            autorizacion_archivo=e.get("VTSHOW_POD_AUTORIZACION_ARCHIVO", ""),
+            rele_puerto=_entero(e, "VTSHOW_POD_RELE_PUERTO", 1936, 1024, 65535),
             escena_url=texto("VTSHOW_POD_ESCENA_URL", "escena_url"),
             escena_puerto=_entero(e, "VTSHOW_POD_ESCENA_PUERTO", 8780, 1024, 65535),
             escena_dir=e.get("VTSHOW_POD_ESCENA_DIR", ""),
