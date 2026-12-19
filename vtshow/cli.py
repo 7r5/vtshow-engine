@@ -21,6 +21,7 @@
     vtshow escenas verificar --personaje <slug>
     vtshow escenas ir "<ESCENA>" [--url http://127.0.0.1:8773]        (cambia la escena del show que ya está sirviendo)
     vtshow memoria importar <MEMORIA-STREAMS.md> --personaje <slug> [--revisar]
+    vtshow comunidad importar <fans.json> --personaje <slug> [--revisar]
     vtshow cerebro --api http://nucleo:8770 --personaje <slug>
     vtshow cerebro llave [--proveedor meta]
     vtshow cerebro probar --personaje <slug> [--completo] [--perfil <nombre> | --todos]
@@ -542,6 +543,34 @@ def cmd_memoria_importar(args) -> int:
     return 0
 
 
+def cmd_comunidad_importar(args) -> int:
+    import hashlib
+    from .nucleo import importar_fans
+    archivo = Path(args.archivo)
+    if not archivo.is_file():
+        print(f"no existe {archivo}")
+        return 2
+    try:
+        crudo = archivo.read_bytes()
+        datos = json.loads(crudo.decode("utf-8-sig"))   # utf-8-sig: acepta el BOM de Windows
+        p = _nucleo(args).personaje(args.personaje)
+        r = importar_fans.importar(p, datos, fuente=archivo.name, guardar=not args.revisar)
+    except importar_fans.ErrorImportar as e:
+        # Su detalle es seguro por construcción: solo tipo de problema y posición.
+        print(f"✗ {e.codigo}: {e.detalle}")
+        return 2
+    except (ErrorVtshow, UnicodeDecodeError, json.JSONDecodeError, OSError) as e:
+        # Solo el tipo (y el código de dominio si lo hay): jamás contenido del archivo.
+        codigo = getattr(e, "codigo", None)
+        print(f"✗ no se pudo importar ({type(e).__name__}" + (f": {codigo})" if codigo else ")"))
+        return 2
+    print(("Revisión (no se guardó nada)" if args.revisar else "Importado") + f": {archivo.name} "
+          f"({hashlib.sha256(crudo).hexdigest()[:12]})")
+    print(json.dumps(r, indent=2, ensure_ascii=False))
+    print(f"  los datos viven en {p.db.ruta}, fuera del repo.")
+    return 0
+
+
 def cmd_cerebro(args) -> int:
     from .cerebro import servicio
     if args.sub == "llave":
@@ -690,6 +719,13 @@ def crear_parser() -> argparse.ArgumentParser:
     s.add_argument("--personaje", required=True)
     s.add_argument("--revisar", action="store_true", help="solo cuenta y revisa; no guarda nada")
     s.set_defaults(f=cmd_memoria_importar)
+
+    com = sub.add_parser("comunidad", help="comunidad del personaje (fans)").add_subparsers(dest="sub", required=True)
+    s = com.add_parser("importar", help="importa el archivo de comunidad del sistema actual (vive fuera del repo)")
+    s.add_argument("archivo")
+    s.add_argument("--personaje", required=True)
+    s.add_argument("--revisar", action="store_true", help="solo cuenta y valida; no guarda nada")
+    s.set_defaults(f=cmd_comunidad_importar)
 
     cer = sub.add_parser("cerebro", help="el Cerebro (OpenAI o Meta): servicio, key y prueba")
     cer.add_argument("sub", nargs="?", choices=["servir", "llave", "probar"], default="servir")
