@@ -572,7 +572,7 @@ Hito 3, la voz: ElevenLabs con caché, y una voz local para probar sin keys. Có
 | Caché sin sorpresas | `.wav` + `.json` con SHA-256 y largo; se escribe en archivo temporal y se renombra, el `.json` va al final; lo que no coincide se borra y se pide de nuevo; no guarda el texto; `podar()` borra primero lo que se rehace gratis | Un audio cortado en disco sonaría cortado al aire; en la caché hay nombres de fans |
 | Nada se corta | El proveedor se acepta solo si el audio dura al menos 30 ms por letra y no es silencio (si no, se reintenta); `ClienteVoz` exige que el SHA-256 y la duración que manda el servidor coincidan; `estado()` dice «terminado» hasta el último milisegundo; solo `detener()` interrumpe, y solo lo llama el Conductor al interrumpir una tarea | Regla del manager: ninguna frase ni canto se corta |
 | Una vez por clave | `VozReal.reproducir` no vuelve a empezar una clave que ya suena o ya sonó | Un Conductor que se reinicia pregunta primero (`estado`) y nunca repite una frase |
-| Si ElevenLabs falla | 3 intentos (0.5 s y 1.5 s de espera) para 429, 5xx y red caída; sin reintento para key rechazada o petición inválida. Si no se logra, la línea falla con su código (`voz_proveedor_caido`…) y el Conductor la reintenta o la falla con alarma. **No** se rellena con la voz local | Una voz robótica entre frases de Pixela es peor que reportar el fallo |
+| Si ElevenLabs falla | 3 intentos (0.5 s y 1.5 s de espera) para 429, 5xx y red caída; sin reintento para key rechazada o petición inválida. Si no se logra, la línea suena con la **voz local de respaldo** (decisión del manager, #23): el audio de respaldo se guarda con la clave de la voz local, nunca con la del proveedor (al volver, la línea se le pide a la voz real), el `Dicho` lo marca (`de_respaldo`), el estado cuenta caídas y líneas con respaldo, y el Núcleo levanta la alarma `voz_en_respaldo`. Si también cae la local, la línea falla con su código como antes | El manager decidió (2026-12-18) que el default ante una caída a media transmisión es el TTS local: mejor la voz chafa que el silencio |
 | Voz sonidera | `grave_eco` con los parámetros de `emociones.yaml` tal cual: remuestreo a 0.40 y vuelta a la duración original (tono grave a velocidad normal), eco de 0.08 y 0.03, ganancia 1.9 recortada a ±31000. Orden: tono, eco, ganancia | Es la voz aprobada el 2026-12-12; el orden y el recorte son los del reproductor de siempre |
 | Volver a la duración | Se alinea la onda de cada ventana con la anterior (WSOLA). El reproductor de siempre traslapaba ventanas sin alinear | Sin alinear, las ventanas se restan entre sí y el 0.40 se deshace (medido: 66 Hz en vez de 80 Hz) |
 | Cola del eco | El audio dura la frase más el último retardo de eco; no se recorta | Ninguna frase se corta, tampoco su eco |
@@ -589,8 +589,8 @@ Hito 3, la voz: ElevenLabs con caché, y una voz local para probar sin keys. Có
    250 y 500 ms (la cola de 0.5 s que midió el reproductor de siempre). Se cambian en `emociones.yaml` con
    `eco_retardos_ms` sin tocar código.
 2. **El filtro `robotico`** no tenía definición: es una modulación de 50 Hz mezclada al 60 %, inventada. Afinarla a oído.
-3. **Fallar antes que degradar.** Si ElevenLabs cae, la línea falla y no suena la voz local. Si el manager prefiere
-   que suene la local (mejor algo que nada), es un cambio de una línea en `api/voz.py`.
+3. ~~**Fallar antes que degradar.**~~ Resuelto por el manager (#23, 2026-12-18): si ElevenLabs cae a media
+   transmisión, el default es la voz local de respaldo (ver la fila «Si ElevenLabs falla»).
 4. **30 ms por letra** como piso de un audio completo (una voz normal dice unas 60). Si una voz muy rápida lo
    dispara, se baja en `proveedores.MS_MINIMOS_POR_LETRA`.
 5. **Voz local `es-419`** de `espeak-ng` para `es-MX`.

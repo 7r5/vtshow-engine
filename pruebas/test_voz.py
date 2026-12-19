@@ -541,3 +541,81 @@ def test_el_repo_no_trae_la_key_ni_el_id_de_la_voz():
     paquete = (RAIZ / "personajes" / "pixela" / "personaje.yaml").read_text(encoding="utf-8")
     assert "sk_" not in paquete and "api_key" not in paquete
     assert yaml.safe_load(paquete)["voz"]["secreto_voz_id"] == "elevenlabs_voz_id"
+
+
+# ── el respaldo cuando el proveedor cae (#23) ─────────────────────
+
+def _respaldo_local() -> VozDeTono:
+    respaldo = VozDeTono(nombre="local", de_pruebas=True, hz=120.0)
+    respaldo.huella = "doble-local:1"          # la local de verdad tiene su propia huella, distinta de la del proveedor
+    return respaldo
+
+
+def verificar_si_el_proveedor_cae_la_linea_suena_con_el_respaldo(tmp_path):
+    """La verificación que cuida la regla del #23: también la usa la mutación."""
+    caido = VozDeTono(fallas=99)
+    s = ServicioVoz(caido, tmp_path / "cache", respaldo=_respaldo_local())
+    dicho = s.audio("Hola a todos los que nos ven")
+    assert dicho.de_respaldo and dicho.proveedor == "local" and dicho.de_pruebas
+    assert dicho.audio.duracion_ms > 0 and dicho.audio.pico > 0, "la línea suena entera, no muda ni cortada"
+    assert s.caidas_del_proveedor == 1 and s.lineas_con_respaldo == 1
+
+
+def test_si_el_proveedor_cae_la_linea_suena_con_el_respaldo(tmp_path):
+    verificar_si_el_proveedor_cae_la_linea_suena_con_el_respaldo(tmp_path)
+
+
+def test_el_respaldo_tambien_cubre_las_lineas_con_filtro(tmp_path):
+    s = ServicioVoz(VozDeTono(fallas=99), tmp_path / "cache", respaldo=_respaldo_local())
+    dicho = s.audio("Hola a todos los que nos ven", "grave_eco", SONIDERA)
+    assert dicho.de_respaldo and dicho.filtro == "grave_eco" and dicho.audio.duracion_ms > 0
+
+
+def test_el_audio_de_respaldo_no_se_guarda_como_si_fuera_del_proveedor(tmp_path):
+    vuelve = VozDeTono(fallas=1)                       # cae una vez y después responde
+    s = ServicioVoz(vuelve, tmp_path / "cache", respaldo=_respaldo_local())
+    primera = s.audio("La misma línea de siempre")
+    assert primera.de_respaldo
+    segunda = s.audio("La misma línea de siempre")
+    assert not segunda.de_respaldo and not segunda.desde_cache and segunda.proveedor == "elevenlabs"
+    assert s.audio("La misma línea de siempre").desde_cache, "ya con el proveedor, sí entra en su caché"
+
+
+def test_una_segunda_linea_en_la_caida_reusa_el_respaldo_sin_resintetizar(tmp_path):
+    respaldo = _respaldo_local()
+    s = ServicioVoz(VozDeTono(fallas=99), tmp_path / "cache", respaldo=respaldo)
+    s.audio("Hola a todos")
+    otra = s.audio("Hola a todos")
+    assert otra.de_respaldo and otra.desde_cache and respaldo.textos == ["Hola a todos"]
+
+
+def test_sin_respaldo_la_linea_falla_como_siempre(tmp_path):
+    s = ServicioVoz(VozDeTono(fallas=99), tmp_path / "cache")
+    with pytest.raises(VozNoDisponible):
+        s.audio("Hola a todos")
+
+
+def test_si_tambien_cae_la_local_la_linea_falla(tmp_path):
+    s = ServicioVoz(VozDeTono(fallas=99), tmp_path / "cache",
+                    respaldo=VozDeTono(fallas=99, nombre="local", de_pruebas=True))
+    with pytest.raises(VozNoDisponible):
+        s.audio("Hola a todos")
+
+
+def test_el_estado_dice_las_caidas_y_el_respaldo(tmp_path):
+    s = ServicioVoz(VozDeTono(fallas=99), tmp_path / "cache", respaldo=_respaldo_local())
+    assert s.estado()["respaldo"] == "local" and s.estado()["caidas_del_proveedor"] == 0
+    s.audio("Hola a todos")
+    estado = s.estado()
+    assert estado["caidas_del_proveedor"] == 1 and estado["lineas_con_respaldo"] == 1
+
+
+def test_crear_servicio_con_la_voz_real_deja_la_local_de_respaldo(config, datos):
+    s = crear_servicio(config, {"elevenlabs_voz_id": VOZ_ID}, datos, "es-MX", "pixela",
+                       entorno={"ELEVENLABS_API_KEY": LLAVE, "VTSHOW_VOZ_LOCAL": "murmullo"})
+    assert not s.de_pruebas and s.respaldo is not None and s.respaldo.nombre == "local"
+
+
+def test_crear_servicio_con_la_voz_local_no_se_respalda_a_si_misma(config, datos):
+    s = crear_servicio(config, {}, datos, "es-MX", "pixela", entorno={"VTSHOW_VOZ_LOCAL": "murmullo"})
+    assert s.de_pruebas and s.respaldo is None

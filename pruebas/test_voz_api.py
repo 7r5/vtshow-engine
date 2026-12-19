@@ -206,3 +206,20 @@ def test_el_saludo_sonidero_de_punta_a_punta_por_la_api(api, p, reloj, tmp_path)
         assert not tramo.cortado and tramo.fin - tramo.inicio == tramo.dicho.duracion_ms
     assert anuncio.dicho.filtro is None
     assert [d.texto for d in m.voz.registro[1:]] == TRAMOS.split("\n\n")
+
+
+def test_si_el_proveedor_cae_suena_el_respaldo_y_queda_la_alarma(api):
+    cliente, t, app = api
+    respaldo = VozDeTono(nombre="local", de_pruebas=True, hz=120.0)
+    respaldo.huella = "doble-local:1"
+    app.state.voces["pixela"] = ServicioVoz(
+        VozDeTono(fallas=99), app.state.nucleo.datos / "voz" / "pixela", respaldo=respaldo)
+    r = pedir(cliente, t["conductor"])
+    assert r.status_code == 200, "la línea no se queda muda"
+    assert r.headers["x-vtshow-voz"] == "local" and r.headers["x-vtshow-de-pruebas"] == "1"
+    p = app.state.nucleo.personaje("pixela")
+    mensajes = [a["mensaje"] for a in p.salud.alarmas_abiertas()]
+    assert any("voz local de respaldo" in m for m in mensajes), mensajes
+    pedir(cliente, t["conductor"], texto="Otra línea distinta")
+    mensajes = [a["mensaje"] for a in p.salud.alarmas_abiertas()]
+    assert sum("voz local de respaldo" in m for m in mensajes) == 1, "la alarma no se duplica"
