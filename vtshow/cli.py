@@ -401,19 +401,30 @@ def cmd_cocina_revisar(args) -> int:
 
 
 def cmd_setup(args) -> int:
-    from .instalacion import arreglar, bloquea, revisar
-    datos = _datos(args)
-    lineas = revisar(datos, _personajes(args), cocina_config=Path(args.cocina_config) if args.cocina_config else None)
+    from .instalacion import arreglar, bloquea, entorno_efectivo, revisar
+    # La instalación del NAS se define en despliegue/.env (VTSHOW_DATOS_HOST,
+    # VTSHOW_PERSONAJES_HOST, los puertos): sin leerlo, setup revisaba ./datos y no veía la
+    # instalación real. El entorno de la terminal manda sobre el archivo, como en Compose.
+    entorno = entorno_efectivo(Path(args.env_file) if args.env_file else None)
+    datos = Path(args.datos) if args.datos else Path(entorno.get("VTSHOW_DATOS_HOST") or _datos(args))
+    cocina_config = Path(args.cocina_config) if args.cocina_config else None
+    lineas = revisar(datos, _personajes(args), entorno=entorno, cocina_config=cocina_config)
     if args.arreglar:
-        if args.si or input("¿Arreglo lo seguro (crear carpetas de datos y poner 0600 en los secretos)? [s/N] "
-                            ).strip().lower() in ("s", "sí", "si", "y"):
-            hechos = arreglar(datos, lineas)
+        if args.si:
+            confirmado = True
+        else:
+            try:
+                respuesta = input("¿Arreglo lo seguro (crear carpetas de datos y poner 0600 en los secretos)? [s/N] ")
+            except EOFError:
+                respuesta = ""   # sin terminal (un cron, un pipe): nadie confirmó, no se toca nada
+            confirmado = respuesta.strip().lower() in ("s", "sí", "si", "y")
+        if confirmado:
+            hechos = arreglar(datos)
             for h in hechos:
                 print(f"✓ {h}")
             if not hechos:
                 print("nada seguro que arreglar")
-            lineas = revisar(datos, _personajes(args),
-                              cocina_config=Path(args.cocina_config) if args.cocina_config else None)
+            lineas = revisar(datos, _personajes(args), entorno=entorno, cocina_config=cocina_config)
         else:
             print("sin arreglos (no confirmado)")
     marcas = {"bien": "✓ ", "mal": "✗ ", "aviso": "· "}
@@ -679,6 +690,9 @@ def crear_parser() -> argparse.ArgumentParser:
                    help="arregla solo lo seguro (crear carpetas de datos, permisos 0600), con confirmación")
     s.add_argument("--si", action="store_true", help="con --arreglar: no pedir confirmación")
     s.add_argument("--cocina-config", help="también revisa que exista esta configuración de la cocina (cocina-pc.yaml)")
+    s.add_argument("--env-file", default="despliegue/.env",
+                   help="el .env de Compose (por defecto despliegue/.env): de ahí salen VTSHOW_DATOS_HOST, "
+                        "VTSHOW_PERSONAJES_HOST y los puertos; el entorno de la terminal manda sobre él")
     s.set_defaults(f=cmd_setup)
 
     s = sub.add_parser("respaldar", help="respalda todas las bases")

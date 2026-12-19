@@ -25,6 +25,8 @@ import shutil
 import socket
 import stat
 import subprocess
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Callable, Mapping
 
@@ -33,8 +35,61 @@ import yaml
 # (estado, texto) — estado: "bien" | "mal" | "aviso"
 Linea = tuple[str, str]
 
-PUERTOS = (8770, 8781, 8772, 8773)   # Núcleo, MCP (en el host), avatar y escenas
+# Los únicos puertos que Compose publica en el host: el del Núcleo y el del MCP, y salen de
+# despliegue/.env. El avatar (8772) y las escenas (8773) viven dentro del pod y nunca se publican:
+# revisarlos aquí solo daría falsos ✗.
+PUERTOS_HOST = (("VTSHOW_PUERTO", 8770, "el Núcleo"), ("VTSHOW_MCP_PUERTO", 8781, "el MCP"))
+_ESPERADOS_POD = ("nucleo", "mcp", "respaldo")   # los servicios sin perfil de despliegue/compose.yaml
 _CANDIDATOS_CHROMIUM = ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable")
+
+
+def leer_env_file(ruta: Path) -> dict[str, str]:
+    """Un .env de Compose (CLAVE=valor, `#` comenta) como dict. Si no existe, vacío: el .env es
+    cosa del NAS y en la PC de la cocina no tiene por qué estar."""
+    valores: dict[str, str] = {}
+    try:
+        texto = Path(ruta).read_text(encoding="utf-8")
+    except OSError:
+        return valores
+    for linea in texto.splitlines():
+        linea = linea.strip()
+        if not linea or linea.startswith("#") or "=" not in linea:
+            continue
+        clave, _, valor = linea.partition("=")
+        valor = valor.strip()
+        if len(valor) >= 2 and valor[0] == valor[-1] and valor[0] in "\"'":
+            valor = valor[1:-1]
+        elif " #" in valor:
+            valor = valor.split(" #", 1)[0].rstrip()
+        valores[clave.strip()] = valor
+    return valores
+
+
+def entorno_efectivo(env_file: Path | None, entorno: Mapping[str, str] | None = None) -> dict[str, str]:
+    """El entorno que ve setup: el .env de Compose debajo y el entorno real encima (como hace
+    Compose: lo que la terminal ya trae manda sobre el archivo)."""
+    base = leer_env_file(env_file) if env_file is not None else {}
+    return {**base, **(os.environ if entorno is None else entorno)}
+
+
+def _puerto_de_entorno(entorno: Mapping[str, str], variable: str, defecto: int) -> int:
+    try:
+        return int((entorno.get(variable) or "").strip() or defecto)
+    except ValueError:
+        return defecto
+
+
+def _responde_vtshow(puerto: int) -> bool:
+    """¿Lo que escucha en ese puerto es el propio vtshow? Su salud responde en /v1/salud
+    (el Núcleo) o en /salud (el MCP)."""
+    for ruta in ("/v1/salud", "/salud"):
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{puerto}{ruta}", timeout=2) as resp:
+                if resp.status == 200:
+                    return True
+        except Exception:
+            continue
+    return False
 
 
 def _forma_de_key(ruta: Path) -> str | None:
@@ -67,23 +122,40 @@ def _version(exe: str) -> str | None:
 
 
 def _pod(docker: str | None) -> Linea | None:
-    """El pod, si Docker está y hay contenedores de vtshow que mirar. None = no se pudo revisar."""
+    """El pod, si Docker está y hay contenedores del proyecto que mirar. None = no se pudo revisar.
+
+    Con `-a` y el filtro por la etiqueta del proyecto: un contenedor que ya salió (el Núcleo que
+    revienta por un bind mount faltante, p. ej.) también se ve, y la lista se compara contra los
+    servicios esperados, para que la línea no diga «bien» con un servicio ausente."""
     if not docker:
         return None
     try:
-        sal = subprocess.run([docker, "ps", "--format", "{{.Names}}\t{{.Status}}"],
+        sal = subprocess.run([docker, "ps", "-a", "--filter", "label=com.docker.compose.project=vtshow-v2",
+                              "--format", "{{.Names}}\t{{.Status}}\t{{.Label \"com.docker.compose.service\"}}"],
                              capture_output=True, text=True, timeout=20)
     except (OSError, subprocess.SubprocessError):
         return None
     if sal.returncode != 0:
         return None
-    filas = [l for l in (sal.stdout or "").splitlines() if "vtshow" in l.lower()]
+    filas = []
+    for linea in (sal.stdout or "").splitlines():
+        partes = linea.split("\t")
+        if len(partes) >= 2:
+            filas.append((partes[0], partes[1], partes[2] if len(partes) > 2 else ""))
     if not filas:
         return None
-    malos = [l for l in filas if "unhealthy" in l or "restarting" in l.lower()]
-    if malos:
-        return ("mal", f"pod: {len(malos)} contenedor(es) de vtshow no están sanos ({malos[0].split(chr(9))[0]}); "
-                       "mira `vtshow pod salud`")
+    problemas = []
+    for nombre, estado, _servicio in filas:
+        if estado.startswith("Exited"):
+            problemas.append(f"{nombre} ya salió ({estado})")
+        elif "unhealthy" in estado.lower() or "restarting" in estado.lower():
+            problemas.append(f"{nombre} no está sano ({estado})")
+    presentes = {servicio for _, _, servicio in filas if servicio}
+    faltan = [s for s in _ESPERADOS_POD if s not in presentes]
+    if faltan:
+        problemas.append(f"falta(n) servicio(s): {', '.join(faltan)}")
+    if problemas:
+        return ("mal", "pod: " + "; ".join(problemas) + "; mira `vtshow pod salud`")
     return ("bien", f"pod: {len(filas)} contenedor(es) de vtshow en marcha y sin unhealthy")
 
 
@@ -92,6 +164,7 @@ def revisar(datos: Path, personajes: Path, entorno: Mapping[str, str] | None = N
             puerto_libre: Callable[[int], bool] = _puerto_libre,
             version: Callable[[str], str | None] = _version,
             sonda_pod: Callable[[str | None], Linea | None] = _pod,
+            sonda_http: Callable[[int], bool] = _responde_vtshow,
             cocina_config: Path | None = None) -> list[Linea]:
     """La lista completa de comprobaciones. `datos` y `personajes` son los ya resueltos por el CLI
     (VTSHOW_DATOS / VTSHOW_PERSONAJES); `entorno` es el entorno del proceso (para VTSHOW_PERSONAJES_HOST)."""
@@ -129,13 +202,26 @@ def revisar(datos: Path, personajes: Path, entorno: Mapping[str, str] | None = N
                          "crea uno con `vtshow token nuevo --cliente muse --personaje <slug>`"))
     else:
         try:
-            from .api.auth import Tokens
+            from .api.auth import ALCANCES_POR_CLIENTE, Tokens
             tokens = Tokens.desde_archivo(ruta_tokens)
             clientes = sorted({e.get("cliente", "?") for e in tokens.entradas})
             bien(bool(tokens.entradas),
                  f"tokens: {len(tokens.entradas)} guardado(s) (clientes: {', '.join(clientes)}); "
                  "solo se guardan sus huellas, nunca el token",
                  "tokens.yaml no trae ningún token: crea uno con `vtshow token nuevo`")
+            # Un token guarda los alcances con los que se creó: si hoy su cliente pide uno nuevo,
+            # el token viejo no lo gana solo (ver la nota en api/auth.py). Sin lista guardada, en
+            # cambio, auth le da los alcances de hoy: ese no es un token viejo.
+            for e in tokens.entradas:
+                esperados = ALCANCES_POR_CLIENTE.get(e.get("cliente", ""))
+                guardados = e.get("alcances") or []
+                if not esperados or not guardados:
+                    continue
+                faltan = sorted(esperados - set(guardados))
+                if faltan:
+                    r.append(("mal", f"token de {e.get('cliente')}: le falta(n) alcance(s) que hoy se piden "
+                                     f"({', '.join(faltan)}); un token no gana alcances nuevos solo: crea uno "
+                                     f"nuevo con `vtshow token nuevo --cliente {e.get('cliente')}`"))
         except Exception as e:
             r.append(("mal", f"tokens.yaml no se puede leer ({type(e).__name__}): vuelve a crearlo con "
                              "`vtshow token nuevo`"))
@@ -165,23 +251,29 @@ def revisar(datos: Path, personajes: Path, entorno: Mapping[str, str] | None = N
                              "crea uno con `vtshow personaje nuevo` o apunta la variable al repo del personaje"))
 
     # --- Keys del Cerebro y de la voz (solo existencia y forma) -----------------------
-    for proveedor, archivo, prefijo, forma in (("OpenAI", "openai.yaml", "sk-", "sk-..."),
-                                               ("Meta", "meta.yaml", "LLM_", "LLM_...")):
-        ruta = secretos / archivo
+    # La revisión de las keys del Cerebro es la misma carga que hace el Cerebro
+    # (cerebro/secretos.ruta_de_llave + cargar_llave): respeta OPENAI_API_KEY_FILE /
+    # META_API_KEY_FILE y acepta el archivo con la llave sola en una línea.
+    from .cerebro.secretos import SinLlave, cargar_llave, ruta_de_llave
+    for clave, proveedor, prefijo, forma in (("openai", "OpenAI", "sk-", "sk-..."),
+                                             ("meta", "Meta", "LLM_", "LLM_...")):
+        ruta = ruta_de_llave(datos, entorno, clave)
         if not ruta.is_file():
             continue
-        valor = _forma_de_key(ruta)
-        if valor is None:
-            r.append(("mal", f"key del Cerebro ({proveedor}): {archivo} no trae una api_key legible; "
+        try:
+            valor = cargar_llave(datos, entorno, clave).valor()
+        except SinLlave:
+            r.append(("mal", f"key del Cerebro ({proveedor}): {ruta.name} no trae una api_key legible; "
                              f"guárdala con `vtshow cerebro llave`"))
-        elif not valor.startswith(prefijo):
-            r.append(("mal", f"key del Cerebro ({proveedor}): la de {archivo} no empieza como una key de "
+            continue
+        if not valor.startswith(prefijo):
+            r.append(("mal", f"key del Cerebro ({proveedor}): la de {ruta.name} no empieza como una key de "
                              f"{proveedor} ({forma}); ¿es la de otro proveedor? Guárdala con "
                              f"`vtshow cerebro llave`"))
         else:
-            r.append(("bien", f"key del Cerebro ({proveedor}): presente en {archivo} y con la forma de "
+            r.append(("bien", f"key del Cerebro ({proveedor}): presente en {ruta.name} y con la forma de "
                               f"{proveedor} ({forma})"))
-    if not any((secretos / a).is_file() for a in ("openai.yaml", "meta.yaml")):
+    if not any(ruta_de_llave(datos, entorno, c).is_file() for c in ("openai", "meta")):
         r.append(("aviso", "sin key del Cerebro (ni openai.yaml ni meta.yaml): el Cerebro es opcional, pero "
                            "sin key no propone líneas; se guarda con `vtshow cerebro llave`"))
     ruta_voz = secretos / "elevenlabs.yaml"
@@ -218,10 +310,17 @@ def revisar(datos: Path, personajes: Path, entorno: Mapping[str, str] | None = N
     else:
         r.append(("aviso", "sin Docker en esta máquina: en la PC de la cocina no hace falta (la cocina es "
                            "Python sin contenedor); en el NAS sí: ahí corre todo con Compose"))
-    ocupados = [p for p in PUERTOS if not puerto_libre(p)]
-    bien(not ocupados, f"puertos libres: {', '.join(str(p) for p in PUERTOS)}",
-         f"puerto(s) ocupado(s): {', '.join(str(p) for p in ocupados)}; si es el propio vtshow ya en marcha, "
-         "bien; si es otro programa, ajusta VTSHOW_PUERTO / VTSHOW_MCP_PUERTO en despliegue/.env")
+    # Un puerto ocupado no es un ✗: si lo tiene el propio vtshow, la instalación está corriendo
+    # (es el caso normal en el NAS), y si lo tiene otro programa es un aviso, no un bloqueo.
+    for variable, defecto, nombre in PUERTOS_HOST:
+        puerto = _puerto_de_entorno(entorno, variable, defecto)
+        if puerto_libre(puerto):
+            r.append(("bien", f"puerto {puerto} ({nombre}): libre"))
+        elif sonda_http(puerto):
+            r.append(("bien", f"puerto {puerto} ({nombre}): lo tiene el propio vtshow, ya en marcha"))
+        else:
+            r.append(("aviso", f"puerto {puerto} ({nombre}): ocupado por otro programa; si vtshow no "
+                               f"arranca, ajusta {variable} en despliegue/.env"))
 
     # --- La cocina (solo si se pide) ----------------------------------------------------
     if cocina_config is not None:
@@ -238,9 +337,10 @@ def revisar(datos: Path, personajes: Path, entorno: Mapping[str, str] | None = N
     return r
 
 
-def arreglar(datos: Path, lineas: list[Linea]) -> list[str]:
-    """Lo único seguro: crear datos/ y datos/secretos/ y poner 0600 en cada secreto. Devuelve lo hecho.
-    Nunca crea la carpeta de VTSHOW_PERSONAJES_HOST ni toca el contenido de ningún archivo."""
+def arreglar(datos: Path) -> list[str]:
+    """Lo único seguro: crear datos/ y datos/secretos/ (esta última en 0700) y poner 0600 en cada
+    secreto. Devuelve lo hecho. Nunca crea la carpeta de VTSHOW_PERSONAJES_HOST ni toca el
+    contenido de ningún archivo."""
     hechos: list[str] = []
     secretos = datos / "secretos"
     for carpeta in (datos, secretos):
@@ -248,6 +348,9 @@ def arreglar(datos: Path, lineas: list[Linea]) -> list[str]:
             carpeta.mkdir(parents=True, exist_ok=True)
             hechos.append(f"creada la carpeta {carpeta}")
     if os.name == "posix" and secretos.is_dir():
+        if stat.S_IMODE(secretos.stat().st_mode) & 0o077:
+            secretos.chmod(0o700)
+            hechos.append("permisos 0700 en la carpeta de secretos")
         for p in sorted(secretos.iterdir()):
             if p.is_file() and stat.S_IMODE(p.stat().st_mode) & 0o077:
                 p.chmod(0o600)
