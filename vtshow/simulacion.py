@@ -137,6 +137,21 @@ class Simulacion:
 
     # ── preparación ───────────────────────────────────────────────
 
+    def filtro_sonidero(self) -> str | None:
+        """El filtro de voz del saludo sonidero, según el paquete del personaje: el nombre sale
+        del filtro que el paquete asocia a la emoción que la receta «sonidero» usa en sus tramos.
+        None si el personaje no define el sonidero (sin receta, o sin filtro para esa emoción):
+        en ese caso la simulación no lo agenda ni lo espera."""
+        receta = self.p.paquete.recetas.get("sonidero")
+        if receta is None:
+            return None
+        for paso in receta.todos_los_pasos():
+            if paso.voz:
+                f = self.p.paquete.biblia.filtro_de(paso.voz)
+                if f is not None and f.filtro:
+                    return f.filtro
+        return None
+
     def preparar(self) -> None:
         ahora = self.reloj.ahora()
         self.inicio = ahora + 12 * MINUTO
@@ -158,7 +173,8 @@ class Simulacion:
         for cuando, fallas in self.e.openai_fallas:
             self.reloj.en(self.inicio + cuando, lambda f=tuple(fallas): self.proveedor_falso.fallas.extend(f))
         self._programar_chat()
-        for i in range(self.e.saludos_sonidero):
+        saludos = self.e.saludos_sonidero if self.filtro_sonidero() else 0
+        for i in range(saludos):
             self.reloj.en(self.inicio + (20 + 25 * i) * MINUTO, lambda i=i: self._sonidero(i))
         for i, texto in enumerate(self.e.encargos_cierre):
             self.reloj.en(self.inicio + 5 * MINUTO + i, lambda t=texto, i=i: self._encargo(t, i))
@@ -374,10 +390,12 @@ class Simulacion:
         sin_audio = [d for d in dichas if d.dicho is None or d.dicho.duracion_ms <= 0]
         if sin_audio:
             problemas.append(f"{len(sin_audio)} frases sin audio")
-        sonideros = [d for d in dichas if d.filtro == "grave_eco"]
-        if len(sonideros) != len(self.TRAMOS_SONIDERO) * self.e.saludos_sonidero:
+        filtro_sonidero = self.filtro_sonidero()
+        esperados = len(self.TRAMOS_SONIDERO) * self.e.saludos_sonidero if filtro_sonidero else 0
+        sonideros = [d for d in dichas if filtro_sonidero and d.filtro == filtro_sonidero]
+        if len(sonideros) != esperados:
             problemas.append(f"hubo {len(sonideros)} tramos de sonidero con su voz; se esperaban "
-                             f"{len(self.TRAMOS_SONIDERO) * self.e.saludos_sonidero}")
+                             f"{esperados}")
         dichos_en_pasos = sum(1 for t in hechas if t["tipo"] != "cancion")
         if dichos_en_pasos and not dichas:
             problemas.append("se hicieron tareas habladas y la voz no dijo nada")
