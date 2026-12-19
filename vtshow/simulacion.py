@@ -325,7 +325,9 @@ class Simulacion:
             return
         t = self._trabajo
         if ahora >= self._fin_trabajo:
-            c = self.p.db.uno("SELECT titulo, fuente_url FROM canciones WHERE id = ?", (t["cancion_ref"],))
+            # La cocina es una para todo el Núcleo: el trabajo puede ser de otro personaje que corre en paralelo.
+            dueno = self.n.personaje(t["personaje_slug"]) if t.get("personaje_slug") else self.p
+            c = dueno.db.uno("SELECT titulo, fuente_url FROM canciones WHERE id = ?", (t["cancion_ref"],))
             if "inexistente" in c["titulo"].lower() and not c["fuente_url"]:
                 self.n.cocina_resultado(t["id"], "cocina-falsa", ok=False, no_encontrada=True)
             else:
@@ -589,3 +591,19 @@ class Simulacion:
         if sesion["estado"] != "terminada":
             problemas.append(f"la sesión terminó en «{sesion['estado']}»")
         return Reporte(sid, metricas, problemas)
+
+
+def correr_varias(simulaciones: list[Simulacion]) -> list[Reporte]:
+    """Varios personajes conviviendo en el mismo Núcleo: un show tras otro, cada uno con su Reporte.
+
+    Los personajes comparten Núcleo, anfitrión y cocina, pero NO pueden tener turnos traslapados:
+    el anfitrión admite un solo turno activo en la máquina (invariante `tr_turnos_sin_traslape_*`),
+    así que «en paralelo» es coexistencia en el mismo Núcleo — bases, tokens, memoria y gasto
+    separados —, no dos streams a la vez. Cada show corre con `correr()` en orden; el reloj falso
+    ya avanzó, así que el siguiente turno no choca con el anterior.
+    """
+    if not simulaciones:
+        return []
+    if any(s.n is not simulaciones[0].n for s in simulaciones):
+        raise ValueError("las simulaciones comparten el mismo Núcleo")
+    return [s.correr() for s in simulaciones]
