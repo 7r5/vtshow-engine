@@ -8,7 +8,7 @@ import yaml
 from vtshow.cli import main
 from vtshow.instalacion import arreglar, bloquea, revisar
 
-CANARIO = "sk-CANARIO-que-nunca-debe-salir-1234567890"
+CANARIO = "sk-prueba-CANARIO-nunca-debe-salir-1234567890"   # «sk-prueba-»: la marca que el escaneo de keys del repo reconoce como falsa
 
 
 def which_falso(nombre):
