@@ -41,6 +41,10 @@ class ErrorTwitch(RuntimeError):
     """Twitch (Helix o el OAuth) respondió mal. El mensaje nunca lleva secretos ni encabezados."""
 
 
+class ErrorIrreparable(ErrorTwitch):
+    """Sin vuelta atrás (el par de tokens nuevo no se pudo guardar): el servicio debe parar, no reintentar."""
+
+
 @dataclass
 class Credenciales:
     client_id: str
@@ -149,5 +153,12 @@ def refrescar(cred: Credenciales, ruta: Path, *, cliente: httpx.Client | None = 
     except (ValueError, KeyError, TypeError) as e:
         raise ErrorTwitch(ocultar(f"la respuesta del refresco de Twitch no trae los tokens ({type(e).__name__})",
                                   cred)) from None
-    guardar(ruta, nuevas)
+    try:
+        guardar(ruta, nuevas)
+    except OSError as e:
+        # El refresh_token viejo ya quedó invalidado por Twitch y el nuevo solo vive en
+        # memoria: si no se pudo guardar, seguir corriendo es perder las credenciales.
+        raise ErrorIrreparable(ocultar(
+            f"no pude guardar el token nuevo de Twitch ({type(e).__name__}); el de refresco "
+            "anterior ya no sirve y el nuevo se perdería: el servicio debe parar", cred)) from None
     return nuevas
