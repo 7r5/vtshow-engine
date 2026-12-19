@@ -55,9 +55,11 @@ services:
     depends_on: [nucleo]
     command: ["vtshow", "mcp", "--api", "http://nucleo:8770", "--puerto", "8771"]
     ports:
-      # Solo en el propio NAS: para que un cloudflared que ya tengas apunte aquí
-      # (http://127.0.0.1:8781 o la IP del NAS). 8771 es el del Cerebro del sistema actual.
-      - "127.0.0.1:${VTSHOW_MCP_PUERTO:-8781}:8771"
+      # La interfaz donde se publica la elige VTSHOW_MCP_BIND en .env: por defecto
+      # 127.0.0.1 (solo el propio NAS, para un cloudflared con la red del host).
+      # Si tu cloudflared llega por la IP del NAS, pon esa IP en VTSHOW_MCP_BIND.
+      # El MCP siempre exige token, con cualquier interfaz (ver docs/despliegue-nas.md).
+      - "${VTSHOW_MCP_BIND:-127.0.0.1}:${VTSHOW_MCP_PUERTO:-8781}:8771"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8771/salud', timeout=4).status == 200 else 1)"]
       interval: 30s
