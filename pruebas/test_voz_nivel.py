@@ -19,7 +19,7 @@ from vtshow.voz.proveedores import ElevenLabs
 from vtshow.voz.servicio import ServicioVoz
 
 from conftest import RAIZ
-from dobles_voz import LLAVE, VOZ_ID, elevenlabs_falso, onda
+from dobles_voz import LLAVE, VOZ_ID, elevenlabs_falso, mp3_de, onda
 from test_voz_mutaciones import detecta
 from test_voz_receta import voz_de_pixela
 
@@ -103,13 +103,16 @@ def test_un_mp3_se_mide_por_ffmpeg(tmp_path):
 def verificar_la_voz_limpia_sale_con_el_nivel_que_entrega_el_proveedor(carpeta):
     """«SIN pitch ni EQ encima. Nada de capas extra»: sin filtro, ni ganancia ni recorte ni nada."""
     for nivel in (0.05, 0.4):                      # una voz baja y una a todo volumen
-        entregado = onda(1500, nivel=nivel)
-        cliente, _ = elevenlabs_falso([entregado.muestras.astype("<i2").tobytes()])
+        entregado = onda(1500, nivel=nivel, frecuencia=44_100)
+        cliente, _ = elevenlabs_falso([mp3_de(entregado)])
         proveedor = ElevenLabs(LLAVE, VOZ_ID, "flash", "es-MX", cliente=cliente, ajustes=None)
         servicio = ServicioVoz(proveedor, Path(carpeta) / str(nivel), pronunciaciones=voz_de_pixela().pronunciaciones)
         dicho = servicio.audio("Hola, ya estamos en stream")
-        assert np.array_equal(dicho.audio.muestras, entregado.muestras), f"nivel {nivel}: la voz limpia cambió"
-        assert np.array_equal(servicio.audio("Hola, ya estamos en stream").audio.muestras, entregado.muestras), "de la caché también"
+        # El MP3 es con pérdida: el nivel se compara en dB (como en `test_un_mp3_se_mide_por_ffmpeg`),
+        # no muestra a muestra; lo que se cuida es que la capa de voz no agregue ganancia ni recorte.
+        assert medir(dicho.audio).voz_dbfs == pytest.approx(medir(entregado).voz_dbfs, abs=1.0), f"nivel {nivel}: la voz limpia cambió"
+        assert dicho.audio.pico == pytest.approx(entregado.pico, abs=entregado.pico * 0.08 + 200), f"nivel {nivel}: el pico cambió"
+        assert np.array_equal(servicio.audio("Hola, ya estamos en stream").audio.muestras, dicho.audio.muestras), "de la caché también"
 
 
 def test_la_voz_limpia_sale_con_el_nivel_que_entrega_el_proveedor():
@@ -118,8 +121,8 @@ def test_la_voz_limpia_sale_con_el_nivel_que_entrega_el_proveedor():
 
 def test_lo_que_se_oye_con_el_filtro_sonidero_es_la_ganancia_aprobada_sobre_ese_nivel(tmp_path):
     """La voz sonidera es la limpia con tono grave, eco y ×1.9: unos +5.6 dB, nunca un nivel propio."""
-    entregado = onda(2500, nivel=0.1)            # lejos del recorte para medir solo la ganancia
-    cliente, _ = elevenlabs_falso([entregado.muestras.astype("<i2").tobytes()])
+    entregado = onda(2500, nivel=0.1, frecuencia=44_100)            # lejos del recorte para medir solo la ganancia
+    cliente, _ = elevenlabs_falso([mp3_de(entregado)])
     servicio = ServicioVoz(ElevenLabs(LLAVE, VOZ_ID, "flash", "es-MX", cliente=cliente), tmp_path)
     limpia = medir(entregado)
     sonidera = medir(servicio.audio("Hola a todos", "grave_eco", {"tono": 0.40, "eco": [0.08, 0.03], "ganancia": 1.9}).audio)

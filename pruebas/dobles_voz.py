@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import json
+import subprocess
 
 import httpx
 import numpy as np
 
 from vtshow.errores import VozNoDisponible
-from vtshow.voz.audio import FRECUENCIA, Audio
+from vtshow.voz.audio import FRECUENCIA, FRECUENCIA_ELEVENLABS, Audio
 
 LLAVE = "sk_llave-secreta-de-prueba-0123456789"
 VOZ_ID = "voz-id-secreto-de-prueba"
@@ -50,9 +51,18 @@ class VozDeTono:
         return onda(self.ms_por_letra * sum(c.isalnum() for c in texto), self.hz)
 
 
+def mp3_de(audio: Audio) -> bytes:
+    """El audio como lo entrega ElevenLabs desde el #22: MP3 de 44.1 kHz a 128 kbps, codificado con ffmpeg."""
+    r = subprocess.run(["ffmpeg", "-v", "error", "-f", "wav", "-i", "pipe:0", "-codec:a", "libmp3lame",
+                        "-b:a", "128k", "-f", "mp3", "pipe:1"],
+                       input=audio.a_wav(), capture_output=True, timeout=30)
+    assert r.returncode == 0 and r.stdout, f"ffmpeg no codificó el MP3 del doble: {r.stderr[:200]}"
+    return r.stdout
+
+
 def elevenlabs_falso(respuestas=None, ms_por_letra: int = 65):
-    """Un ElevenLabs por HTTP. `respuestas`: lista de códigos HTTP, de audios (bytes) o de excepciones; lo que
-    sobre contesta bien. Regresa (cliente httpx, peticiones recibidas)."""
+    """Un ElevenLabs por HTTP. `respuestas`: lista de códigos HTTP, de audios (bytes MP3) o de excepciones; lo que
+    sobre contesta bien, con un MP3 de la onda de siempre a 44.1 kHz. Regresa (cliente httpx, peticiones)."""
     pendientes = list(respuestas or [])
     recibidas: list[httpx.Request] = []
 
@@ -64,10 +74,10 @@ def elevenlabs_falso(respuestas=None, ms_por_letra: int = 65):
                 raise r
             if isinstance(r, int):
                 return httpx.Response(r, json={"detail": {"status": "quota_exceeded"}})
-            return httpx.Response(200, content=r, headers={"content-type": "audio/pcm"})
+            return httpx.Response(200, content=r, headers={"content-type": "audio/mpeg"})
         texto = json.loads(peticion.content)["text"]
         letras = sum(c.isalnum() for c in texto)
-        return httpx.Response(200, content=onda(ms_por_letra * letras).muestras.astype("<i2").tobytes(),
-                              headers={"content-type": "audio/pcm"})
+        return httpx.Response(200, content=mp3_de(onda(ms_por_letra * letras, frecuencia=FRECUENCIA_ELEVENLABS)),
+                              headers={"content-type": "audio/mpeg"})
 
     return httpx.Client(transport=httpx.MockTransport(manejar)), recibidas
