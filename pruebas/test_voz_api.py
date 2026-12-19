@@ -223,3 +223,26 @@ def test_si_el_proveedor_cae_suena_el_respaldo_y_queda_la_alarma(api):
     pedir(cliente, t["conductor"], texto="Otra línea distinta")
     mensajes = [a["mensaje"] for a in p.salud.alarmas_abiertas()]
     assert sum("voz local de respaldo" in m for m in mensajes) == 1, "la alarma no se duplica"
+
+
+def test_cuando_el_proveedor_vuelve_la_alarma_de_respaldo_se_cierra(api):
+    cliente, t, app = api
+    respaldo = VozDeTono(nombre="local", de_pruebas=True, hz=120.0)
+    respaldo.huella = "doble-local:1"
+    s = ServicioVoz(VozDeTono(fallas=2), app.state.nucleo.datos / "voz" / "pixela", respaldo=respaldo)
+    app.state.voces["pixela"] = s
+    r = pedir(cliente, t["conductor"])
+    assert r.headers["x-vtshow-de-respaldo"] == "1"
+    p = app.state.nucleo.personaje("pixela")
+    assert any("voz local de respaldo" in a["mensaje"] for a in p.salud.alarmas_abiertas())
+    dicho = ClienteVoz("http://testserver", "pixela", t["conductor"], cliente).audio("Otra por el cliente")
+    assert dicho.de_respaldo, "el cliente remoto también sabe que sonó el respaldo"
+    r = pedir(cliente, t["conductor"], texto="Ya volvió la voz de verdad")
+    assert r.headers["x-vtshow-de-respaldo"] == "0" and r.headers["x-vtshow-voz"] == "elevenlabs"
+    assert not any("voz local de respaldo" in a["mensaje"] for a in p.salud.alarmas_abiertas()), \
+        "la alarma se resolvió al volver el proveedor"
+    s.sintetizador.fallas = 1
+    r = pedir(cliente, t["conductor"], texto="Se cayó otra vez")
+    assert r.headers["x-vtshow-de-respaldo"] == "1"
+    assert any("voz local de respaldo" in a["mensaje"] for a in p.salud.alarmas_abiertas()), \
+        "la clave quedó libre: la caída nueva vuelve a avisar"
