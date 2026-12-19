@@ -610,6 +610,50 @@ def test_el_estado_dice_las_caidas_y_el_respaldo(tmp_path):
     assert estado["caidas_del_proveedor"] == 1 and estado["lineas_con_respaldo"] == 1
 
 
+class ProveedorQueSeCuelga(VozDeTono):
+    """Falla tardando lo que tarda un ciclo de reintentos colgado: al fallar, avanza el reloj falso."""
+
+    def __init__(self, reloj, **kw):
+        super().__init__(**kw)
+        self.reloj_falso = reloj
+
+    def sintetizar(self, texto):
+        if self.fallas:
+            self.reloj_falso.avanzar(30_000)
+        return super().sintetizar(texto)
+
+
+def test_tras_una_caida_lenta_las_lineas_no_repagan_la_espera(tmp_path):
+    """El camino lento: el proveedor se cuelga (~92 s de reintentos) y el cliente se rinde a los 60.
+    Tras esa primera falla se abre la ventana: las líneas siguientes salen del respaldo sin llamar
+    al proveedor, y al vencer la ventana la siguiente lo sondea."""
+    reloj = RelojFalso()
+    proveedor = ProveedorQueSeCuelga(reloj, fallas=1)     # se cuelga una vez; después ya responde
+    s = ServicioVoz(proveedor, tmp_path / "cache", respaldo=_respaldo_local(), reloj=reloj)
+    assert s.audio("La primera línea").de_respaldo
+    assert s.estado()["respaldo_activo"]
+    segunda = s.audio("La segunda línea")
+    assert segunda.de_respaldo and proveedor.textos == ["La primera línea"], "ni se llamó al proveedor"
+    reloj.avanzar(121_000)                                 # vence la ventana: la siguiente línea sondea
+    tercera = s.audio("La tercera línea")
+    assert not tercera.de_respaldo and proveedor.textos[-1] == "La tercera línea"
+    assert not s.estado()["respaldo_activo"]
+
+
+def test_una_caida_rapida_no_abre_la_ventana(tmp_path):
+    vuelve = VozDeTono(fallas=1)                           # falla al instante y a la siguiente ya está
+    s = ServicioVoz(vuelve, tmp_path / "cache", respaldo=_respaldo_local())
+    assert s.audio("La misma línea").de_respaldo
+    assert not s.audio("La misma línea").de_respaldo       # sin ventana: se le pide al proveedor otra vez
+
+
+def test_crear_servicio_acepta_un_respaldo_pasado_por_quien_llama(config, datos):
+    respaldo = _respaldo_local()
+    s = crear_servicio(config, {"elevenlabs_voz_id": VOZ_ID}, datos, "es-MX", "pixela",
+                       entorno={"ELEVENLABS_API_KEY": LLAVE}, respaldo=respaldo)
+    assert s.respaldo is respaldo
+
+
 def test_crear_servicio_con_la_voz_real_deja_la_local_de_respaldo(config, datos):
     s = crear_servicio(config, {"elevenlabs_voz_id": VOZ_ID}, datos, "es-MX", "pixela",
                        entorno={"ELEVENLABS_API_KEY": LLAVE, "VTSHOW_VOZ_LOCAL": "murmullo"})

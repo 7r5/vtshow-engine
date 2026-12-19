@@ -11,6 +11,11 @@ Si el proveedor real cae a media transmisión, la línea no se queda muda: suena
 respaldo (decisión del manager, #23). El audio de respaldo nunca se guarda en la caché con la clave
 del proveedor: cuando el proveedor vuelve, la misma línea se pide de nuevo a la voz real. Cada
 respaldo queda contado en el estado y el `Dicho` lo dice (`de_respaldo`), para que el Núcleo avise.
+
+Y si la caída es de las lentas (el proveedor colgado que quema su ciclo de reintentos y tarda más
+que lo que el cliente espera), se abre una ventana de respaldo: durante ella las líneas ni siquiera
+llaman al proveedor, para no pagar esa espera línea tras línea; al vencer, la siguiente línea lo
+sondea. Las caídas rápidas no abren la ventana: el proveedor puede volver a la línea siguiente.
 """
 from __future__ import annotations
 
@@ -60,7 +65,8 @@ def _patron_de(escrito: str) -> re.Pattern:
 class ServicioVoz:
     def __init__(self, sintetizador: Sintetizador, carpeta_cache: Path | str, *,
                  pronunciaciones: dict[str, str] | None = None, motivo: str = "", reloj: Reloj | None = None,
-                 max_cache_bytes: int | None = None, respaldo: Sintetizador | None = None):
+                 max_cache_bytes: int | None = None, respaldo: Sintetizador | None = None,
+                 respaldo_ventana_ms: int = 120_000, respaldo_tras_falla_lenta_ms: int = 10_000):
         self.sintetizador = sintetizador
         # La voz local de respaldo solo tiene sentido si la principal no es ya la local.
         self.respaldo = respaldo if respaldo is not None and respaldo is not sintetizador else None
@@ -74,8 +80,37 @@ class ServicioVoz:
         self.aciertos = 0
         self.caidas_del_proveedor = 0
         self.lineas_con_respaldo = 0
+        # El interruptor del respaldo: tras una falla LENTA, hasta cuándo se sirve directo del
+        # respaldo sin llamar al proveedor. Las caídas rápidas no lo abren.
+        self.respaldo_ventana_ms = respaldo_ventana_ms
+        self.respaldo_tras_falla_lenta_ms = respaldo_tras_falla_lenta_ms
+        self._respaldo_hasta_ms: int | None = None
+        self._candado_respaldo = threading.Lock()
+        self._candado_contadores = threading.Lock()
         if max_cache_bytes:
             self.cache.podar(max_cache_bytes)
+
+    def _contar(self, nombre: str) -> None:
+        with self._candado_contadores:
+            setattr(self, nombre, getattr(self, nombre) + 1)
+
+    @property
+    def respaldo_es_murmullo(self) -> bool:
+        """El respaldo es el murmullo de pruebas (no se entiende lo que dice): pasa cuando no hay espeak-ng."""
+        return self.respaldo is not None and self.respaldo.huella.startswith("local:murmullo")
+
+    def _en_respaldo(self) -> bool:
+        """¿La ventana del interruptor sigue abierta? El proveedor no se reintenta hasta que venza."""
+        with self._candado_respaldo:
+            return self._respaldo_hasta_ms is not None and self.reloj.ahora() < self._respaldo_hasta_ms
+
+    def _abrir_respaldo(self) -> None:
+        with self._candado_respaldo:
+            self._respaldo_hasta_ms = self.reloj.ahora() + self.respaldo_ventana_ms
+
+    def _cerrar_respaldo(self) -> None:
+        with self._candado_respaldo:
+            self._respaldo_hasta_ms = None
 
     # ── lo que dice ───────────────────────────────────────────────
 
@@ -87,6 +122,8 @@ class ServicioVoz:
         return {"proveedor": self.sintetizador.nombre, "de_pruebas": self.de_pruebas, "motivo": self.motivo,
                 "llamadas_al_proveedor": self.llamadas_al_proveedor, "aciertos_de_cache": self.aciertos,
                 "respaldo": self.respaldo.nombre if self.respaldo else None,
+                "respaldo_activo": self._en_respaldo(),
+                "respaldo_murmullo": self.respaldo_es_murmullo,
                 "caidas_del_proveedor": self.caidas_del_proveedor,
                 "lineas_con_respaldo": self.lineas_con_respaldo,
                 "cache": self.cache.estadisticas()}
@@ -114,7 +151,7 @@ class ServicioVoz:
         with self._candado(k_fx):
             ya = self.cache.leer("fx", k_fx)
             if ya is not None:
-                self.aciertos += 1
+                self._contar("aciertos")
                 return Dicho(ya, self.sintetizador.nombre, self.de_pruebas, True, filtro, k_fx)
         limpio, desde_cache, quien, k_usada = self._limpio(k_limpio, hablado)
         de_respaldo = self.respaldo is not None and quien is self.respaldo
@@ -125,9 +162,16 @@ class ServicioVoz:
             with self._candado(k_fx):
                 ya = self.cache.leer("fx", k_fx)
                 if ya is not None:
-                    self.aciertos += 1
+                    self._contar("aciertos")
                     return Dicho(ya, quien.nombre, quien.de_pruebas, True, filtro, k_fx, de_respaldo=True)
         with self._candado(k_fx):
+            # Otra vez la caché dentro del candado final: dos peticiones idénticas a la vez no
+            # aplican el filtro dos veces; la segunda encuentra lo que la primera guardó.
+            ya = self.cache.leer("fx", k_fx)
+            if ya is not None:
+                self._contar("aciertos")
+                return Dicho(ya, quien.nombre, quien.de_pruebas, True, filtro, k_fx,
+                             de_respaldo=de_respaldo)
             final = filtros.aplicar(limpio, filtro, completos)
             self.cache.guardar("fx", k_fx, final, filtro=filtro, caracteres=len(hablado))
             return Dicho(final, quien.nombre, quien.de_pruebas, desde_cache, filtro, k_fx,
@@ -153,16 +197,25 @@ class ServicioVoz:
         with self._candado(k):
             ya = self.cache.leer("limpio", k)
             if ya is not None:
-                self.aciertos += 1
+                self._contar("aciertos")
                 return ya, True, self.sintetizador, k
+            if self.respaldo is not None and self._en_respaldo():
+                return self._con_respaldo(hablado)   # la ventana sigue: ni se llama al proveedor caído
+            antes = self.reloj.ahora()
             try:
                 audio = self.sintetizador.sintetizar(hablado)
             except VozNoDisponible:
                 if self.respaldo is None:
                     raise
-                self.caidas_del_proveedor += 1
+                self._contar("caidas_del_proveedor")
+                if self.reloj.ahora() - antes >= self.respaldo_tras_falla_lenta_ms:
+                    # La falla fue lenta (el proveedor colgado que quema sus reintentos): se abre
+                    # la ventana y las próximas líneas salen del respaldo sin pagar otra espera
+                    # que pasa del timeout del cliente. Al vencer, la siguiente línea sondea.
+                    self._abrir_respaldo()
                 return self._con_respaldo(hablado)
-            self.llamadas_al_proveedor += 1
+            self._cerrar_respaldo()
+            self._contar("llamadas_al_proveedor")
             self.cache.guardar("limpio", k, audio, proveedor=self.sintetizador.nombre, caracteres=len(hablado),
                                creado_en=self.reloj.ahora())
             return audio, False, self.sintetizador, k
@@ -172,9 +225,9 @@ class ServicioVoz:
         assert respaldo is not None
         k = _cache.clave(v=1, voz=respaldo.huella, texto=hablado)
         ya = self.cache.leer("limpio", k)
-        self.lineas_con_respaldo += 1
+        self._contar("lineas_con_respaldo")
         if ya is not None:
-            self.aciertos += 1
+            self._contar("aciertos")
             return ya, True, respaldo, k
         audio = respaldo.sintetizar(hablado)      # si también cae la local, la línea falla como siempre
         self.cache.guardar("limpio", k, audio, proveedor=respaldo.nombre, caracteres=len(hablado),
@@ -221,13 +274,20 @@ def elegir_sintetizador(config, secretos_personaje: dict, datos: Path, idioma: s
 def crear_servicio(config, secretos_personaje: dict, datos: Path, idioma: str, slug: str,
                    entorno: dict | None = None, **kw) -> ServicioVoz:
     sintetizador, motivo = elegir_sintetizador(config, secretos_personaje, datos, idioma, entorno)
-    respaldo = None
-    if not sintetizador.de_pruebas and "respaldo" not in kw:
+    respaldo = kw.pop("respaldo", None)
+    if respaldo is None and not sintetizador.de_pruebas:
         # Con la voz real, la local queda de respaldo (decisión del manager, #23): si el proveedor cae
-        # a media transmisión, las líneas suenan con ella en vez de quedarse mudas.
+        # a media transmisión, las líneas suenan con ella en vez de quedarse mudas. El respaldo tiene
+        # que ser voz que se entienda: se pide espeak expresamente (con «auto», crear_local caería
+        # en silencio al murmullo si no hay espeak); si no hay espeak, el murmullo queda, pero el
+        # servicio lo dice en su estado y la API levanta otra alarma cuando suena.
+        preferido = (entorno or os.environ).get("VTSHOW_VOZ_LOCAL", "auto")
         try:
-            respaldo = crear_local(idioma, (entorno or os.environ).get("VTSHOW_VOZ_LOCAL", "auto"))
+            respaldo = crear_local(idioma, "espeak" if preferido == "auto" else preferido)
         except VozNoDisponible:
-            respaldo = None
+            try:
+                respaldo = crear_local(idioma, "murmullo")
+            except VozNoDisponible:
+                respaldo = None
     return ServicioVoz(sintetizador, datos / "voz" / slug, pronunciaciones=config.pronunciaciones, motivo=motivo,
                        respaldo=respaldo, **kw)
