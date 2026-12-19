@@ -372,6 +372,34 @@ def test_si_el_conductor_agota_sus_reinicios_el_pod_cae_y_la_salud_lo_reporta(tm
     verificar_si_el_conductor_agota_sus_reinicios_el_pod_cae(tmp_path)
 
 
+MUERE_TRAS_VIVIR = "import sys, time; time.sleep(0.7); sys.exit(7)"
+
+
+def test_un_conductor_que_vivio_lo_suyo_no_agota_sus_reinicios(tmp_path):
+    """La cuenta de reinicios es contra el bucle de caídas, no contra el tiempo: un Conductor que
+    vivió más de `reinicio_tras_s` antes de caer recupera su presupuesto y el pod sigue, aunque
+    su tope sea de un solo reinicio."""
+    con = Servicio("conductor", py(MUERE_TRAS_VIVIR), reiniciable=True, max_reinicios=1,
+                   reinicio_tras_s=0.5, reinicio_espera_s=0.1, log=tmp_path / "con.log")
+    pod = pod_de(tmp_path, [con], vigilado="")
+    h, res = arrancar_en_hilo(pod)
+    try:
+        assert esperar(lambda: pod.fase == "transmitiendo")
+        inicios = set()
+
+        def dos_reposiciones():
+            inicios.add(con.inicio_epoch)
+            return len(inicios) >= 3 and pod.fase == "transmitiendo"
+
+        assert esperar(dos_reposiciones, 20), \
+            f"con tope 1 tenía que reponerse dos veces por haber vivido lo suyo: {len(inicios)} arranques, fase {pod.fase}"
+        pod.pedir_parar()
+        h.join(10)
+        assert res.get("codigo") == arranque.SALIDA_OK
+    finally:
+        parar_y_esperar(pod, h)
+
+
 def test_una_pieza_que_no_es_el_conductor_no_se_reinicia(tmp_path):
     """La excepción es solo del Conductor: una escena que cae sigue tirando el pod entero."""
     a = Servicio("escena", py(MUERE_SIEMPRE), log=tmp_path / "a.log")

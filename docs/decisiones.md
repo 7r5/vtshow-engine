@@ -682,9 +682,11 @@ primer stream.
    en `pod.json`; agotados, el pod cae y `salud` lo reporta. Por defecto viene **apagado**
    (`VTSHOW_POD_CONDUCTOR=0`): un pod de medición sin NAS no lo puede alimentar, y un Conductor hambriento
    no debe tumbar una medición.
-5. **Cantar se precarga y, en el pod, se espera más.** Al empezar el paso `cantar`, el Conductor manda
-   `precargar` (la página baja la mezcla y verifica su SHA-256 mientras suena la presentación): eso es lo
-   que quita el arranque en frío. La espera del arranque queda en la de escena (3 s) salvo que se pida
+5. **Cantar se precarga y, en el pod, se espera más.** Al tomar la tarea, el Conductor manda
+   `precargar` por cada paso `cantar` (la página baja la mezcla y verifica su SHA-256 mientras suena
+   la presentación): eso es lo que quita el arranque en frío. (Antes se mandaba al empezar el paso
+   `cantar` mismo, y así no adelantaba nada: la descarga era la misma espera, solo que contada como
+   parte del paso.) La espera del arranque queda en la de escena (3 s) salvo que se pida
    otra con `espera_canto_ms`; el servicio del pod la pone en 5 s (`--espera-canto-ms`), el valor con el
    que la prueba del avatar ya lo medía, porque su mezcla llega por la red y no de un disco local. El
    ajuste fino con la red real (pod ↔ NAS) se mide en #31.
