@@ -72,6 +72,10 @@ class Escena(Protocol):
 
     # Canto: la canción como interpretación (ver vtshow/nucleo/canto.py). La escena ejecuta el
     # plan contra el reloj del audio; el Conductor lo vigila con lo que la escena reporta.
+    def precargar(self, clave: str, plan: dict) -> None:
+        """Baja y verifica la canción ANTES de que toque cantarla: así `cantar` no arranca en frío
+        (la mezcla se descarga y se comprueba su SHA-256 mientras suena la presentación)."""
+
     def cantar(self, clave: str, plan: dict) -> None:
         """Empieza la canción del plan: mezcla al aire, boca, letra, expresiones y balanceo. La boca sigue la
         envolvente del plan (`boca`) con el cursor de la MISMA mezcla: no hay segunda reproducción que se desfase.

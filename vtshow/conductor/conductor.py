@@ -37,7 +37,7 @@ class _PasoPerdido(Exception):
 class Conductor:
     def __init__(self, nucleo: ClienteNucleo, voz: Voz, escena: Escena, avatar: Avatar, reloj: Reloj, *,
                  dueno: str = "conductor", escena_en_vivo: str = "EN_VIVO", latido_ms: int = 5 * SEGUNDO,
-                 sondeo_ms: int = 250, espera_escena_ms: int = 3 * SEGUNDO,
+                 sondeo_ms: int = 250, espera_escena_ms: int = 3 * SEGUNDO, espera_canto_ms: int | None = None,
                  falla: tuple[int, str] | None = None):
         self.nucleo = nucleo
         self.voz = voz
@@ -49,6 +49,12 @@ class Conductor:
         self.latido_ms = latido_ms
         self.sondeo_ms = sondeo_ms
         self.espera_escena_ms = espera_escena_ms
+        # El arranque de una canción no es un cambio de escena: la página baja la mezcla y verifica su
+        # SHA-256 antes de sonar. Por eso `cantar` se precarga en cuanto el paso empieza, y quien lo
+        # quiera puede esperar su arranque más que un cambio de escena (`espera_canto_ms`: el servicio
+        # del pod lo pone en 5 s, el valor con el que la prueba del avatar lo medía). Sin él, manda la
+        # espera de escena: la precarga es lo que quita el arranque en frío, no la espera más larga.
+        self.espera_canto_ms = espera_canto_ms
         self.falla = falla  # (n del paso, momento): 'antes' | 'empezado' | 'hecho'
         self._ultimo_latido = 0
 
@@ -204,9 +210,11 @@ class Conductor:
             return {"chat": "en_bandeja"}
         if tipo == "cantar":
             plan = params["plan"]
+            self.escena.precargar(clave, plan)     # que la mezcla ya esté bajada y verificada al cantar
             self.escena.cantar(clave, plan)
             if not self._esperar(tid, lambda: self.escena.canto_estado(clave).get("estado") in
-                                 ("reproduciendo", "terminado"), self.espera_escena_ms):
+                                 ("reproduciendo", "terminado"),
+                                 self.espera_canto_ms if self.espera_canto_ms is not None else self.espera_escena_ms):
                 # No arrancó: se limpia y se reintenta desde cero (aún no se oyó nada).
                 self.escena.detener_medio()
                 self.escena.canto_cerrar(None)
