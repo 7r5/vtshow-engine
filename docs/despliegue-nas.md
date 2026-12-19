@@ -121,7 +121,8 @@ No toca los hostnames que ya tienes.
   publica en ninguna otra interfaz.
 - Si el cloudflared llega **por la IP del NAS** (p. ej. corre en otro contenedor o en otra máquina): pon
   `VTSHOW_MCP_BIND=<IP del NAS>` y apunta el hostname a `http://<IP del NAS>:8781`. Sin esto, el MCP solo escucha
-  en 127.0.0.1 y el túnel no lo alcanza.
+  en 127.0.0.1 y el túnel no lo alcanza. Esa IP tiene que ser **fija o estar reservada en el DHCP**: si la IP del
+  NAS cambia, el contenedor `mcp` no arranca porque no puede hacer bind a la dirección anterior.
 
 Con cualquiera de las dos, **el MCP siempre exige token**: sin token responde 401 (es la prueba del paso 7). Publicarlo
 en la IP del NAS no lo deja abierto a la LAN sin más: quien llegue sin el token recibe 401 igual. Aun así, no uses
