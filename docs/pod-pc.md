@@ -216,10 +216,10 @@ vtshow conductor --api <URL del Núcleo> --personaje <slug> --token-archivo /run
   la tarea donde quedó. Cada reinicio se registra y se cuenta en el estado (`/run/vtshow/pod.json`). Si no se
   puede reponer, el pod cae como con cualquier pieza y `vtshow pod salud` lo reporta (nada de «healthy» sin
   Conductor). Su registro va en `/run/vtshow/logs/conductor.log`.
-- **Al cantar, primero precarga:** el Conductor manda `precargar` al empezar el paso `cantar` (la página baja
-  la mezcla y verifica su SHA-256 mientras suena la presentación) y espera el arranque de la canción hasta
-  5 s (`--espera-canto-ms`), no los 3 s de un cambio de escena: medido con la red real queda pendiente de
-  ajustar en la PC/NAS (#31).
+- **Al cantar, primero precarga:** el Conductor manda `precargar` al tomar la tarea, por cada paso
+  `cantar` (la página baja la mezcla y verifica su SHA-256 mientras suena la presentación) y espera el
+  arranque de la canción hasta 5 s (`--espera-canto-ms`), no los 3 s de un cambio de escena: medido con
+  la red real queda pendiente de ajustar en la PC/NAS (#31).
 - **Variables:** `VTSHOW_POD_CONDUCTOR` (0 por defecto: un pod de medición sin NAS no lo puede alimentar),
   `VTSHOW_API_URL`, `VTSHOW_VOZ_HOST` (la carpeta de los WAV de voz; por defecto `./voz-del-pod` junto al
   compose) y `VTSHOW_POD_CONDUCTOR_MAX_REINICIOS`.

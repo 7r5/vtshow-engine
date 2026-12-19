@@ -84,6 +84,31 @@ def test_el_reproductor_deja_el_wav_donde_la_pagina_lo_sirve_y_manda_hablar(tmp_
     assert avatar.ordenes[-1] == ("callar",)
 
 
+def test_el_reproductor_borra_el_wav_cuando_la_linea_termina(tmp_path):
+    avatar = AvatarDeMentira()
+    r = ReproductorPod(tmp_path / "audio", avatar)
+    dicho = Dicho(Audio.desde_wav(wav_silencio(500)), "mentira", True, False, None, "k")
+    r.iniciar("t1p1", dicho)
+    ref = avatar.ordenes[0][2]
+    archivo = tmp_path / "audio" / ref
+    assert archivo.is_file() and r.estado("t1p1") == "sonando" and archivo.is_file(), \
+        "mientras suena, el WAV sigue donde la página lo sirve"
+    avatar.estados["t1p1"] = "terminado"
+    assert r.estado("t1p1") == "terminado"
+    assert not archivo.exists() and "t1p1" not in r.refs, \
+        "terminada la línea, su WAV y su referencia se sueltan: ni la carpeta ni el dict crecen con el stream"
+
+
+def test_el_reproductor_limpia_los_tmp_que_dejo_un_corte(tmp_path):
+    carpeta = tmp_path / "audio" / "voz"
+    carpeta.mkdir(parents=True)
+    resto = carpeta / "0123456789abcdef.tmp"
+    resto.write_bytes(b"a medias")
+    r = ReproductorPod(tmp_path / "audio", AvatarDeMentira())
+    r.iniciar("t1p1", Dicho(Audio.desde_wav(wav_silencio(100)), "mentira", True, False, None, "k"))
+    assert not resto.exists(), "un corte a media escritura no deja «*.tmp» sueltos en el bind del host"
+
+
 # ── la configuración del pod con Conductor ──────────────────────────
 
 def cfg_conductor(tmp_path, **kw):
@@ -315,14 +340,140 @@ def test_punta_a_punta_con_un_nucleo_de_mentira(tmp_path):
     assert tarea["id"] == 1 and nucleo.terminadas == [1], "la receta entera se verificó y la tarea terminó"
     assert not nucleo.alarmas
     assert pagina.historial_escenas == ["CANTO", "EN VIVO"], "cambió a CANTO y regresó a EN VIVO"
-    assert pagina.ordenes_avatar.index("hablar") < pagina.ordenes_avatar.index("precargar") \
-        < pagina.ordenes_avatar.index("cantar"), "la presentación suena, la canción se precarga y luego canta"
+    assert pagina.ordenes_avatar.index("precargar") < pagina.ordenes_avatar.index("hablar") \
+        < pagina.ordenes_avatar.index("cantar"), \
+        "la canción se precarga al tomar la tarea, la presentación suena mientras baja y luego se canta"
     evidencia = nucleo.verificaciones[3]
     assert evidencia["canto"] == "terminado" and evidencia["lineas_mostradas"] == 2 \
         and evidencia["guia_al_aire"] is False and evidencia["expresion_final"] == "feliz"
     assert pagina.limpio and pagina.avatar == "feliz"
     ref = pagina.voz["ref"]
     archivo = tmp_path / "audio" / ref
-    assert archivo.is_file() and hashlib.sha256(archivo.read_bytes()).hexdigest() == pagina.voz["sha256"], \
-        "el WAV de la voz quedó en la carpeta que sirve la página, con el SHA-256 que se le mandó"
+    assert not archivo.exists(), \
+        "el WAV sonó desde la carpeta que sirve la página y, terminada la línea, el reproductor lo " \
+        "borró: la carpeta del pod no crece una entrada por línea (que quedó bien escrito y con su " \
+        "SHA-256 lo prueba la prueba del reproductor, con la línea aún sonando)"
     assert nucleo.verificaciones[1]["evento"] == "fin_audio", "la línea se esperó hasta que la página dijo que terminó"
+
+
+# ── los timeouts: cortos a las páginas locales, largo solo al Núcleo ──
+
+def test_las_paginas_locales_tienen_timeout_corto_y_el_nucleo_el_largo(tmp_path):
+    conductor = armar("http://nucleo.test", "pixela", "token-de-mentira", tmp_path / "audio",
+                      transporte=httpx.MockTransport(lambda request: httpx.Response(204)))
+    assert conductor.avatar.http.timeout.read == 2.0, "el avatar responde en milisegundos: 2 s, como su constructor"
+    assert conductor.escena.http.timeout.read == 2.0, "las escenas igual: una página colgada no bloquea un paso 30 s"
+    assert conductor.nucleo.http.timeout.read == 30.0, "los 30 s son del long-poll de `tomar` (espera 25 s)"
+
+
+# ── correr: una caída corta del Núcleo no mata al Conductor ────────
+
+def _conductor_con_nucleo_que_falla(tmp_path, fallos: int, llamadas: dict):
+    reloj = RelojFalso()
+    nucleo = NucleoDeMentira()
+    pagina = PaginaDeMentira(reloj)
+
+    def enrutar(request: httpx.Request) -> httpx.Response:
+        host = request.url.host
+        if host == "nucleo.test":
+            if request.url.path.endswith("/fila/tomar"):
+                llamadas["tomar"] = llamadas.get("tomar", 0) + 1
+                if llamadas["tomar"] <= fallos:
+                    raise httpx.ConnectError("el Núcleo está reiniciando", request=request)
+            return nucleo(request)
+        if host == "avatar.test":
+            return pagina.avatar_transporte(request)
+        return pagina.escenas_transporte(request)
+
+    return armar("http://nucleo.test", "pixela", "token-de-mentira", tmp_path / "audio",
+                 reloj=reloj, url_avatar="http://avatar.test", url_escenas="http://escena.test",
+                 transporte=httpx.MockTransport(enrutar)), nucleo
+
+
+def test_correr_aguanta_una_caida_corta_del_nucleo(tmp_path):
+    """El Núcleo que reinicia (o la red que parpadea) se espera dentro del proceso, con backoff:
+    quemar un reinicio del supervisor por cada parpadeo tumbaba el pod con tres seguidos."""
+    llamadas: dict = {}
+    conductor, nucleo = _conductor_con_nucleo_que_falla(tmp_path, fallos=2, llamadas=llamadas)
+    conductor.correr(seguir=lambda: llamadas.get("tomar", 0) < 3)
+    assert llamadas["tomar"] == 3 and nucleo.terminadas == [1], \
+        "tras dos caídas de transporte, el Conductor tomó la tarea y la llevó a término"
+
+
+def test_correr_no_reintenta_un_rechazo_del_nucleo(tmp_path):
+    """Un 4xx no se arregla esperando: sale de `correr` y lo decide el supervisor."""
+    from vtshow.errores import NoAutenticado
+    llamadas = {"tomar": 0}
+
+    def enrutar(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/fila/tomar"):
+            llamadas["tomar"] += 1
+            return httpx.Response(401, json={"codigo": "token_invalido", "detalle": "no"})
+        return httpx.Response(404, json={"codigo": "no_esta", "detalle": request.url.path})
+
+    conductor = armar("http://nucleo.test", "pixela", "token-de-mentira", tmp_path / "audio",
+                      reloj=RelojFalso(), url_avatar="http://avatar.test", url_escenas="http://escena.test",
+                      transporte=httpx.MockTransport(enrutar))
+    with pytest.raises(NoAutenticado):
+        conductor.correr()
+    assert llamadas["tomar"] == 1, "sin reintentos ciegos ante un rechazo"
+
+
+# ── servir: corre de verdad, para con la señal y no filtra el token ──
+
+def test_el_filtro_de_registro_tapa_el_token():
+    import logging
+    from vtshow.conductor.servicio import _FiltroToken
+    registro = logging.LogRecord("prueba", logging.INFO, __file__, 1,
+                                 "el header decía token-secreto-de-prueba", (), None)
+    assert _FiltroToken("token-secreto-de-prueba").filter(registro)
+    assert "token-secreto-de-prueba" not in registro.getMessage() and "•••" in registro.getMessage()
+
+
+def test_servir_corre_y_para_con_sigterm_sin_filtrar_el_token(tmp_path, capsys):
+    import os
+    import signal
+    import threading
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from vtshow.conductor.servicio import servir
+
+    tomas = {"n": 0}
+
+    class Manejador(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            if self.path.endswith("/fila/tomar"):
+                tomas["n"] += 1
+                self.send_response(204)
+            else:
+                self.send_response(404)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    servidor_http = ThreadingHTTPServer(("127.0.0.1", 0), Manejador)
+    threading.Thread(target=servidor_http.serve_forever, daemon=True).start()
+    archivo_token = tmp_path / "token"
+    archivo_token.write_text("token-secreto-de-prueba")
+    previo_term = signal.getsignal(signal.SIGTERM)
+    previo_int = signal.getsignal(signal.SIGINT)
+
+    def parar():
+        time.sleep(0.5)
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    threading.Thread(target=parar, daemon=True).start()
+    try:
+        codigo = servir(api=f"http://127.0.0.1:{servidor_http.server_address[1]}", slug="pixela",
+                        carpeta_audio=tmp_path / "audio", token_archivo=str(archivo_token),
+                        url_avatar="http://127.0.0.1:1", url_escenas="http://127.0.0.1:1")
+    finally:
+        signal.signal(signal.SIGTERM, previo_term)
+        signal.signal(signal.SIGINT, previo_int)
+        servidor_http.shutdown()
+    assert codigo == 0 and tomas["n"] > 0, "sirvió contra un Núcleo real (sin tareas) y la señal lo paró limpio"
+    salida = capsys.readouterr()
+    assert "token-secreto-de-prueba" not in salida.out + salida.err, "el token no aparece en ningún registro"

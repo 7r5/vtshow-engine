@@ -95,6 +95,10 @@ class ReproductorPod:
         datos = dicho.a_wav()
         nombre = f"{hashlib.sha256(clave.encode()).hexdigest()[:16]}.wav"
         self.carpeta.mkdir(parents=True, exist_ok=True)
+        # Un corte a media escritura de la corrida anterior deja «*.tmp» sueltos: la carpeta es un
+        # bind del host y nadie más los limpia, así que se barren al iniciar cada línea.
+        for resto in self.carpeta.glob("*.tmp"):
+            resto.unlink(missing_ok=True)
         destino = self.carpeta / nombre
         tmp = destino.with_suffix(".tmp")
         tmp.write_bytes(datos)
@@ -104,7 +108,14 @@ class ReproductorPod:
         self.avatar.hablar(clave, ref, hashlib.sha256(datos).hexdigest())
 
     def estado(self, clave: str) -> str:
-        return self.avatar.voz_estado(clave)
+        estado = self.avatar.voz_estado(clave)
+        if estado == "terminado":
+            # La página ya acabó de sonar el WAV: se borra y se suelta su referencia. Sin esto la
+            # carpeta del bind y `self.refs` crecían una entrada por línea durante todo el stream.
+            ref = self.refs.pop(clave, None)
+            if ref:
+                (self.carpeta / Path(ref).name).unlink(missing_ok=True)
+        return estado
 
     def detener(self) -> None:
         self.avatar.callar()
@@ -118,16 +129,20 @@ def armar(api: str, slug: str, token: str, carpeta_audio: Path | str, *, reloj: 
     """El Conductor del pod, pieza por pieza. `transporte` es solo para las pruebas (un Núcleo de mentira)."""
     reloj = reloj or RelojReal()
 
-    def cliente(base_url: str | None) -> httpx.Client:
-        kw: dict = {"timeout": 30.0}
+    def cliente(base_url: str | None, tiempo_s: float = 30.0) -> httpx.Client:
+        kw: dict = {"timeout": tiempo_s}
         if base_url:
             kw["base_url"] = base_url
         if transporte is not None:
             kw["transport"] = transporte
         return httpx.Client(**kw)
 
-    avatar = AvatarWeb(url_avatar, cliente=cliente(url_avatar))
-    escena = EscenaWeb(url_escenas, avatar=avatar, cliente=cliente(url_escenas))
+    # Las páginas locales (avatar y escenas) responden en milisegundos: su timeout es el de su
+    # propio constructor (2 s). Darles el de 30 s del Núcleo dejaba a una página colgada
+    # bloqueando un paso medio minuto por intento; los 30 s son solo para el Núcleo, cuyo
+    # long-poll de `tomar` espera 25 s (y el lease de la fila es de 15 s).
+    avatar = AvatarWeb(url_avatar, cliente=cliente(url_avatar, 2.0))
+    escena = EscenaWeb(url_escenas, avatar=avatar, cliente=cliente(url_escenas, 2.0))
     voz = VozReal(ClienteVoz(api, slug, token, cliente=cliente(None)),
                   ReproductorPod(carpeta_audio, avatar), reloj)
     kw = {} if espera_canto_ms is None else {"espera_canto_ms": espera_canto_ms}

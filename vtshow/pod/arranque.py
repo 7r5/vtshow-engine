@@ -96,11 +96,14 @@ class Servicio:
                  log: Path | None = None, al_stdout: Callable[[str], None] | None = None,
                  al_stderr: Callable[[str], None] | None = None, cierre_normal: tuple[int, ...] = (0,),
                  reposo_s: float = 0.0, antes: Callable[[], None] | None = None,
-                 reiniciable: bool = False, max_reinicios: int = 3):
+                 reiniciable: bool = False, max_reinicios: int = 3,
+                 reinicio_espera_s: float = 2.0, reinicio_tras_s: float = 300.0):
         self.nombre = nombre
         self.reiniciable = reiniciable      # si cae, el supervisor la repone (solo el Conductor: ver el docstring)
         self.max_reinicios = max_reinicios
         self.reinicios = 0
+        self.reinicio_espera_s = reinicio_espera_s   # espera base entre reposiciones: se duplica en cada una
+        self.reinicio_tras_s = reinicio_tras_s       # si la pieza vivió al menos esto, su cuenta de reinicios se perdona
         self.antes = antes                  # corre antes de lanzar el programa (si levanta ErrorArranque, el pod no arranca)
         self.argv = argv
         self.entorno = entorno or {}
@@ -121,6 +124,14 @@ class Servicio:
 
     # arranque
     def iniciar(self) -> None:
+        # Una reposición no hereda lo del proceso anterior: su grupo se mata entero (como en
+        # `detener`, que no queden hijos sueltos) y su archivo de registro se cierra antes de
+        # abrir el nuevo — sin esto cada reinicio fugaba un descriptor y dejaba el grupo viejo.
+        if self.proc is not None:
+            self._senal(signal.SIGKILL)
+        if self._archivo:
+            self._archivo.close()
+            self._archivo = None
         env = {**os.environ, **self.entorno}
         if self.log:
             self.log.parent.mkdir(parents=True, exist_ok=True)
@@ -279,11 +290,25 @@ class Pod:
         reinicios; cualquier otra pieza muerta, o un Conductor que ya agotó sus reinicios o que no vuelve a
         quedar listo, regresa False y el pod cae con la causa de `_caida`."""
         muertos = [s for s in self.servicios if not s.vivo()]
+        for s in muertos:
+            # Una pieza que vivió lo suyo antes de caer no quema su presupuesto: cuatro caídas
+            # aisladas a lo largo del stream no son un bucle de caídas. Su cuenta vuelve a cero.
+            if (s.reiniciable and s.reinicios and s.inicio_epoch
+                    and self.reloj() - s.inicio_epoch >= s.reinicio_tras_s):
+                _registrar(f"{s.nombre} llevaba {self.reloj() - s.inicio_epoch:.0f} s arriba: "
+                           "su cuenta de reinicios vuelve a cero")
+                s.reinicios = 0
         if not muertos or any(not s.reiniciable or s.reinicios >= s.max_reinicios for s in muertos):
             return False
         for s in muertos:
             s.reinicios += 1
             _registrar(f"{s.nombre} cayó: reinicio {s.reinicios} de {s.max_reinicios}")
+            # Y entre reposiciones se espera, duplicando: reponer en caliente a un Conductor que
+            # cae al instante era un bucle de procesos; la espera la pone el `dormir` del pod.
+            espera = min(s.reinicio_espera_s * 2 ** (s.reinicios - 1), 60.0)
+            if espera > 0:
+                _registrar(f"{s.nombre}: se repone en {espera:g} s")
+                self.dormir(espera)
             try:
                 if s.antes:
                     s.antes()
