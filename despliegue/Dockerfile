@@ -10,6 +10,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     VTSHOW_PERSONAJES=/app/personajes
 
 RUN useradd --create-home --uid 1000 vtshow
+# ffmpeg: la voz de ElevenLabs llega en MP3 (`mp3_44100_128`, #22) y el Núcleo lo decodifica a PCM.
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 
 COPY pyproject.toml ./
