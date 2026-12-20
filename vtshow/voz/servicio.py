@@ -21,7 +21,7 @@ from ..errores import Rechazado
 from ..reloj import Reloj, RelojReal
 from . import cache as _cache
 from . import filtros
-from .audio import Audio
+from .audio import Audio, hay_ffmpeg
 from .cache import CacheVoz
 from .proveedores import MAX_TEXTO, ElevenLabs, Sintetizador, crear_local, letras
 
@@ -75,6 +75,7 @@ class ServicioVoz:
 
     def estado(self) -> dict:
         return {"proveedor": self.sintetizador.nombre, "de_pruebas": self.de_pruebas, "motivo": self.motivo,
+                "ffmpeg": hay_ffmpeg(),
                 "llamadas_al_proveedor": self.llamadas_al_proveedor, "aciertos_de_cache": self.aciertos,
                 "cache": self.cache.estadisticas()}
 
@@ -161,6 +162,9 @@ def elegir_sintetizador(config, secretos_personaje: dict, datos: Path, idioma: s
     if faltan:
         return (crear_local(idioma, entorno.get("VTSHOW_VOZ_LOCAL", "auto")),
                 f"voz de pruebas: falta {' y '.join(faltan)} en los secretos")
+    if not hay_ffmpeg():
+        return (crear_local(idioma, entorno.get("VTSHOW_VOZ_LOCAL", "auto")),
+                "voz de pruebas: falta ffmpeg para decodificar el MP3 de ElevenLabs")
     ajustes = None
     if config.ajustes:
         a = config.ajustes
