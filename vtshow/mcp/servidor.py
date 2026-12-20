@@ -139,6 +139,9 @@ HERRAMIENTAS: dict[str, Herramienta] = {h.nombre: h for h in [
     Herramienta("ver_gasto_llm", "observar",
                 "Cuánto lleva gastado el Cerebro en OpenAI hoy y en el mes, contra sus topes, y en qué se fue.",
                 "GET", "gasto", solo_lectura=True),
+    Herramienta("ver_autonomia", "observar",
+                "Si el personaje tiene una autorización de autonomía vigente ahora (la que exige el pod para salir a Twitch) y hasta cuándo.",
+                "GET", "autonomia", solo_lectura=True),
     Herramienta("reconocer_alarma", "observar", "Marca una alarma como vista por el manager.",
                 "POST", "alarmas/{alarma_id}/reconocer", en_ruta=("alarma_id",), idempotente=True),
 ]}
