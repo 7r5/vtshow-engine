@@ -137,20 +137,38 @@ class Simulacion:
 
     # ── preparación ───────────────────────────────────────────────
 
-    def filtro_sonidero(self) -> str | None:
-        """El filtro de voz del saludo sonidero, según el paquete del personaje: el nombre sale
-        del filtro que el paquete asocia a la emoción que la receta «sonidero» usa en sus tramos.
-        None si el personaje no define el sonidero (sin receta, o sin filtro para esa emoción):
-        en ese caso la simulación no lo agenda ni lo espera."""
+    def tiene_receta_sonidero(self) -> bool:
+        """El personaje define el saludo sonidero si su paquete trae la receta «sonidero»,
+        diga sus tramos con filtro o con voz normal."""
+        return "sonidero" in self.p.paquete.recetas
+
+    def _paso_tramo_sonidero(self):
+        """El paso que dice cada `{tramo}` en la receta «sonidero» (dentro de su «repetir»),
+        o None si la receta no existe o ningún paso dice los tramos."""
         receta = self.p.paquete.recetas.get("sonidero")
         if receta is None:
             return None
         for paso in receta.todos_los_pasos():
-            if paso.voz:
-                f = self.p.paquete.biblia.filtro_de(paso.voz)
-                if f is not None and f.filtro:
-                    return f.filtro
+            if paso.tipo in ("decir", "improvisar") and paso.argumento and "{tramo}" in paso.argumento:
+                return paso
         return None
+
+    def filtro_sonidero(self) -> str | None:
+        """El filtro de voz de los tramos del saludo sonidero, según el paquete del personaje:
+        el nombre sale del filtro que el paquete asocia a la emoción del paso `{tramo}`
+        específicamente (no del primer paso con filtro: el anuncio podría llevar otro).
+        None si no hay receta, si ese paso no lleva voz o si su emoción no tiene filtro:
+        en ese último caso los tramos se dicen con voz normal y se cuentan por su texto."""
+        paso = self._paso_tramo_sonidero()
+        if paso is None or not paso.voz:
+            return None
+        f = self.p.paquete.biblia.filtro_de(paso.voz)
+        return f.filtro if f is not None and f.filtro else None
+
+    def _sonidero_activo(self) -> bool:
+        """La simulación agenda y espera saludos sonidero siempre que exista la receta
+        (o algo fuerce su filtro, como la mutación del #99 en las pruebas)."""
+        return self.tiene_receta_sonidero() or self.filtro_sonidero() is not None
 
     def preparar(self) -> None:
         ahora = self.reloj.ahora()
@@ -173,7 +191,7 @@ class Simulacion:
         for cuando, fallas in self.e.openai_fallas:
             self.reloj.en(self.inicio + cuando, lambda f=tuple(fallas): self.proveedor_falso.fallas.extend(f))
         self._programar_chat()
-        saludos = self.e.saludos_sonidero if self.filtro_sonidero() else 0
+        saludos = self.e.saludos_sonidero if self._sonidero_activo() else 0
         for i in range(saludos):
             self.reloj.en(self.inicio + (20 + 25 * i) * MINUTO, lambda i=i: self._sonidero(i))
         for i, texto in enumerate(self.e.encargos_cierre):
@@ -391,8 +409,15 @@ class Simulacion:
         if sin_audio:
             problemas.append(f"{len(sin_audio)} frases sin audio")
         filtro_sonidero = self.filtro_sonidero()
-        esperados = len(self.TRAMOS_SONIDERO) * self.e.saludos_sonidero if filtro_sonidero else 0
-        sonideros = [d for d in dichas if filtro_sonidero and d.filtro == filtro_sonidero]
+        esperados = len(self.TRAMOS_SONIDERO) * self.e.saludos_sonidero if self._sonidero_activo() else 0
+        if filtro_sonidero:
+            sonideros = [d for d in dichas if d.filtro == filtro_sonidero]
+        elif esperados:
+            # La receta dice los tramos con voz normal (sin filtro): se cuentan por su texto.
+            textos = {_norm(t) for t in self.TRAMOS_SONIDERO}
+            sonideros = [d for d in dichas if _norm(d.texto) in textos]
+        else:
+            sonideros = []
         if len(sonideros) != esperados:
             problemas.append(f"hubo {len(sonideros)} tramos de sonidero con su voz; se esperaban "
                              f"{esperados}")
@@ -518,6 +543,18 @@ class Simulacion:
 
         voz = self._revisar_voz(problemas, hechas)
 
+        # Sonidero agendado: un comando agendado por la simulación que el Núcleo rechaza
+        # (p. ej. «sin_receta» en un personaje sin la receta) es un problema, no un 0 == 0.
+        agendados = [dict(c) for c in db.todos(
+            "SELECT * FROM comandos WHERE comando = 'saludo_sonidero' "
+            "AND clave_idempotencia LIKE 'sonidero-%' ORDER BY id")]
+        no_hechos = [c for c in agendados if c["estado"] != "hecho"]
+        if no_hechos:
+            detalle = ", ".join(f"{c['clave_idempotencia']}: {c['estado']} "
+                                f"{(de_json(c['resultado'], {}) or {}).get('codigo', '')}".strip()
+                                for c in no_hechos)
+            problemas.append(f"{len(no_hechos)} comandos de sonidero agendados no se hicieron ({detalle})")
+
         # Canciones completas, con regreso verificado a EN VIVO.
         en_vivo = self.p.paquete.escenas["EN_VIVO"]
         cantadas = [t for t in hechas if t["tipo"] == "cancion"]
@@ -593,6 +630,7 @@ class Simulacion:
             "canciones_cantadas": len(cantadas),
             "cocina_concurrencia_max": self.cocina_concurrencia_max,
             "rechazos_cerebro": dict(self.rechazos),
+            "comandos_sonidero": Counter(c["estado"] for c in agendados),
             "redacciones": dict(Counter(f["estado"] for f in db.todos(
                 "SELECT r.estado FROM redacciones r JOIN tareas t ON t.id = r.tarea_id WHERE t.sesion_id = ?", (sid,)))),
             "continuaciones": self.continuaciones,
