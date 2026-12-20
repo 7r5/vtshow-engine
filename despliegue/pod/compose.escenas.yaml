@@ -20,13 +20,22 @@
 #                           show verifica cada archivo del arte contra su SHA-256: con mucho arte en una carpeta de
 #                           Windows montada en Docker Desktop puede tardar. Si el pod sale con «escena no quedó listo
 #                           en 60 s», súbelo (p. ej. 180).
+#   VTSHOW_POD_CONDUCTOR    «1» = el pod también corre al Conductor (toma la fila del Núcleo, dice las líneas,
+#                           cambia de escena y canta) y el supervisor lo repone si cae. Por defecto «0»: un pod
+#                           de medición sin NAS no lo puede alimentar. Al encenderlo hacen falta las dos de abajo
+#                           y el archivo del token montado (ver VTSHOW_CONDUCTOR_TOKEN_HOST en docs/pod-pc.md).
+#   VTSHOW_API_URL          la URL de la API del Núcleo en el NAS, por la red privada (nunca la pública del MCP).
+#   VTSHOW_VOZ_HOST         la carpeta donde el Conductor deja los WAV de cada línea: la página del avatar los
+#                           sirve en /audio/voz/… Es la ÚNICA carpeta de escritura del pod y nace vacía a
+#                           propósito. Por defecto ./voz-del-pod (junto a este compose; está en .gitignore).
 #   VTSHOW_POD_ESCENA_URL   la página que se transmite. Por defecto el show con la marca de desfase (un destello y
 #                           un pitido cada 2 s) que pide `vtshow pod medir`. Para ver el show sin la marca, ponla
 #                           sin «?medir=1»: http://127.0.0.1:8773/
 #
-# Todo entra en SOLO LECTURA y las rutas tienen que existir: si no, Docker no arranca el pod, en vez de crear
+# Todo lo que el pod LEE entra en SOLO LECTURA y las rutas tienen que existir: si no, Docker no arranca el pod, en vez de crear
 # una carpeta vacía en su lugar y dejar que transmita una escena a medias. El pod verifica además cada archivo
-# contra su manifiesto (SHA-256) y, si falta o cambió uno, no sale al aire y dice cuál.
+# contra su manifiesto (SHA-256) y, si falta o cambió uno, no sale al aire y dice cuál. La única carpeta de
+# escritura es la de la voz del Conductor (`voz/`), que es una salida suya y nace vacía a propósito.
 #
 # El show se sirve dentro del pod (127.0.0.1:8773) y el avatar también (127.0.0.1:8772): no se publica ningún
 # puerto. Para cambiar de escena (p. ej. para medir con el avatar en pantalla):
@@ -39,6 +48,13 @@ services:
       VTSHOW_POD_ESCENA_CMD: vtshow escenas servir --personaje ${VTSHOW_PERSONAJE:?define VTSHOW_PERSONAJE (el slug del personaje) en despliegue/pod/.env}
       VTSHOW_POD_ESCENA_URL: ${VTSHOW_POD_ESCENA_URL:-http://127.0.0.1:8773/?medir=1}
       VTSHOW_POD_ESPERA_ARRANQUE_S: ${VTSHOW_POD_ESPERA_ARRANQUE_S:-60}
+      # El Conductor dentro del pod (issue 26): apagado salvo que el show real lo encienda. El token NO va aquí:
+      # solo la ruta de su archivo, que se monta como secreto con un compose propio (docs/pod-pc.md).
+      VTSHOW_POD_CONDUCTOR: ${VTSHOW_POD_CONDUCTOR:-0}
+      VTSHOW_POD_CONDUCTOR_PERSONAJE: ${VTSHOW_PERSONAJE:?define VTSHOW_PERSONAJE (el slug del personaje) en despliegue/pod/.env}
+      VTSHOW_API_URL: ${VTSHOW_API_URL:-}
+      VTSHOW_POD_CONDUCTOR_TOKEN_ARCHIVO: /run/secrets/token_conductor
+      VTSHOW_POD_CONDUCTOR_AUDIO: /datos/personajes/${VTSHOW_PERSONAJE}
     volumes:
       - type: bind
         source: ${VTSHOW_PERSONAJES_HOST:-../../personajes}
@@ -58,3 +74,11 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      # La voz del Conductor: cada línea que dice deja su WAV aquí y la página del avatar lo sirve en
+      # /audio/voz/… Es de escritura a propósito (es una salida, no un insumo) y SÍ se crea si falta:
+      # nace vacía y un pod sin voz todavía no es un show a medias, es un show que aún no dice nada.
+      - type: bind
+        source: ${VTSHOW_VOZ_HOST:-./voz-del-pod}
+        target: /datos/personajes/${VTSHOW_PERSONAJE}/voz
+        bind:
+          create_host_path: true

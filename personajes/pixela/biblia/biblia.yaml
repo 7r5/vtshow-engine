@@ -3,7 +3,7 @@
 # Las reglas mecánicas de abajo son las del Director (validar_linea y el armado
 # por capas), portadas tal cual; el Núcleo las hace cumplir en código.
 capas_fijas:
-  - personalidad_publica.md     # autoridad máxima (pendiente de copiar; ver LEEME.md)
+  - personalidad_publica.md     # autoridad máxima (completa; el mapa de la Biblia está en LEEME.md)
   - canon_core.md               # el núcleo: va en TODAS las generaciones
 
 modulos:

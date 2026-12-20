@@ -175,7 +175,8 @@ def crear_app(montaje: cfg.Montaje, *, arte: Path, avatar_url: str | None = None
     async def salud():
         f = canal.foto()
         viva = f["edad_ms"] is not None and f["edad_ms"] <= 3000
-        return {"ok": True, "pagina_viva": viva, "pagina_lista": bool(viva and f["estado"] and f["estado"].get("listo"))}
+        return {"ok": True, "pagina_viva": viva, "pagina_lista": bool(viva and f["estado"] and f["estado"].get("listo")),
+                "edad_ms": f["edad_ms"]}
 
     @app.post("/v1/ordenes")
     async def poner_orden(orden: Orden):

@@ -16,7 +16,7 @@ fotograma clave cada 2 s). Un veredicto tiene tres resultados:
     no_concluyente  nada falló, pero falta algo para poder aprobar (medición corta, sin prueba de la cocina…)
 
 Nunca se aprueba por falta de datos. Los umbrales son los «propuestos, ajustables tras la primera medición»
-del documento; las definiciones de «sostenida» y «estable» son de la implementación (ver docs/decisiones.md).
+del documento. Las definiciones de «sostenida» y «estable» las confirmó el manager el 2026-12-18 (#16; ver docs/decisiones.md).
 """
 from __future__ import annotations
 

@@ -686,12 +686,22 @@ def test_se_nota_que_una_burbuja_del_navegador_pase_por_pantalla_limpia(tmp_path
 
 def test_se_nota_que_el_arte_o_los_personajes_entren_con_permiso_de_escritura():
     for montaje in desp.ESCENAS["services"]["pod"]["volumes"]:
+        if montaje["target"].endswith("/voz"):
+            continue        # la voz del Conductor es de escritura a propósito: la cuida la siguiente mutación
         detecta(lambda mp, m=montaje: mp.setitem(m, "read_only", False), desp.verificar_personajes_y_arte_entran_solo_de_lectura_y_deben_existir)
 
 
 def test_se_nota_que_una_ruta_que_falta_se_cree_vacia_en_vez_de_fallar():
     for montaje in desp.ESCENAS["services"]["pod"]["volumes"]:
+        if montaje["target"].endswith("/voz"):
+            continue        # la carpeta de la voz sí nace vacía a propósito: es una salida del Conductor
         detecta(lambda mp, m=montaje: mp.setitem(m["bind"], "create_host_path", True), desp.verificar_personajes_y_arte_entran_solo_de_lectura_y_deben_existir)
+
+
+def test_se_nota_que_la_voz_del_conductor_sea_solo_lectura_o_no_nazca():
+    voz = next(m for m in desp.ESCENAS["services"]["pod"]["volumes"] if m["target"].endswith("/voz"))
+    detecta(lambda mp: mp.setitem(voz, "read_only", True), desp.verificar_la_voz_del_conductor_entra_por_su_carpeta_y_es_de_escritura)
+    detecta(lambda mp: mp.setitem(voz["bind"], "create_host_path", False), desp.verificar_la_voz_del_conductor_entra_por_su_carpeta_y_es_de_escritura)
 
 
 def test_se_nota_que_se_monte_todo_datos_con_sus_secretos():
@@ -724,6 +734,28 @@ def test_se_nota_que_la_pagina_apunte_a_un_puerto_que_nadie_sirve_o_pierda_la_ma
 @pytest.mark.parametrize("limite, valor", [("cpus", 2.0), ("mem_limit", "2g"), ("cpu_shares", 512)])
 def test_se_nota_que_las_escenas_le_pongan_un_tope_al_pod(limite, valor):
     detecta(lambda mp: mp.setitem(desp.ESCENAS["services"]["pod"], limite, valor), desp.verificar_el_compose_de_las_escenas_no_pone_limites_que_falseen_la_medicion)
+
+
+# ── el Conductor dentro del pod (issue 26) ───────────────────────────
+
+@posix
+def test_se_nota_que_el_conductor_no_se_reponga_si_cae(tmp_path):
+    detecta_en_carpetas(lambda mp: mp.setattr(arranque.Pod, "_reintentar_muertos", lambda self: False),
+                        arr.verificar_el_conductor_se_reinicia_si_cae, tmp_path)
+    detecta_en_carpetas(lambda mp: mp.setattr(arranque, "salud", lambda *a, **kw: (True, "sano")),
+                        arr.verificar_si_el_conductor_agota_sus_reinicios_el_pod_cae, tmp_path)
+
+
+def test_se_nota_que_el_token_del_conductor_vaya_en_su_comando(tmp_path):
+    import test_pod_conductor as cond
+    original = arranque.argv_conductor
+
+    def con_token(c):
+        from pathlib import Path
+        return [*original(c), Path(c.conductor_token_archivo).read_text("utf-8").strip()]
+
+    detecta(lambda mp: mp.setattr(arranque, "argv_conductor", con_token),
+            cond.verificar_el_conductor_del_pod_no_lleva_el_token_en_su_comando, tmp_path)
 
 
 @posix

@@ -10,12 +10,24 @@ paso pendiente ya ocurrió (¿ya sonó la presentación?) antes de repetirlo.
 """
 from __future__ import annotations
 
+import logging
 from typing import Callable
+
+import httpx
 
 from ..errores import ErrorVtshow
 from ..puertos import Avatar, Escena, Voz
 from ..reloj import Reloj, SEGUNDO, MINUTO
 from .cliente import ClienteNucleo
+
+log = logging.getLogger("vtshow.conductor")
+
+
+def _es_transitorio(e: Exception) -> bool:
+    """El tropiezo es del Núcleo o de la red (transporte, timeout, 5xx): esperar y reintentar
+    dentro del proceso. Un rechazo (4xx: sin permiso, no encontrado, invariante) no se arregla
+    esperando: eso lo decide el supervisor, no un bucle ciego."""
+    return isinstance(e, httpx.HTTPError) or (isinstance(e, ErrorVtshow) and (e.estado_http or 0) >= 500)
 
 
 class ConductorCaido(RuntimeError):
@@ -37,8 +49,9 @@ class _PasoPerdido(Exception):
 class Conductor:
     def __init__(self, nucleo: ClienteNucleo, voz: Voz, escena: Escena, avatar: Avatar, reloj: Reloj, *,
                  dueno: str = "conductor", escena_en_vivo: str = "EN_VIVO", latido_ms: int = 5 * SEGUNDO,
-                 sondeo_ms: int = 250, espera_escena_ms: int = 3 * SEGUNDO,
-                 falla: tuple[int, str] | None = None):
+                 sondeo_ms: int = 250, espera_escena_ms: int = 3 * SEGUNDO, espera_canto_ms: int | None = None,
+                 falla: tuple[int, str] | None = None,
+                 reintento_inicial_ms: int = SEGUNDO, reintento_max_ms: int = 30 * SEGUNDO):
         self.nucleo = nucleo
         self.voz = voz
         self.escena = escena
@@ -49,7 +62,15 @@ class Conductor:
         self.latido_ms = latido_ms
         self.sondeo_ms = sondeo_ms
         self.espera_escena_ms = espera_escena_ms
+        # El arranque de una canción no es un cambio de escena: la página baja la mezcla y verifica su
+        # SHA-256 antes de sonar. Por eso `cantar` se precarga en cuanto el paso empieza, y quien lo
+        # quiera puede esperar su arranque más que un cambio de escena (`espera_canto_ms`: el servicio
+        # del pod lo pone en 5 s, el valor con el que la prueba del avatar lo medía). Sin él, manda la
+        # espera de escena: la precarga es lo que quita el arranque en frío, no la espera más larga.
+        self.espera_canto_ms = espera_canto_ms
         self.falla = falla  # (n del paso, momento): 'antes' | 'empezado' | 'hecho'
+        self.reintento_inicial_ms = reintento_inicial_ms
+        self.reintento_max_ms = reintento_max_ms
         self._ultimo_latido = 0
 
     # ── ciclo ─────────────────────────────────────────────────────
@@ -62,8 +83,23 @@ class Conductor:
         return tarea
 
     def correr(self, seguir: Callable[[], bool] = lambda: True, espera_ms: int = 25 * SEGUNDO) -> None:
+        """El bucle del show. Una caída corta del Núcleo (reinicio del NAS, red que parpadea) NO
+        mata al Conductor: el error de transporte o 5xx se espera aquí mismo, con backoff
+        creciente, y se vuelve a tomar la fila; la tarea en curso se retoma por su lease y por
+        `_ya_ocurrio`, sin repetir lo que ya sonó. Sin esto, cada parpadeo quemaba un reinicio
+        del supervisor y tres parpadeos seguidos tumbaban el pod entero."""
+        espera = self.reintento_inicial_ms
         while seguir():
-            self.ejecutar_una(espera_ms)
+            try:
+                self.ejecutar_una(espera_ms)
+                espera = self.reintento_inicial_ms
+            except Exception as e:
+                if not _es_transitorio(e):
+                    raise
+                log.warning("el Núcleo no respondió (%s: %s); reintento en %d ms sin soltar el show",
+                            type(e).__name__, e, espera)
+                self.reloj.dormir(espera)
+                espera = min(espera * 2, self.reintento_max_ms)
 
     # ── una tarea ─────────────────────────────────────────────────
 
@@ -75,6 +111,7 @@ class Conductor:
             if not tarea["pasos"]:
                 self._linea_simple(tarea)
                 return
+            self._precargar_cantos(tarea)
             for paso in tarea["pasos"]:
                 if paso["estado"] in ("hecho", "saltado"):
                     continue
@@ -84,6 +121,14 @@ class Conductor:
         except _Interrumpida:
             self.voz.detener()
             self._volver_a_en_vivo(tarea)
+
+    def _precargar_cantos(self, tarea: dict) -> None:
+        """Al tomar la tarea: la mezcla de cada paso «cantar» empieza a bajar ya, mientras suenan
+        los pasos anteriores (la presentación), no un instante antes de cantar — precargar justo
+        antes de `cantar` no adelantaba nada, porque la descarga es la misma espera."""
+        for paso in tarea["pasos"]:
+            if paso["tipo"] == "cantar" and paso["estado"] not in ("hecho", "saltado"):
+                self.escena.precargar(f"t{tarea['id']}p{paso['n']}", paso["parametros"]["plan"])
 
     def _linea_simple(self, tarea: dict) -> None:
         tid, clave, texto = tarea["id"], f"t{tarea['id']}", tarea["texto"] or ""
@@ -204,9 +249,12 @@ class Conductor:
             return {"chat": "en_bandeja"}
         if tipo == "cantar":
             plan = params["plan"]
+            # Sin precargar aquí: la mezcla se mandó a bajar al tomar la tarea (ver
+            # `_precargar_cantos`) y `cantar` la encuentra memoizada en la página.
             self.escena.cantar(clave, plan)
             if not self._esperar(tid, lambda: self.escena.canto_estado(clave).get("estado") in
-                                 ("reproduciendo", "terminado"), self.espera_escena_ms):
+                                 ("reproduciendo", "terminado"),
+                                 self.espera_canto_ms if self.espera_canto_ms is not None else self.espera_escena_ms):
                 # No arrancó: se limpia y se reintenta desde cero (aún no se oyó nada).
                 self.escena.detener_medio()
                 self.escena.canto_cerrar(None)

@@ -5,13 +5,21 @@ error, nunca «un audio un poco más corto», porque a la voz no se le corta nin
 """
 from __future__ import annotations
 
+import shutil
 import struct
+import subprocess
 from dataclasses import dataclass
 
 import numpy as np
 
-FRECUENCIA = 22_050          # la de ElevenLabs `pcm_22050` y la del sistema que hoy transmite
+FRECUENCIA = 22_050          # la de la voz local y la del sistema que hoy transmite
+FRECUENCIA_ELEVENLABS = 44_100   # la del formato aprobado de ElevenLabs, `mp3_44100_128` (#22)
 _TAMANOS_DE_TUBERIA = {0, 0x7FFFFFFF, 0xFFFFFFFF}   # un WAV escrito a una tubería no sabe su largo
+
+
+def hay_ffmpeg() -> bool:
+    """True si `ffmpeg` está en el PATH: sin él no se puede decodificar el MP3 de ElevenLabs."""
+    return shutil.which("ffmpeg") is not None
 
 
 class AudioInvalido(ValueError):
@@ -40,6 +48,30 @@ class Audio:
         if len(datos) % 2:
             raise AudioInvalido("PCM de 16 bits con un byte de más: llegó cortado")
         return cls(np.frombuffer(datos, dtype="<i2").astype(np.int16), frecuencia)
+
+    @classmethod
+    def desde_mp3(cls, datos: bytes, frecuencia: int = FRECUENCIA_ELEVENLABS) -> "Audio":
+        """El MP3 del proveedor, decodificado a PCM con ffmpeg: mono, 16 bits, a su frecuencia.
+
+        El MP3 no se puede leer a mano como el PCM: sin ffmpeg no hay audio, y un MP3 cortado
+        decodifica más corto de lo que dura la frase (eso lo frena la comprobación de duración
+        del proveedor, no esta función). El relleno del codificador agrega ~25 ms de silencio
+        al inicio y ~20 ms al final (un tono de 1000 ms sale con ~1045 ms en total); no se
+        recorta nada.
+        """
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            raise AudioInvalido("falta ffmpeg: no hay ffmpeg para decodificar el MP3 del proveedor")
+        try:
+            r = subprocess.run([ffmpeg, "-v", "error", "-f", "mp3", "-i", "pipe:0", "-ac", "1",
+                                "-ar", str(frecuencia), "-c:a", "pcm_s16le", "-f", "wav", "pipe:1"],
+                               input=datos, capture_output=True, timeout=30)
+        except (OSError, subprocess.SubprocessError) as e:
+            raise AudioInvalido(f"falta o falló ffmpeg al decodificar el MP3 del proveedor ({type(e).__name__})") from e
+        if r.returncode != 0 or not r.stdout:
+            raise AudioInvalido("ffmpeg no pudo decodificar el MP3 del proveedor: "
+                                + r.stderr.decode(errors="replace")[:120])
+        return cls.desde_wav(r.stdout)
 
     @classmethod
     def desde_float(cls, x: np.ndarray, frecuencia: int = FRECUENCIA) -> "Audio":
