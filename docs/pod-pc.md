@@ -212,7 +212,8 @@ VTSHOW_API_URL=http://<nucleo-en-la-red-privada>:<puerto>
   nada más — en particular, el pod no puede autorizarse a sí mismo. Sin autorización el relé ni
   arranca; durante la transmisión un hilo vigilante la vuelve a preguntar cada 30 s y, si se
   revoca o vence, corta las conexiones y registra el motivo. Una consulta que falla una vez no
-  corta nada: hacen falta 3 fallos seguidos.
+  corta nada — hacen falta 3 fallos seguidos —, pero una negativa confirmada (`vigente: false`
+  bien contestado) sí corta en esa misma revisión.
 - **Arranque limpio.** Puerto local ocupado, puerto del destino fuera de 1–65535 o clave ilegible son
   un «no arrancó» del pod (código 2), nunca un traceback. Y el «listo» del relé lo dice el propio
   hijo (su línea «escuchando» en `rele-twitch.log`), no una sonda al puerto: si otro proceso lo
