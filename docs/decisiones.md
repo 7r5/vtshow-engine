@@ -465,7 +465,7 @@ montada en Docker Desktop (el show manda `no-store`), y la letra del karaoke (en
 
 - Los nombres reales de las escenas de OBS en `personajes/pixela/escenas.yaml`.
 - El resto de la Biblia de Pixela: personalidad pública, canon de stream, módulos, tarjetas, ejemplos y gustos (ver `personajes/pixela/biblia/LEEME.md`).
-- Los *scopes* exactos de EventSub para canjes de puntos y mensajes retenidos por AutoMod (hito 5).
+- ~~Los *scopes* exactos de EventSub para canjes de puntos y mensajes retenidos por AutoMod (hito 5).~~ Verificados el 2026-12-20 contra la documentación oficial de EventSub: ver «Ingesta de Twitch: eventos del #33».
 - Que OpenAI responda como supone el falso (ver «Cerebro con OpenAI»): `vtshow cerebro probar --completo` con la key real.
 - Meta: probado con su key real el 2026-12-17 (200, caché, esquema); falta ver dónde viene el razonamiento en `usage` y el `finish_reason` de un rechazo (ver «Meta (Muse Ember) como segundo proveedor»).
 - **Hito 2:** la primera medición de 2 horas (16 dic) **no aprobó** por mi regla (memoria +13.5 %/h, que en realidad es un escalón único de +133 MB y luego 80 min planos; cocina activa 46 % de las muestras). La de 3 h (17 dic, 11:06 a 14:07 hora de México) **aprobó** con la página de prueba (ver «Resultado de la medición de 3 h»); con la página real del avatar (17 dic, 3 h) también **aprobó, con salvedad** (la página dejó de reportar a ~57 min; ver «Resultado de la medición de 3 h con la página real»): falta repetirla con la página corregida (#65).
@@ -706,3 +706,32 @@ primer stream.
 **No verificado (es de #31, en la PC y el NAS):** el Conductor real contra el Núcleo real por la red
 privada, el `espera_canto_ms` medido con esa red, y el pod completo conduciendo un show con el arte de
 verdad. Aquí todo corre contra un Núcleo de mentira por HTTP (`pruebas/test_pod_conductor.py`).
+
+## Ingesta de Twitch: eventos del #33 (2026-12-20)
+
+Además del chat (#32), la sesión de EventSub se suscribe a los eventos de
+comunidad y dinero, y cada notificación se convierte al tipo del Núcleo que
+le toca. Tabla verificada contra la documentación oficial de EventSub de
+Twitch (dev.twitch.tv, «EventSub Subscription Types») el **2026-12-20**:
+
+| Tipo EventSub | Versión | Scope del token de usuario | Condición | Tipo del Núcleo |
+|---|---|---|---|---|
+| `channel.chat.message` | 1 | `user:read:chat` (+ `user:bot`/`channel:bot`) | `broadcaster_user_id`, `user_id` | `chat` (#32) |
+| `channel.follow` | 2 | `moderator:read:followers` | `broadcaster_user_id`, `moderator_user_id` | `follow` |
+| `channel.subscribe` | 1 | `channel:read:subscriptions` | `broadcaster_user_id` | `sub` |
+| `channel.subscription.gift` | 1 | `channel:read:subscriptions` | `broadcaster_user_id` | `sub` (con `cantidad` = total) |
+| `channel.subscription.message` | 1 | `channel:read:subscriptions` | `broadcaster_user_id` | `sub` (con el texto del mensaje) |
+| `channel.cheer` | 1 | `bits:read` | `broadcaster_user_id` | `bits` (con `cantidad` = bits) |
+| `channel.raid` | 1 | — (ninguno) | `to_broadcaster_user_id` | `raid` (con `cantidad` = viewers) |
+| `channel.channel_points_custom_reward_redemption.add` | 1 | `channel:read:redemptions` (o `channel:manage:redemptions`) | `broadcaster_user_id` | `canje` |
+| `automod.message.hold` | 2 | `moderator:manage:automod` | `broadcaster_user_id`, `moderator_user_id` | `automod_retenido` |
+
+Decisiones:
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| `moderator_user_id` | El propio canal (`broadcaster_id`): el canal es moderador de sí mismo | Es la condición que la documentación pide para follows y AutoMod, y no exige otra cuenta |
+| Id de deduplicación | El id propio del evento si lo trae (`message_id` del chat y del retenido, `id` del canje); si no, el `message_id` de la metadata de EventSub | Una reentrega trae el mismo id en los dos casos: el registro de vistos y el Núcleo deduplican, y una entrega repetida no genera dos agradecimientos |
+| Evento sin id | No se convierte | Sin id no hay idempotencia posible; mejor perderlo que agradecerlo dos veces |
+| Retenido por AutoMod | Llega como `automod_retenido`: el Núcleo lo registra restringido y avisa al manager; nunca sale al aire | Es la regla que ya tenía `vtshow/nucleo/eventos.py` |
+| Scopes nuevos del bot | `moderator:read:followers`, `channel:read:subscriptions`, `bits:read`, `channel:read:redemptions` y `moderator:manage:automod` se suman a los del #32 al crear el OAuth | Sin ellos Helix rechaza la suscripción correspondiente |
