@@ -550,11 +550,22 @@ def cmd_comunidad_importar(args) -> int:
     if not archivo.is_file():
         print(f"no existe {archivo}")
         return 2
+    mapeo_roles = None
+    if getattr(args, "mapeo_roles", None):
+        try:
+            mapeo_roles = json.loads(args.mapeo_roles)
+            if not isinstance(mapeo_roles, dict) or any(
+                    not isinstance(k, str) or not isinstance(v, str) for k, v in mapeo_roles.items()):
+                raise ValueError("mapeo_roles no es un objeto texto->texto")
+        except Exception as e:  # solo el tipo: jamás el contenido
+            print(f"✗ no se pudo importar ({type(e).__name__})")
+            return 2
     try:
         crudo = archivo.read_bytes()
         datos = json.loads(crudo.decode("utf-8-sig"))   # utf-8-sig: acepta el BOM de Windows
         p = _nucleo(args).personaje(args.personaje)
-        r = importar_fans.importar(p, datos, fuente=archivo.name, guardar=not args.revisar)
+        r = importar_fans.importar(p, datos, fuente=archivo.name, guardar=not args.revisar,
+                                   mapeo_roles=mapeo_roles)
     except importar_fans.ErrorImportar as e:
         # Su detalle es seguro por construcción: solo tipo de problema y posición.
         print(f"✗ {e.codigo}: {e.detalle}")
@@ -563,6 +574,11 @@ def cmd_comunidad_importar(args) -> int:
         # Solo el tipo (y el código de dominio si lo hay): jamás contenido del archivo.
         codigo = getattr(e, "codigo", None)
         print(f"✗ no se pudo importar ({type(e).__name__}" + (f": {codigo})" if codigo else ")"))
+        return 2
+    except Exception as e:
+        # #97: CUALQUIER otro error (NaN/Infinity, RecursionError, OverflowError…)
+        # se imprime sin traceback y solo con su tipo, nunca con contenido.
+        print(f"✗ no se pudo importar ({type(e).__name__})")
         return 2
     print(("Revisión (no se guardó nada)" if args.revisar else "Importado") + f": {archivo.name} "
           f"({hashlib.sha256(crudo).hexdigest()[:12]})")
@@ -725,6 +741,8 @@ def crear_parser() -> argparse.ArgumentParser:
     s.add_argument("archivo")
     s.add_argument("--personaje", required=True)
     s.add_argument("--revisar", action="store_true", help="solo cuenta y valida; no guarda nada")
+    s.add_argument("--mapeo-roles", metavar="JSON",
+                   help='mapeo de roles propios a genéricos, como JSON: {"staff_interno": "equipo"}')
     s.set_defaults(f=cmd_comunidad_importar)
 
     cer = sub.add_parser("cerebro", help="el Cerebro (OpenAI o Meta): servicio, key y prueba")

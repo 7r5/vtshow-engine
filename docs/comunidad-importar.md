@@ -7,10 +7,11 @@ al repo, a un issue, al CI ni a los logs. Este documento describe solo su
 genérica: no corresponde a ningún personaje ni equipo concreto.
 
 ```bash
-vtshow comunidad importar <archivo.json> --personaje <slug> [--revisar]
+vtshow comunidad importar <archivo.json> --personaje <slug> [--revisar] [--mapeo-roles JSON]
 ```
 
 - `--revisar` no escribe nada: valida el archivo e imprime solo conteos.
+- `--mapeo-roles JSON` traduce roles propios del sistema de origen a los genéricos del esquema, p. ej. `--mapeo-roles '{"staff_interno": "equipo"}'`. Sin la opción, un rol desconocido entra como `fan`.
 - Sin `--revisar` importa a la base del personaje. Todo el archivo se valida
   **antes** de escribir, y la escritura va en **una sola transacción**: un
   error deja la base exactamente como estaba.
@@ -32,7 +33,7 @@ faltar; lo que falta cuenta como vacío.
 
 | Campo | Tipo | Notas |
 |---|---|---|
-| `key` | str | Llave estable de la persona en el archivo (o `username` si falta). |
+| `key` | str | Llave estable de la persona en el archivo. Una llave duplicada rechaza el archivo. Si falta, se construye una con el `username` más la red o los `platform_ids`, para que el mismo username en dos redes nunca sea la misma persona. |
 | `username` | str | Nombre de usuario visible. |
 | `name` | str | Nombre público. Si no es texto, el archivo se rechaza. |
 | `platform_ids` | obj plataforma→id | Si no es un objeto, el archivo se rechaza. |
@@ -83,13 +84,15 @@ Ejemplo **inventado** (nadie aquí existe):
 
 | Del archivo | A la base del personaje |
 |---|---|
-| `people[]` | persona e identidades por red (`platform_ids`); `ko-fi` entra como `kofi` y una red desconocida como `otra`. Sin `platform_ids`, la persona recibe una identidad estable: red `otra`, id = su `key`. |
-| `role` | Solo los roles genéricos del esquema: `fan`, `manager`, `equipo`, `propia`, `otra_vtuber`. Un rol propio del sistema de origen se traduce fuera del motor y se pasa como opción de mapeo al importar (`mapeo_roles`); sin mapeo, un rol desconocido entra como `fan`. Equipo/propia/otra VTuber llevan además la regla `no_es_fan`. |
+| `people[]` | persona e identidades por red (`platform_ids`); `ko-fi` entra como `kofi` y una red desconocida como `otra`, con el id prefijado por su plataforma (`bluesky:123`), así dos plataformas desconocidas con el mismo id no colisionan. Sin `platform_ids`, la persona recibe una identidad estable: red `otra`, id = su `key`. |
+| `role` | Solo los roles genéricos del esquema: `fan`, `manager`, `equipo`, `propia`, `otra_vtuber`. Un rol propio del sistema de origen se traduce con `mapeo_roles` (en la CLI: `--mapeo-roles JSON`); sin mapeo, un rol desconocido entra como `fan`. Equipo/propia/otra VTuber llevan además la regla `no_es_fan`. Reimportar revierte el rol al del archivo (equipo → fan también). |
 | `tags[]` y `reglas[]` | Reglas del motor cuando la etiqueta es una de las suyas: `no_recordar`, `ignorar_tema` (o `ignorar_tema:<tema>`), `tono_serio` → `tono_serio_y_escalar`, `permiso_contenido`, `no_es_fan`. |
 | `temas[]` de la persona | Temas del fan, colgados de una de sus interacciones públicas importadas; sin ninguna, se cuentan como saltados. |
 | `interactions[]` con fuente pública conocida | Interacciones. La fuente decide el tipo según la lista blanca: comentario, publicación/post, chat del stream, respuesta de hilo, reacción. |
 | interacciones con cualquier otra fuente | **No se importan** (ni el texto ni la interacción) y solo se cuentan: la privacidad es por **lista blanca**, así que una fuente privada (DM, whisper, mensaje directo, inbox…) o simplemente desconocida nunca entra como comentario público. |
 | interacciones sin `id`/`comment_id`/`message_id` | Se saltan y se cuentan; nunca se colapsan en un id `"None"` compartido. |
+| interacciones sin `author_id` | No se inventa un id de plataforma con el username: se reutiliza una identidad ya existente de esa persona, o se salta y se cuenta si no hay con qué identificar al autor. |
+| `cumpleanos` | Se valida contra el calendario (sin año): el 31 de febrero rechaza el archivo al validar, antes de escribir; el 29 de febrero sí vale. |
 | interacciones de alguien con `no_recordar` | Se registran **sin texto ni url** y restringidas. Si la regla se agrega **después** de una primera importación, al reimportar se borran el texto y la url de lo ya guardado y se marca restringido. |
 | `sentiment` | Se traduce a `positivo` / `neutral` / `negativo` / `vulgar` (acepta equivalentes en inglés); cualquier otro valor se descarta (queda sin clasificación), nunca rompe el CHECK. |
 | identidad por username | Solo se busca **dentro de la misma red**: si `(red, id)` no existe, una identidad con ese usuario en esa misma red reutiliza a su persona; el mismo username en dos redes son dos personas distintas. |
