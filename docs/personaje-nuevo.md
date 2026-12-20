@@ -49,9 +49,13 @@ vtshow token nuevo --cliente muse --personaje <slug-a> --personaje <slug-b>  # v
 
 Un token de un solo personaje solo ve ese personaje (la API responde 403 para los demás) y
 las herramientas del MCP lo usan por defecto. Un token de varios personajes no tiene
-personaje por defecto: cada llamada del MCP debe decir `personaje`, o la API responde
-`falta_personaje`. El token se muestra una sola vez; guárdalo en el gestor de secretos,
-nunca en el repo.
+personaje por defecto: cada llamada del MCP debe decir `personaje`, o el puente MCP
+responde `falta_personaje` (ese error lo da el puente, no la API). El token se muestra una
+sola vez; guárdalo en el gestor de secretos, nunca en el repo.
+
+**Ojo:** `token nuevo` sin `--personaje` crea un token `*`, válido para **todos** los
+personajes. Es el error más fácil de cometer cuando hay varios: di siempre el `--personaje`
+explícito, un slug por flag.
 
 ## 4. Probarlo sin salir al aire
 
