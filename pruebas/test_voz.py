@@ -4,6 +4,7 @@ import json
 import shutil
 import socket
 import threading
+import time
 
 import httpx
 import numpy as np
@@ -585,3 +586,183 @@ def test_el_repo_no_trae_la_key_ni_el_id_de_la_voz():
     paquete = (RAIZ / "personajes" / "pixela" / "personaje.yaml").read_text(encoding="utf-8")
     assert "sk_" not in paquete and "api_key" not in paquete
     assert yaml.safe_load(paquete)["voz"]["secreto_voz_id"] == "elevenlabs_voz_id"
+
+
+# ── el respaldo cuando el proveedor cae (#23) ─────────────────────
+
+def _respaldo_local() -> VozDeTono:
+    respaldo = VozDeTono(nombre="local", de_pruebas=True, hz=120.0)
+    respaldo.huella = "doble-local:1"          # la local de verdad tiene su propia huella, distinta de la del proveedor
+    return respaldo
+
+
+def verificar_si_el_proveedor_cae_la_linea_suena_con_el_respaldo(tmp_path):
+    """La verificación que cuida la regla del #23: también la usa la mutación."""
+    caido = VozDeTono(fallas=99)
+    s = ServicioVoz(caido, tmp_path / "cache", respaldo=_respaldo_local())
+    dicho = s.audio("Hola a todos los que nos ven")
+    assert dicho.de_respaldo and dicho.proveedor == "local" and dicho.de_pruebas
+    assert dicho.audio.duracion_ms > 0 and dicho.audio.pico > 0, "la línea suena entera, no muda ni cortada"
+    assert s.caidas_del_proveedor == 1 and s.lineas_con_respaldo == 1
+
+
+def test_si_el_proveedor_cae_la_linea_suena_con_el_respaldo(tmp_path):
+    verificar_si_el_proveedor_cae_la_linea_suena_con_el_respaldo(tmp_path)
+
+
+def test_el_respaldo_tambien_cubre_las_lineas_con_filtro(tmp_path):
+    s = ServicioVoz(VozDeTono(fallas=99), tmp_path / "cache", respaldo=_respaldo_local())
+    dicho = s.audio("Hola a todos los que nos ven", "grave_eco", SONIDERA)
+    assert dicho.de_respaldo and dicho.filtro == "grave_eco" and dicho.audio.duracion_ms > 0
+
+
+def test_el_audio_de_respaldo_no_se_guarda_como_si_fuera_del_proveedor(tmp_path):
+    vuelve = VozDeTono(fallas=1)                       # cae una vez y después responde
+    s = ServicioVoz(vuelve, tmp_path / "cache", respaldo=_respaldo_local())
+    primera = s.audio("La misma línea de siempre")
+    assert primera.de_respaldo
+    segunda = s.audio("La misma línea de siempre")
+    assert not segunda.de_respaldo and not segunda.desde_cache and segunda.proveedor == "elevenlabs"
+    assert s.audio("La misma línea de siempre").desde_cache, "ya con el proveedor, sí entra en su caché"
+
+
+def test_una_segunda_linea_en_la_caida_reusa_el_respaldo_sin_resintetizar(tmp_path):
+    respaldo = _respaldo_local()
+    s = ServicioVoz(VozDeTono(fallas=99), tmp_path / "cache", respaldo=respaldo)
+    s.audio("Hola a todos")
+    otra = s.audio("Hola a todos")
+    assert otra.de_respaldo and otra.desde_cache and respaldo.textos == ["Hola a todos"]
+
+
+def test_sin_respaldo_la_linea_falla_como_siempre(tmp_path):
+    s = ServicioVoz(VozDeTono(fallas=99), tmp_path / "cache")
+    with pytest.raises(VozNoDisponible):
+        s.audio("Hola a todos")
+
+
+def test_si_tambien_cae_la_local_la_linea_falla(tmp_path):
+    s = ServicioVoz(VozDeTono(fallas=99), tmp_path / "cache",
+                    respaldo=VozDeTono(fallas=99, nombre="local", de_pruebas=True))
+    with pytest.raises(VozNoDisponible):
+        s.audio("Hola a todos")
+
+
+def test_el_estado_dice_las_caidas_y_el_respaldo(tmp_path):
+    s = ServicioVoz(VozDeTono(fallas=99), tmp_path / "cache", respaldo=_respaldo_local())
+    assert s.estado()["respaldo"] == "local" and s.estado()["caidas_del_proveedor"] == 0
+    s.audio("Hola a todos")
+    estado = s.estado()
+    assert estado["caidas_del_proveedor"] == 1 and estado["lineas_con_respaldo"] == 1
+
+
+class ProveedorQueSeCuelga(VozDeTono):
+    """Falla tardando lo que tarda un ciclo de reintentos colgado: al fallar, avanza el reloj falso."""
+
+    def __init__(self, reloj, **kw):
+        super().__init__(**kw)
+        self.reloj_falso = reloj
+
+    def sintetizar(self, texto):
+        if self.fallas:
+            self.reloj_falso.avanzar(30_000)
+        return super().sintetizar(texto)
+
+
+def test_tras_una_caida_lenta_las_lineas_no_repagan_la_espera(tmp_path):
+    """El camino lento: el proveedor se cuelga (~92 s de reintentos) y el cliente se rinde a los 60.
+    Tras esa primera falla se abre la ventana: las líneas siguientes salen del respaldo sin llamar
+    al proveedor, y al vencer la ventana la siguiente lo sondea."""
+    reloj = RelojFalso()
+    proveedor = ProveedorQueSeCuelga(reloj, fallas=1)     # se cuelga una vez; después ya responde
+    s = ServicioVoz(proveedor, tmp_path / "cache", respaldo=_respaldo_local(), reloj=reloj)
+    assert s.audio("La primera línea").de_respaldo
+    assert s.estado()["respaldo_activo"]
+    segunda = s.audio("La segunda línea")
+    assert segunda.de_respaldo and proveedor.textos == ["La primera línea"], "ni se llamó al proveedor"
+    reloj.avanzar(121_000)                                 # vence la ventana: la siguiente línea NO sondea en primer plano
+    tercera = s.audio("La tercera línea")
+    assert tercera.de_respaldo, "la línea sale del respaldo; la sonda corre en un hilo aparte"
+    s._hilo_sonda.join(timeout=5)
+    assert proveedor.textos[-1] == "La tercera línea", "la sonda sí llamó al proveedor, en segundo plano"
+    assert not s.estado()["respaldo_activo"], "la sonda respondió bien: la ventana se cierra"
+    assert not s.audio("La cuarta línea").de_respaldo, "ya con la ventana cerrada, la línea va al proveedor"
+
+
+class ProveedorQueSigueColgado(VozDeTono):
+    """La primera falla es lenta (avanza el reloj falso y abre la ventana); después se queda colgado
+    en un evento real hasta que la prueba lo suelta, y entonces falla. Si `ya_respondio`, contesta."""
+
+    def __init__(self, reloj):
+        super().__init__()
+        self.reloj_falso = reloj
+        self.llamadas = 0
+        self.sonda_empezo = threading.Event()
+        self.soltar_sonda = threading.Event()
+        self.ya_respondio = False
+
+    def sintetizar(self, texto):
+        self.llamadas += 1
+        self.textos.append(texto)
+        if self.llamadas == 1:
+            self.reloj_falso.avanzar(30_000)
+            raise VozNoDisponible("voz_proveedor_caido", "el doble está colgado")
+        if self.ya_respondio:
+            return onda(500, self.hz)
+        self.sonda_empezo.set()
+        self.soltar_sonda.wait(timeout=10)
+        raise VozNoDisponible("voz_proveedor_caido", "el doble sigue colgado")
+
+
+def test_al_vencer_la_ventana_la_linea_sale_del_respaldo_y_la_sonda_va_en_otro_hilo(tmp_path):
+    """El proveedor sigue colgado después de la ventana: la línea tras el vencimiento sale del
+    respaldo rápido (no paga la sonda en primer plano), la ventana no se cierra mientras la sonda
+    no responde, y las líneas que llegan con la sonda en curso tampoco se cuelgan ni re-sondean."""
+    reloj = RelojFalso()
+    proveedor = ProveedorQueSigueColgado(reloj)
+    s = ServicioVoz(proveedor, tmp_path / "cache", respaldo=_respaldo_local(), reloj=reloj)
+    assert s.audio("La primera línea").de_respaldo
+    assert s.audio("La segunda línea").de_respaldo and proveedor.llamadas == 1
+    reloj.avanzar(121_000)                                 # vence la ventana con el proveedor aún colgado
+    inicio = time.monotonic()
+    tercera = s.audio("La tercera línea")
+    assert tercera.de_respaldo and time.monotonic() - inicio < 2, "la línea no espera a la sonda colgada"
+    assert proveedor.sonda_empezo.wait(timeout=2), "la sonda sí arrancó, en su hilo"
+    assert s.estado()["respaldo_activo"] and s.estado()["sonda_en_curso"]
+    cuarta = s.audio("La cuarta línea")
+    assert cuarta.de_respaldo and proveedor.llamadas == 2, "con la sonda en curso no hay segunda sonda ni llamada en primer plano"
+    proveedor.soltar_sonda.set()
+    s._hilo_sonda.join(timeout=5)
+    assert not s._hilo_sonda.is_alive()
+    assert s.estado()["respaldo_activo"], "la sonda falló: la ventana se abre de nuevo, no se cierra"
+    assert s.audio("La quinta línea").de_respaldo and proveedor.llamadas == 2
+    proveedor.ya_respondio = True
+    reloj.avanzar(121_000)                                 # vence la ventana nueva: otra sonda, ahora sí responde
+    assert s.audio("La sexta línea").de_respaldo
+    s._hilo_sonda.join(timeout=5)
+    assert not s.estado()["respaldo_activo"], "la sonda respondió bien: la ventana se cierra"
+    assert not s.audio("La séptima línea").de_respaldo
+
+
+def test_una_caida_rapida_no_abre_la_ventana(tmp_path):
+    vuelve = VozDeTono(fallas=1)                           # falla al instante y a la siguiente ya está
+    s = ServicioVoz(vuelve, tmp_path / "cache", respaldo=_respaldo_local())
+    assert s.audio("La misma línea").de_respaldo
+    assert not s.audio("La misma línea").de_respaldo       # sin ventana: se le pide al proveedor otra vez
+
+
+def test_crear_servicio_acepta_un_respaldo_pasado_por_quien_llama(config, datos):
+    respaldo = _respaldo_local()
+    s = crear_servicio(config, {"elevenlabs_voz_id": VOZ_ID}, datos, "es-MX", "pixela",
+                       entorno={"ELEVENLABS_API_KEY": LLAVE}, respaldo=respaldo)
+    assert s.respaldo is respaldo
+
+
+def test_crear_servicio_con_la_voz_real_deja_la_local_de_respaldo(config, datos):
+    s = crear_servicio(config, {"elevenlabs_voz_id": VOZ_ID}, datos, "es-MX", "pixela",
+                       entorno={"ELEVENLABS_API_KEY": LLAVE, "VTSHOW_VOZ_LOCAL": "murmullo"})
+    assert not s.de_pruebas and s.respaldo is not None and s.respaldo.nombre == "local"
+
+
+def test_crear_servicio_con_la_voz_local_no_se_respalda_a_si_misma(config, datos):
+    s = crear_servicio(config, {}, datos, "es-MX", "pixela", entorno={"VTSHOW_VOZ_LOCAL": "murmullo"})
+    assert s.de_pruebas and s.respaldo is None
