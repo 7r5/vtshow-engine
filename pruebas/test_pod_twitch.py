@@ -20,7 +20,7 @@ import pytest
 from vtshow.pod import twitch
 from vtshow.pod.arranque import ErrorArranque
 from vtshow.pod.config import Config, ConfigPodInvalida
-from vtshow.pod.twitch import (MARCADOR, AutorizacionApi, ReemplazoEnFlujo, ReescritorRtmp,
+from vtshow.pod.twitch import (MARCADOR, AutorizacionApi, ReescritorRtmp,
                                ReleTwitch, autorizacion_desde_anfitrion, leer_clave,
                                reescribir_amf0)
 
@@ -174,7 +174,7 @@ class ParserRtmp:
         # chunk partido entre dos `recv` del ingest corrompía las marcas de la corrida DIRECTA.
         if fmt == 0:
             marca = int.from_bytes(buf[pos:pos + 3], "big")
-            delta = (marca - e["marca"]) if e["iniciado"] else e["delta"]
+            delta = marca          # como el relé: el delta de un fmt 0 es su marca absoluta (ver _un_chunk)
             longitud = int.from_bytes(buf[pos + 3:pos + 6], "big")
             tipo = buf[pos + 6]
             flujo = int.from_bytes(buf[pos + 7:pos + 11], "little")
@@ -497,13 +497,21 @@ def test_un_fmt3_que_abre_mensaje_suma_el_ultimo_delta():
     parser.alimentar(r.alimentar(_chunk_fmt1(8, 8, 23, b"bbbb")))
     parser.alimentar(r.alimentar(bytes([0xC0 | 8]) + b"cccc"))      # fmt 3 que abre mensaje nuevo
     assert parser.marcas == [100, 123, 146]
-    # Y si el mensaje anterior fue fmt 0 (marca absoluta), el delta sale de las dos marcas:
+    # Y si el mensaje anterior fue fmt 0, el delta de un fmt 3 es la marca ABSOLUTA de ese fmt 0
+    # (la baja de la re-review de las 16:30 del #103: no la diferencia contra la marca anterior):
+    # fmt 0 de 200 seguido de fmt 3 da 200 + 200 = 400, no 300.
     r2 = _reescritor_con_handshake()
     parser2 = ParserRtmp()
     parser2.alimentar(r2.alimentar(_chunk_fmt0(8, 8, 1, 100, b"aaaa")))
     parser2.alimentar(r2.alimentar(_chunk_fmt0(8, 8, 1, 200, b"bbbb")))
     parser2.alimentar(r2.alimentar(bytes([0xC0 | 8]) + b"cccc"))
-    assert parser2.marcas == [100, 200, 300]
+    assert parser2.marcas == [100, 200, 400]
+    # Y el caso de la review, tal cual: un fmt 0 de 23 seguido de un fmt 3 da 46, no 23.
+    r3 = _reescritor_con_handshake()
+    parser3 = ParserRtmp()
+    parser3.alimentar(r3.alimentar(_chunk_fmt0(8, 8, 1, 23, b"aaaa")))
+    parser3.alimentar(r3.alimentar(bytes([0xC0 | 8]) + b"bbbb"))
+    assert parser3.marcas == [23, 46]
 
 
 def test_el_set_chunk_size_del_cliente_se_reescribe_al_de_salida():
@@ -540,7 +548,16 @@ def test_la_congestion_del_destino_no_tumba_la_sesion(ingest, rele):
     b1.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 2048)
     from vtshow.pod.twitch import Conexion
     conexion = Conexion(a2, b1, CLAVE.encode())
-    filtro = ReemplazoEnFlujo(b"zzzz-nunca", b"yyyy")
+
+    class FiltroDirecto:
+        """Un filtro de mentira que pasa todo: lo que se prueba aquí es la bomba, no el filtro
+        (el filtro de bytes crudos que usaba este hueco se quitó con la re-review
+        de las 16:30 del #103 porque el relé ya no lo usa)."""
+        def alimentar(self, datos):
+            return datos
+        def soltar(self):
+            return b""
+    filtro = FiltroDirecto()
     hilo = threading.Thread(target=rele._bombear, args=(conexion, a2, b1, filtro), daemon=True)
     hilo.start()
     try:
@@ -590,33 +607,6 @@ def test_la_respuesta_con_la_clave_no_la_devuelve_a_ffmpeg(ingest, rele):
 
 
 # ── el filtro de bytes, por piezas ──────────────────────────────────
-
-def test_el_filtro_solo_retiene_el_principio_del_marcador():
-    f = ReemplazoEnFlujo(MARCADOR.encode(), CLAVE.encode(), ventana=1024)
-    assert f.alimentar(b"abc") == b"abc"                    # nada que pueda ser el marcador: sale ya
-    assert f.alimentar(b"xy" + MARCADOR[:4].encode()) == b"xy"   # solo se retiene ese principio
-    resto = f.alimentar(MARCADOR[4:].encode() + b"fin")
-    assert resto == CLAVE.encode() + b"fin"                 # al completarse, se sustituye
-    assert f.alimentar(b"mas") == b"mas"
-
-def test_el_filtro_reemplaza_todas_las_apariciones_sin_ventana():
-    """La media de la review del #103: el filtro se apagaba tras el primer reemplazo y la segunda
-    y tercera copia de la clave salían tal cual."""
-    f = ReemplazoEnFlujo(CLAVE.encode(), MARCADOR.encode())
-    datos = f"uno {CLAVE} dos {CLAVE} tres {CLAVE}".encode()
-    assert f.alimentar(datos) == f"uno {MARCADOR} dos {MARCADOR} tres {MARCADOR}".encode()
-    partido = ReemplazoEnFlujo(CLAVE.encode(), MARCADOR.encode())
-    salida = partido.alimentar(f"a{CLAVE[:5]}".encode()) + partido.alimentar(f"{CLAVE[5:]}b{CLAVE}c".encode())
-    assert salida == f"a{MARCADOR}b{MARCADOR}c".encode()    # también a trozos, y también la segunda
-
-def test_el_filtro_suelta_lo_retenido_y_avisa_si_no_hubo_marcador():
-    f = ReemplazoEnFlujo(MARCADOR.encode(), CLAVE.encode(), ventana=8)
-    assert f.alimentar(b"12345678") == b"12345678" and f.agotada   # pasada la ventana, todo pasa y queda el aviso
-    assert f.alimentar(b"90") == b"90"
-    g = ReemplazoEnFlujo(MARCADOR.encode(), CLAVE.encode(), ventana=1024)
-    g.alimentar(b"abc" + MARCADOR[:3].encode())
-    assert g.soltar() == MARCADOR[:3].encode()              # lo retenido se suelta tal cual al esperar
-
 
 def test_aviso_temprano_si_el_playpath_no_trae_el_marcador(ingest):
     """La baja de la review del #103: el aviso salía al cerrar la conexión, horas después; ahora
@@ -706,12 +696,14 @@ def test_el_vencimiento_a_media_transmision_corta_la_salida(ingest):
 
 def test_un_fallo_suelto_de_la_autorizacion_no_corta(ingest):
     """La baja de la review del #103: una sola consulta fallida (un tropiezo de red) no puede
-    tumbar un stream en vivo; hacen falta los fallos seguidos que pide el vigilante."""
+    tumbar un stream en vivo; hacen falta los fallos seguidos que pide el vigilante. Un fallo de
+    red se modela con None (sin confirmar), no con False: False es una negativa confirmada del
+    Núcleo y corta en esa revisión (ver la prueba siguiente)."""
     estado = {"llamadas": 0}
 
-    def autorizacion() -> bool:
+    def autorizacion():
         estado["llamadas"] += 1
-        return estado["llamadas"] != 6                      # un solo fallo suelto, ya con la conexión viva
+        return None if estado["llamadas"] == 6 else True   # un solo fallo suelto, ya con la conexión viva
 
     rele = hacer_rele(ingest, autorizacion=autorizacion, revision_s=0.05)
     rele.iniciar()
@@ -722,6 +714,55 @@ def test_un_fallo_suelto_de_la_autorizacion_no_corta(ingest):
         time.sleep(0.8)                                     # varios ciclos del vigilante, fallo incluido
         assert rele.conexiones                              # la salida sigue en pie
         assert estado["llamadas"] > 6
+        cliente.close()
+    finally:
+        rele.detener()
+
+
+def test_una_negativa_confirmada_corta_en_esa_revision(ingest):
+    """La media de la re-review de las 16:30 del #103: un `vigente: false` que el Núcleo contesta
+    bien NO es un fallo de red. Contarlo hasta FALLOS_PARA_CORTAR dejaba la salida viva 3
+    revisiones (60–90 s) tras una revocación; #112 da por hecho que el relé corta de inmediato."""
+    estado = {"llamadas": 0, "negativas": 0}
+
+    def autorizacion():
+        estado["llamadas"] += 1
+        if estado["llamadas"] <= 2:
+            return True
+        estado["negativas"] += 1
+        return False                                        # negativa confirmada, desde la primera
+
+    rele = hacer_rele(ingest, autorizacion=autorizacion, revision_s=0.05)
+    rele.iniciar()
+    try:
+        cliente = cliente_del_rele(rele)
+        handshake_y_comandos(cliente)
+        assert esperar(lambda: bool(rele.conexiones))
+        assert esperar(lambda: not rele.conexiones)         # cortó…
+        assert estado["negativas"] == 1                     # …tras UNA sola negativa confirmada
+        assert "revocó o venció" in rele.motivo_corte
+        cliente.close()
+    finally:
+        rele.detener()
+
+
+def test_tres_fallos_sin_confirmar_si_cortan(ingest):
+    """El otro lado de la misma regla: los fallos de red/token (None) sí cuentan, y al llegar a
+    FALLOS_PARA_CORTAR seguidos la salida se corta igual."""
+    estado = {"llamadas": 0}
+
+    def autorizacion():
+        estado["llamadas"] += 1
+        return True if estado["llamadas"] == 1 else None    # la conexión entra; luego, pura red caída
+
+    rele = hacer_rele(ingest, autorizacion=autorizacion, revision_s=0.05)
+    rele.iniciar()
+    try:
+        cliente = cliente_del_rele(rele)
+        handshake_y_comandos(cliente)
+        assert esperar(lambda: bool(rele.conexiones))
+        assert esperar(lambda: not rele.conexiones)         # a la tercera sin confirmar, cortó
+        assert estado["llamadas"] >= 4                      # 1 del atender + 3 del vigilante
         cliente.close()
     finally:
         rele.detener()
@@ -788,9 +829,23 @@ def test_autorizacion_api_contra_un_servidor_de_mentira(tmp_path):
     try:
         assert consulta() is True
         estado["vigente"] = False
-        assert consulta() is False                          # la de otro momento ya no vale
+        assert consulta() is False                          # negativa CONFIRMADA: False, no None
     finally:
         servidor.shutdown()
+
+
+def test_autorizacion_api_sin_consulta_devuelve_none_no_false(tmp_path):
+    """La distinción de la re-review de las 16:30 del #103, en la propia `AutorizacionApi`: si no
+    se pudo consultar (servidor caído o token ilegible) el resultado es None — «sin confirmar» —,
+    no False; solo una respuesta válida con `vigente: false` es False."""
+    token = tmp_path / "token.txt"
+    token.write_text("token-de-mentira", "utf-8")
+    caido = AutorizacionApi(f"http://127.0.0.1:{puerto_libre()}", "pixela", str(token),
+                            timeout_s=2.0, registrar=lambda t: None)
+    assert caido() is None                                  # nadie contesta: sin confirmar
+    sin_token = AutorizacionApi("http://127.0.0.1:1", "pixela", str(tmp_path / "no-existe.txt"),
+                                timeout_s=2.0, registrar=lambda t: None)
+    assert sin_token() is None                              # token ilegible: sin confirmar
 
 
 # ── arranque limpio y canario ───────────────────────────────────────
@@ -1014,18 +1069,28 @@ def verificar_sin_timeout_heredado():
         ingest.detener()
 
 
-def verificar_retencion_y_soltar_del_filtro():
-    """La retención y el `soltar` de `ReemplazoEnFlujo` (la casilla del #96 que la re-review del
-    #103 echó en falta): retiene SOLO el principio de lo buscado, lo suelta tal cual al vencer la
-    espera, y un reemplazo partido entre dos trozos se completa al llegar el resto."""
-    f = ReemplazoEnFlujo(CLAVE.encode(), MARCADOR.encode())
-    assert f.alimentar(b"principio " + CLAVE[:5].encode()) == b"principio "
-    assert f.retenido == CLAVE[:5].encode()                 # se retuvo solo el principio de la clave
-    assert f.soltar() == CLAVE[:5].encode()                 # y se suelta tal cual, sin perder ni un byte
-    assert f.retenido == b""
-    g = ReemplazoEnFlujo(CLAVE.encode(), MARCADOR.encode())
-    salida = g.alimentar(b"x" + CLAVE[:7].encode()) + g.alimentar(CLAVE[7:].encode() + b"y")
-    assert salida == b"x" + MARCADOR.encode() + b"y"        # partido en dos trozos, se reemplaza igual
+def verificar_soltar_del_reescritor():
+    """La retención del relé REAL (la casilla del #96 tras la re-review de las 16:30 del #103):
+    `ReescritorRtmp` retiene el handshake que llega a trozos sin emitir nada, y su `soltar` lo
+    devuelve tal cual y deja el resto de la conexión pasando sin parsear."""
+    r = ReescritorRtmp(MARCADOR.encode(), CLAVE.encode())
+    trozo = b"\x03" + bytes(100)                            # un principio de C0+C1, a medias
+    assert r.alimentar(trozo) == b""                        # retenido: aún no sale nada
+    assert r.soltar() == trozo                              # y se suelta tal cual, sin perder ni un byte
+    assert r.alimentar(b"lo-que-siga") == b"lo-que-siga"    # degradado a transparente, pero no se traba
+
+
+def verificar_estado_hasta_chunk_entero():
+    """El estado del reescritor solo se aplica con el chunk entero en el búfer (la alta que la
+    re-review anterior cazó y la de las 16:30 volvió a pedir como mutación): un fmt 1 partido en
+    dos trozos suma su delta UNA vez."""
+    r = _reescritor_con_handshake()
+    parser = ParserRtmp()
+    parser.alimentar(r.alimentar(_chunk_fmt0(8, 8, 1, 100, b"aaaa")))
+    chunk = _chunk_fmt1(8, 8, 23, b"bbbb")
+    assert r.alimentar(chunk[:5]) == b""
+    parser.alimentar(r.alimentar(chunk[5:]))
+    assert parser.marcas == [100, 123]
 
 
 def verificar_sin_autorizacion_no_sale():

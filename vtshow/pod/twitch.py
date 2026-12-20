@@ -22,8 +22,10 @@ FFmpeg nunca ve la clave de transmisión. Transmite a un relé que escucha en es
   verlo), no al cerrar la conexión;
 - solo deja salir mientras el Núcleo tenga una autorización de autonomía **vigente para ese
   personaje**: la consulta al arrancar y la repite en un hilo vigilante; si se revoca o vence a media
-  transmisión, corta las conexiones y registra el motivo (sin la clave, nunca). Una sola consulta
-  fallida no corta nada: hacen falta `FALLOS_PARA_CORTAR` fallos seguidos.
+  transmisión, corta las conexiones y registra el motivo (sin la clave, nunca). La consulta distingue
+  tres resultados: vigente, **no vigente confirmado** (el Núcleo contestó bien `vigente: false`:
+  corta en esa misma revisión) y **sin confirmar** (fallo de red, de token o respuesta rara: una
+  sola consulta así no corta nada, hacen falta `FALLOS_PARA_CORTAR` seguidas).
 
 La clave se lee **una sola vez**, de su archivo de secretos, al arrancar el relé. No va en argumentos
 (visible en `ps`), ni en el entorno, ni en registros, ni en errores: solo vive en la memoria del relé
@@ -69,60 +71,6 @@ _TAM_CHUNK_MAX = 0xFFFFFF
 
 def _registrar(texto: str) -> None:
     print(f"[rele-twitch] {texto}", file=sys.stderr, flush=True)
-
-
-# ── sustitución en flujo de bytes (el sentido Twitch→FFmpeg) ───────
-
-class ReemplazoEnFlujo:
-    """Reemplaza `buscar` por `reemplazar` en un flujo de bytes que llega en trozos de cualquier tamaño.
-
-    Reemplaza **todas** las apariciones (la review del #103 cazó que el filtro se apagaba tras la
-    primera y la segunda copia de la clave pasaba tal cual). Retiene, como mucho, la cola que es
-    prefijo propio de `buscar` (lo único que puede completar la palabra en el siguiente trozo); todo
-    lo demás sale en el momento. Con `ventana`, si la ventana se agota sin encontrar `buscar`, lo
-    retenido sale tal cual, `agotada` queda en True y el filtro deja de retener (pasa todo).
-    """
-
-    def __init__(self, buscar: bytes, reemplazar: bytes, ventana: int | None = None):
-        if not buscar:
-            raise ValueError("lo que se busca no puede estar vacío")
-        self.buscar = buscar
-        self.reemplazar = reemplazar
-        self.ventana = ventana
-        self.hecho = False               # ya hubo al menos un reemplazo
-        self.agotada = False             # la ventana se agotó sin encontrar `buscar`
-        self._retenido = b""
-        self._vistos = 0
-
-    def alimentar(self, datos: bytes) -> bytes:
-        if self.agotada:
-            return datos
-        buf = self._retenido + datos
-        self._vistos += len(datos)
-        partes = buf.split(self.buscar)
-        if len(partes) > 1:
-            self.hecho = True
-            self._retenido = b""
-            return self.reemplazar.join(partes)
-        if self.ventana is not None and self._vistos - len(self._retenido) >= self.ventana:
-            self.agotada = True
-            self._retenido = b""
-            return buf
-        # Retener solo la cola que puede ser el principio de `buscar`; el resto sale ya.
-        tope = min(len(buf), len(self.buscar) - 1)
-        while tope > 0 and not self.buscar.startswith(buf[-tope:]):
-            tope -= 1
-        self._retenido = buf[-tope:] if tope else b""
-        return buf[:len(buf) - tope] if tope else buf
-
-    def soltar(self) -> bytes:
-        """Lo retenido, tal cual: se acabó la espera (no llegó nada nuevo en el tiempo de retención)."""
-        resto, self._retenido = self._retenido, b""
-        return resto
-
-    @property
-    def retenido(self) -> bytes:
-        return self._retenido
 
 
 # ── AMF0: reescribir cadenas dentro de un mensaje de comando ───────
@@ -375,9 +323,11 @@ class ReescritorRtmp:
             nueva_longitud = int.from_bytes(cab[3:6], "big")
             nuevo_tipo = cab[6]
             nuevo_flujo = int.from_bytes(cab[7:11], "little")
-            # El delta también se deriva de dos marcas absolutas seguidas: si el siguiente
-            # mensaje abre con fmt 3, su delta es la diferencia entre esta marca y la anterior.
-            nuevo_delta = (nueva_marca - estado.marca) if estado.iniciado else estado.delta
+            # El delta que deja un fmt 0 es su marca ABSOLUTA, no la diferencia contra la marca
+            # anterior (así lo dicen la especificación de RTMP y el lector de ffmpeg, y lo cazó la
+            # re-review de las 16:30 del #103): si el siguiente mensaje abre con fmt 3, suma esa
+            # marca entera — un fmt 0 de 23 seguido de un fmt 3 da 46, no 23.
+            nuevo_delta = nueva_marca
             abre = True
         elif fmt == 1:
             nuevo_delta = ext if con_ext else int.from_bytes(cab[0:3], "big")
@@ -528,11 +478,16 @@ def autorizacion_desde_anfitrion(anfitrion, slug: str) -> Callable[[], bool]:
 class AutorizacionApi:
     """La misma consulta, pero por la API del Núcleo (así la hace el pod, que no tiene la base).
 
-    Ante cualquier fallo (red, token, respuesta rara) responde False: sin autorización demostrada
-    no se sale. El token se lee de su archivo en cada consulta, como hace el Conductor con el suyo;
-    la clave de transmisión jamás pasa por aquí. La ruta exige el alcance de solo lectura
-    `autonomia` (el del cliente `pod`, o el que suma el token del Conductor): un token que solo
-    pudiera leer esto no puede autorizarse a sí mismo.
+    Devuelve tres resultados, que el vigilante trata distinto (la media de la re-review de las
+    16:30 del #103): True si el Núcleo contestó `vigente: true`; False si contestó bien
+    `vigente: false` — una negativa **confirmada**, que corta en esa revisión —; y None si **no
+    se pudo consultar** (red, token ilegible o rechazado, respuesta rara): solo esos fallos
+    cuentan hasta `FALLOS_PARA_CORTAR`. Sin autorización demostrada no se sale igual: en el
+    arranque y al aceptar una conexión, None vale lo mismo que False. El token se lee de su
+    archivo en cada consulta, como hace el Conductor con el suyo; la clave de transmisión jamás
+    pasa por aquí. La ruta exige el alcance de solo lectura `autonomia` (el del cliente `pod`,
+    o el que suma el token del Conductor): un token que solo pudiera leer esto no puede
+    autorizarse a sí mismo.
     """
 
     def __init__(self, api_url: str, slug: str, token_archivo: str, *, timeout_s: float = 10.0,
@@ -544,19 +499,22 @@ class AutorizacionApi:
         self.registrar = registrar
         self._ultimo_error = ""
 
-    def __call__(self) -> bool:
+    def __call__(self) -> bool | None:
         import httpx
         try:
             token = Path(self.token_archivo).read_text("utf-8").strip()
             r = httpx.get(self.url, headers={"Authorization": f"Bearer {token}"}, timeout=self.timeout_s, trust_env=False)
             r.raise_for_status()
-            return bool(r.json().get("vigente"))
-        except Exception as e:      # sin autorización demostrada, no se sale; el detalle no lleva secretos
+            datos = r.json()
+            if not isinstance(datos, dict) or "vigente" not in datos:
+                raise ValueError("la respuesta de autonomía no trae «vigente»")
+            return bool(datos["vigente"])
+        except Exception as e:      # no se pudo consultar: None, distinto de una negativa confirmada
             detalle = f"{type(e).__name__}: {e}"
             if detalle != self._ultimo_error:
                 self._ultimo_error = detalle
                 self.registrar(f"no se pudo comprobar la autorización de {self.slug} ({detalle}): no se sale")
-            return False
+            return None
 
 
 # ── el relé ─────────────────────────────────────────────────────────
@@ -811,8 +769,12 @@ class ReleTwitch:
 
     def _vigilar(self) -> None:
         """Si la autorización se revoca o vence a media transmisión, la salida se corta y queda el
-        motivo. Una consulta que falla una vez no corta nada (puede ser un tropiezo de red): hacen
-        falta `fallos_para_cortar` fallos seguidos, y un éxito reinicia la cuenta."""
+        motivo. Una **negativa confirmada** (la consulta contestó «no vigente») corta en esa misma
+        revisión: esperar a juntar fallos dejaba la salida viva 60–90 s tras una revocación (la
+        media de la re-review de las 16:30 del #103, y #112 da por hecho el corte inmediato).
+        Solo los fallos **sin confirmar** (None: red, token, respuesta rara) cuentan: hacen falta
+        `fallos_para_cortar` seguidos, y un «vigente» reinicia la cuenta. Un callable que solo
+        devuelve True/False (la tabla directa, un lambda) confirma con su False."""
         fallos = 0
         while not self._parar.wait(self.revision_s):
             with self._lock:
@@ -820,8 +782,15 @@ class ReleTwitch:
             if not vivas:
                 fallos = 0
                 continue
-            if self.autorizacion():
+            resultado = self.autorizacion()
+            if resultado:
                 fallos = 0
+                continue
+            if resultado is not None:               # False confirmado: corta ya, sin juntar fallos
+                self.motivo_corte = "la autorización de autonomía se revocó o venció durante la transmisión"
+                self.registrar(f"cortando la salida: {self.motivo_corte}")
+                for c in vivas:
+                    c.cerrar(self.motivo_corte)
                 continue
             fallos += 1
             if fallos < self.fallos_para_cortar:
