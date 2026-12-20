@@ -242,9 +242,10 @@ def leer_salud_escena(base: str, timeout: float = 3.0) -> dict[str, Any]:
     APROBADO igual (#65). Sin servidor o sin respuesta, queda el error: no saber no es «página viva».
     """
     import urllib.error
+    import urllib.parse
     import urllib.request
     try:
-        with urllib.request.urlopen(f"{base.rstrip('/')}/v1/salud", timeout=timeout) as r:
+        with urllib.request.urlopen(urllib.parse.urljoin(base, "/v1/salud"), timeout=timeout) as r:
             d = json.loads(r.read())
     except urllib.error.HTTPError as e:
         return {"error": f"el servidor de escenas respondió {e.code}"}

@@ -21,6 +21,7 @@ const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const raiz = $("escenario");
 const errores = [];
+let timeouts = 0; // fetches propios que cumplieron su tope: salen en la foto (ver `foto`), no se tragan en silencio
 const efectos = [];
 const medios = new Map(); // clave → {el, estado}
 const terminadas = []; // claves de música de receta que ya se apagaron
@@ -469,6 +470,26 @@ async function fetchConTope(url, topeMs, opciones = {}) {
   const t = setTimeout(() => ctl.abort(), topeMs);
   try {
     return await fetch(url, { ...opciones, signal: ctl.signal });
+  } catch (e) {
+    if (e?.name === "AbortError") timeouts++;
+    throw e;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+/** Como `fetchConTope`, pero el tope cubre también leer el cuerpo: el timer se limpia después
+ * del `.json()`, no al llegar los headers — un cuerpo atorado colgaba el bucle de órdenes igual
+ * que una petición que nunca se resuelve. */
+async function fetchJSONConTope(url, topeMs, opciones = {}) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), topeMs);
+  try {
+    const r = await fetch(url, { ...opciones, signal: ctl.signal });
+    return await r.json();
+  } catch (e) {
+    if (e?.name === "AbortError") timeouts++;
+    throw e;
   } finally {
     clearTimeout(t);
   }
@@ -479,11 +500,11 @@ async function bucleOrdenes() {
   for (;;) {
     try {
       if (seq === null) {
-        seq = (await (await fetchConTope("/v1/ordenes", 2000)).json()).seq; // al abrir (o recargar) no se repite lo viejo
-        const { escena_pedida } = await (await fetchConTope("/escenario.json", 2000)).json(); // …pero la escena sí es la última pedida
+        seq = (await fetchJSONConTope("/v1/ordenes", 2000)).seq; // al abrir (o recargar) no se repite lo viejo
+        const { escena_pedida } = await fetchJSONConTope("/escenario.json", 2000); // …pero la escena sí es la última pedida
         cambiar(escena_pedida);
       }
-      const r = await (await fetchConTope(`/v1/ordenes?desde=${seq}&espera=20`, 25000)).json();
+      const r = await fetchJSONConTope(`/v1/ordenes?desde=${seq}&espera=20`, 25000);
       for (const o of r.ordenes) {
         seq = Math.max(seq, o.seq);
         try { manejar(o); } catch (e) { error(`orden ${o.tipo}: ${e.message}`); }
@@ -507,7 +528,7 @@ function foto() {
     fondo: fondo ? { lista: fondo.lista, pista: fondo.i, sonando: !fondo.audio.paused, volumen: +fondo.audio.volume.toFixed(3) } : null,
     medios: Object.fromEntries([...medios].map(([k, m]) => [k, m.estado])),
     efectos,
-    pagina: { ancho: s?.ancho, alto: s?.alto, avatar_listo: Boolean(avatar?.listo), errores, fuente_letra: fuenteLetra },
+    pagina: { ancho: s?.ancho, alto: s?.alto, avatar_listo: Boolean(avatar?.listo), errores, timeouts, fuente_letra: fuenteLetra },
   };
 }
 

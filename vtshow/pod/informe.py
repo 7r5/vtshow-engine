@@ -372,8 +372,13 @@ def _pagina(muestras: list[dict]) -> dict | None:
         return None
     con_salud = [d for d in datos if "pagina_viva" in d]
     edades = [d["edad_ms"] for d in con_salud if isinstance(d.get("edad_ms"), (int, float))]
-    return {"muestras": len(datos), "con_salud": len(con_salud), "viva": sum(1 for d in con_salud if d["pagina_viva"]),
-            "edad_ms_max": max(edades) if edades else None, "edad_ms_ultima": edades[-1] if edades else None}
+    ultima = datos[-1]
+    return {"muestras": len(datos), "con_salud": len(con_salud),
+            "con_error": len(datos) - len(con_salud),
+            "viva": sum(1 for d in con_salud if d["pagina_viva"]),
+            "edad_ms_max": max(edades) if edades else None,
+            "edad_ms_ultima": ultima.get("edad_ms") if isinstance(ultima.get("edad_ms"), (int, float)) else None,
+            "ultima_error": ultima.get("error")}
 
 
 def _capturas(carpeta: Path) -> dict:
@@ -525,9 +530,14 @@ def a_markdown(r: dict, v: Veredicto, u: Umbrales) -> str:
         p = r["pagina"]
         L += ["## Página de escenas (informativo; no cambia el veredicto)", ""]
         if p["con_salud"]:
+            ultima = (f"error ({p['ultima_error']})" if p["ultima_error"] else
+                      "—" if p["edad_ms_ultima"] is None else f"{p['edad_ms_ultima']:.0f}")
             L += [f"La página reportó fresca (`pagina_viva`) en {p['viva']} de {p['con_salud']} muestras con salud; "
                   f"`edad_ms` mayor vista: {'—' if p['edad_ms_max'] is None else f'{p['edad_ms_max']:.0f}'}; "
-                  f"en la última muestra: {'—' if p['edad_ms_ultima'] is None else f'{p['edad_ms_ultima']:.0f}'}.", ""]
+                  f"en la última muestra: {ultima}.", ""]
+            if p["con_error"]:
+                L += [f"En {p['con_error']} de {p['muestras']} muestras no se pudo leer la salud de la página "
+                      "(error): no cuentan como página viva ni salen de la razón en silencio.", ""]
         else:
             L += [f"En ninguna de las {p['muestras']} muestras se pudo leer la salud de la página (quedó el error en cada una).", ""]
         L += ["Que esto pase a ser parte del criterio de aprobación espera el umbral que fije el manager antes de la próxima "
