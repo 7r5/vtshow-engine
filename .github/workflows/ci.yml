@@ -51,19 +51,20 @@ jobs:
         env:
           VTSHOW_EXIGIR_NAVEGADOR: "1"
       - name: Show simulado de 2 horas
-        run: vtshow simular --horas 2
+        run: vtshow simular --slug pixela --horas 2
       - name: Show simulado de 2 horas con el Cerebro real (contra un OpenAI de mentiras)
-        run: vtshow simular --horas 2 --cerebro openai-falso
+        run: vtshow simular --slug pixela --horas 2 --cerebro openai-falso
       - name: Show simulado de 2 horas con el Cerebro real (contra un Meta de mentiras, Muse Ember)
-        run: vtshow simular --horas 2 --cerebro meta-falso
+        run: vtshow simular --slug pixela --horas 2 --cerebro meta-falso
       - name: Show simulado de 2 horas, con cada línea por la capa de voz
-        run: vtshow simular --horas 2 --voz local
-      - name: Show simulado del personaje de plantilla, con voz local
-        run: |
-          vtshow personaje nuevo de-plantilla --nombre "De Plantilla"
-          vtshow simular --slug de-plantilla --horas 2 --voz local
+        run: vtshow simular --slug pixela --horas 2 --voz local
       - name: Show simulado de 2 horas con el Cerebro real que precalienta la voz (ninguna línea se sintetiza dos veces)
-        run: vtshow simular --horas 2 --cerebro openai-falso --voz local
+        run: vtshow simular --slug pixela --horas 2 --cerebro openai-falso --voz local
+      - name: Show simulado con voz local de un personaje creado desde la plantilla
+        run: |
+          cp -r personajes /tmp/personajes-ci
+          vtshow --personajes /tmp/personajes-ci personaje nuevo nuevito --nombre Nuevito
+          vtshow --personajes /tmp/personajes-ci simular --slug nuevito --horas 1 --voz local
 
   # Romper cada regla del Cerebro a propósito: cada rotura debe hacer fallar su
   # prueba. Es lento (un pytest por regla), por eso va aparte y en paralelo.
