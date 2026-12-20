@@ -63,6 +63,30 @@ def test_corrige_la_mitad_cuando_la_voz_va_al_doble():
     assert ev.bpm == 126.0 and ev.corregido and "corregido" in ev.aviso
 
 
+def test_no_corrige_un_medido_en_rango_aunque_la_voz_apunte_a_otra_octava():
+    """La envolvente se equivoca de octava igual que el estimador: sus inicios siguen el canto.
+
+    Los casos son los de la revisión del PR #114: un medido bueno en 70–140 con la voz en
+    blancas (apoya la mitad) o en corcheas (apoya el doble) se queda, dudoso y con aviso.
+    Solo se corrige si el medido está fuera de 70–140 y la corrección cae dentro.
+    """
+    for medido, tempo_voz in [(86.0, 43), (120.0, 60), (100.0, 200), (110.0, 220), (123.0, 246)]:
+        ev = bpm_mod.evaluar(medido, envolvente_pulsos(tempo_voz))
+        assert ev.bpm == medido and not ev.corregido and ev.dudoso and "dudoso" in ev.aviso, \
+            f"{medido} con la voz a {tempo_voz}: {ev}"
+
+
+def test_estimar_no_pliega_un_intervalo_de_dos_tiempos_dentro_del_rango():
+    """El pliegue es solo al rango amplio 240–1500 ms, no a una sola octava (revisión del PR #114).
+
+    A 86 BPM el intervalo de dos tiempos (1395 ms) cae dentro del rango y se queda: la
+    reestimación de una voz en blancas da 43, no 86. Por eso `evaluar` no puede fiarse de
+    la otra octava cuando el medido ya está en 70–140.
+    """
+    est = bpm_mod.estimar(boca.decodificar(envolvente_pulsos(43)), boca.PASO_MS)
+    assert est is not None and abs(est[0] - 43) <= 0.06 * 43 and est[1] >= bpm_mod.CLARIDAD_MIN
+
+
 def test_sin_confirmacion_fuera_del_rango_es_dudoso_y_usa_el_conservador():
     ev = bpm_mod.evaluar(172.0, envolvente_rafagas())
     assert ev.bpm == 86.0 and ev.dudoso and not ev.corregido and "dudoso" in ev.aviso
@@ -70,9 +94,16 @@ def test_sin_confirmacion_fuera_del_rango_es_dudoso_y_usa_el_conservador():
     assert ev.bpm == 90.0 and ev.dudoso and "dudoso" in ev.aviso
 
 
-def test_sin_confirmacion_dentro_del_rango_el_conservador_es_el_medido():
+def test_sin_confirmacion_dentro_del_rango_el_conservador_es_el_medido_y_se_avisa():
+    """#57 pide aviso «BPM dudoso» siempre que no sea seguro (revisión del PR #114).
+
+    Antes un medido en 70–140 sin confirmación salía dudoso pero sin aviso: el valor
+    conservador es el medido, pero el aviso va igual.
+    """
     ev = bpm_mod.evaluar(96.5, envolvente_rafagas())
-    assert ev.bpm == 96.5 and ev.dudoso and ev.aviso is None
+    assert ev.bpm == 96.5 and ev.dudoso and not ev.corregido and "dudoso" in ev.aviso
+    ev = bpm_mod.evaluar(96.5, None)
+    assert ev.bpm == 96.5 and ev.dudoso and "dudoso" in ev.aviso
 
 
 @pytest.mark.parametrize("medido,esperado", [(172.0, 86.0), (63.0, 126.0), (200.0, 100.0),
@@ -90,7 +121,7 @@ def test_el_balanceo_del_plan_usa_el_bpm_corregido(nucleo, p, raiz, cliente, mon
     cid = pedir(p)
     adaptador(raiz, cliente).servir(una_vez=True)
     c = cancion(p, cid)
-    assert c["estado"] == "lista" and c["bpm"] == 172.0
+    assert c["estado"] == "lista" and c["bpm"] == 126.0
     from vtshow.nucleo import canto
-    assert canto.plan(p, cid)["balanceo"]["bpm"] == 172.0
+    assert canto.plan(p, cid)["balanceo"]["bpm"] == 126.0
     assert any("BPM corregido" in a for a in alarmas(p))
