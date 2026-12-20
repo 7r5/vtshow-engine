@@ -570,6 +570,7 @@ Hito 3, la voz: ElevenLabs con caché, y una voz local para probar sin keys. Có
 | Dónde viven los secretos | `datos/secretos/elevenlabs.yaml` (`api_key`) o `ELEVENLABS_API_KEY`; el id de la voz en `datos/secretos/<slug>.yaml` (`voz.secreto_voz_id`) | La key es de la cuenta y la voz es del personaje; ninguna entra al repo y `validar` lo revisa |
 | Caché | Dos niveles: «limpio» (lo que entrega el proveedor, lo único que cuesta) y «fx» (esa voz con su filtro). Clave = SHA-256 de proveedor+voz+modelo+texto (y filtro, parámetros y `FX_VERSION`) | Lo ya dicho no se paga dos veces y reajustar un filtro cuesta cero, como en el reproductor de siempre |
 | Caché sin sorpresas | `.wav` + `.json` con SHA-256 y largo; se escribe en archivo temporal y se renombra, el `.json` va al final; lo que no coincide se borra y se pide de nuevo; no guarda el texto; `podar()` borra primero lo que se rehace gratis | Un audio cortado en disco sonaría cortado al aire; en la caché hay nombres de fans |
+| Caché a 44.1 kHz (costo del #22) | El WAV cacheado a 44.1 kHz pesa el doble por segundo que el de 22.05 kHz, así que un mismo `max_cache_bytes` guarda la mitad de voz; el «~3× menos peso» de la fila «Formato» es solo de la descarga (MP3 contra `pcm_22050`), no de la caché. Además, como el formato entra en la `huella`, cada línea ya cacheada se vuelve a sintetizar y pagar **una sola vez** tras el despliegue del #22. **Pendiente (decisión del manager):** subir el tope de la caché — hoy ningún llamador pasa `max_cache_bytes` a `crear_servicio`/`ServicioVoz`, así que no hay un tope vigente que subir sin cablearlo primero; no se sube en este PR. | La caché es WAV decodificado, no el MP3 descargado; anotarlo evita contar el ahorro de descarga como si fuera también de disco |
 | Nada se corta | El proveedor se acepta solo si el audio dura al menos 30 ms por letra y no es silencio (si no, se reintenta); `ClienteVoz` exige que el SHA-256 y la duración que manda el servidor coincidan; `estado()` dice «terminado» hasta el último milisegundo; solo `detener()` interrumpe, y solo lo llama el Conductor al interrumpir una tarea | Regla del manager: ninguna frase ni canto se corta |
 | Una vez por clave | `VozReal.reproducir` no vuelve a empezar una clave que ya suena o ya sonó | Un Conductor que se reinicia pregunta primero (`estado`) y nunca repite una frase |
 | Si ElevenLabs falla | 3 intentos (0.5 s y 1.5 s de espera) para 429, 5xx y red caída; sin reintento para key rechazada o petición inválida. Si no se logra, la línea falla con su código (`voz_proveedor_caido`…) y el Conductor la reintenta o la falla con alarma. **No** se rellena con la voz local | Una voz robótica entre frases de Pixela es peor que reportar el fallo |
@@ -596,8 +597,9 @@ Hito 3, la voz: ElevenLabs con caché, y una voz local para probar sin keys. Có
 5. **Voz local `es-419`** de `espeak-ng` para `es-MX`.
 6. ~~**Formato `pcm_22050`** en vez del `mp3_44100_128` de la receta.~~ Resuelto por el manager (#22, 2026-12-19):
    la comparación ciega de 3 frases en los dos formatos salió 2 de 3 para el MP3 y el cierre fue técnico
-   (ver la fila «Formato»). El formato es `mp3_44100_128`; el relleno del codificador MP3 agrega decenas de
-   ms de silencio en los bordes y no se recorta, porque ninguna frase se corta.
+   (ver la fila «Formato»). El formato es `mp3_44100_128`; el relleno del codificador MP3 agrega ~25 ms de
+   silencio al inicio y ~20 ms al final (un tono de 1000 ms sale con ~1045 ms en total) y no se recorta,
+   porque ninguna frase se corta. La boca sigue alineada porque su envolvente se mide del búfer real.
 7. **Pronunciación de «7r5».** La tabla del sistema actual dice «siete erre cinco»; se portó tal cual aunque en el aire
    se le dice «manager». Solo suena si alguien escribe ese usuario. Quitarla es borrar tres líneas de `personaje.yaml`.
 8. **Espacios dentro del nombre.** La tabla vieja aceptaba «7 r 5» y «nube canal» con cualquier separador; aquí solo

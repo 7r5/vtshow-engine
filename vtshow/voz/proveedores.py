@@ -22,7 +22,7 @@ import numpy as np
 
 from ..errores import Rechazado, VozNoDisponible
 from ..reloj import Reloj, RelojReal
-from .audio import FRECUENCIA, Audio, AudioInvalido
+from .audio import FRECUENCIA, Audio, AudioInvalido, hay_ffmpeg
 
 URL_ELEVENLABS = "https://api.elevenlabs.io"
 # El formato aprobado por el manager (#22, comparación ciega del 2026-12-19): MP3 de 44.1 kHz a
@@ -93,6 +93,11 @@ class ElevenLabs:
         return f"ElevenLabs(modelo={self.modelo_id!r})"
 
     def sintetizar(self, texto: str) -> Audio:
+        if not hay_ffmpeg():
+            # Sin ffmpeg el MP3 no se puede decodificar: fallar ANTES de pedir (y pagar) nada,
+            # sin reintentos y sin disfrazarlo de «proveedor caído».
+            raise VozNoDisponible("voz_sin_ffmpeg",
+                                  "falta ffmpeg para decodificar el MP3 de ElevenLabs: instálalo y vuelve a intentarlo")
         cuerpo = {"text": texto, "model_id": self.modelo_id}
         if self.modelo_id in _CON_IDIOMA:
             cuerpo["language_code"] = self.idioma
