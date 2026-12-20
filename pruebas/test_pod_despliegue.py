@@ -55,9 +55,11 @@ def test_chromium_tiene_memoria_compartida_de_sobra():
 
 
 def test_chromium_tiene_descriptores_de_sobra():
-    # La página del show abre ~250 descriptores por minuto y el Docker CE de WSL deja el límite blando
-    # en 1024: el renderer se queda sin descriptores en minutos, no puede crear memoria compartida
-    # («Too many open files») y Chromium se cae con SIGTRAP (issue #19).
+    # El ulimits MITIGA una fuga de descriptores y no la corrige: la página del show abre ~250 por
+    # minuto y el renderer no los suelta. El límite blando de 1024 del Docker CE de WSL solo hacía
+    # visible la fuga en minutos (sin descriptores no puede crear memoria compartida, «Too many
+    # open files», y Chromium se cae con SIGTRAP, issue #19); con 1048576 el tope se vuelve a
+    # agotar en ~70 h de Chromium continuo (1048576 / 250 / 60). La fuga se busca en el issue #116.
     nofile = COMPOSE["services"]["pod"]["ulimits"]["nofile"]
     assert nofile["soft"] >= 1048576 and nofile["hard"] >= nofile["soft"]
 
