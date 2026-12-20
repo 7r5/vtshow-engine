@@ -128,13 +128,18 @@ def _tipo_descriptor(destino: str) -> str:
     return "otros"
 
 
-def descriptores_de_un_proceso(carpeta_fd: Path) -> tuple[int, dict[str, int]]:
-    """Cuántos descriptores tiene abiertos un proceso y de qué tipo son. Sin permiso o si murió, (0, {})."""
+def descriptores_de_un_proceso(carpeta_fd: Path) -> tuple[int, dict[str, int]] | None:
+    """Cuántos descriptores tiene abiertos un proceso y de qué tipo son.
+
+    Si la carpeta `fd` no se puede leer (sin permiso o el proceso murió), regresa `None` — «no se
+    pudo leer» — en vez de un 0 que se sumaría como dato real y escondería la fuga (#116): es el
+    mismo criterio del resto del módulo, donde lo que no se puede leer se omite y no se inventa.
+    """
     total, por_tipo = 0, {}
     try:
         entradas = list(carpeta_fd.iterdir())
     except OSError:
-        return 0, {}
+        return None
     for entrada in entradas:
         try:
             destino = os.readlink(entrada)
@@ -147,9 +152,15 @@ def descriptores_de_un_proceso(carpeta_fd: Path) -> tuple[int, dict[str, int]]:
 
 
 def _es_renderer(carpeta: Path) -> bool:
-    """Si el proceso es un renderer de Chromium: su línea de comandos trae `--type=renderer`."""
+    """Si el proceso es un renderer de Chromium: su línea de comandos trae `--type=renderer`.
+
+    La `cmdline` se separa por `\\0` Y por espacios: los renderer que salen del zygote reescriben su
+    título con setproctitle y su `cmdline` queda como una sola cadena separada por espacios, así que
+    buscar el token solo entre los separados por `\\0` no los reconoce y no se registran sus
+    descriptores.
+    """
     try:
-        return b"--type=renderer" in (carpeta / "cmdline").read_bytes().split(b"\0")
+        return b"--type=renderer" in (carpeta / "cmdline").read_bytes().replace(b"\0", b" ").split()
     except OSError:
         return False
 
@@ -161,7 +172,8 @@ def leer_procesos(proc: str = "/proc", excluir_desde: int | None = None) -> dict
     `thp_bytes`: parte de esa memoria que está en páginas enormes; solo aparece si el kernel deja leerla.
     `descriptores_renderer` y `descriptores_renderer_por_tipo` (solo en el grupo de Chromium, y solo si
     se vio algún renderer): los descriptores abiertos de los renderer, para que la fuga del #19 se note
-    en el informe en vez de descubrirse cuando Chromium se cae con SIGTRAP.
+    en el informe en vez de descubrirse cuando Chromium se cae con SIGTRAP. Un renderer cuya carpeta
+    `fd` no se puede leer no se suma (ni como 0): si ningún renderer se pudo leer, no hay dato.
     """
     pagina = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
     filas: dict[int, tuple[str, int, int, int]] = {}
@@ -198,11 +210,13 @@ def leer_procesos(proc: str = "/proc", excluir_desde: int | None = None) -> dict
         if enormes is not None:
             g["thp_bytes"] = g.get("thp_bytes", 0) + enormes
         if grupo_de(comm) == "chromium" and _es_renderer(Path(proc) / str(pid)):
-            total, por_tipo = descriptores_de_un_proceso(Path(proc) / str(pid) / "fd")
-            g["descriptores_renderer"] = g.get("descriptores_renderer", 0) + total
-            acumulado = g.setdefault("descriptores_renderer_por_tipo", {})
-            for tipo, cuenta in por_tipo.items():
-                acumulado[tipo] = acumulado.get(tipo, 0) + cuenta
+            leidos = descriptores_de_un_proceso(Path(proc) / str(pid) / "fd")
+            if leidos is not None:               # fd ilegible: no se suma, ni como 0 (ver la función)
+                total, por_tipo = leidos
+                g["descriptores_renderer"] = g.get("descriptores_renderer", 0) + total
+                acumulado = g.setdefault("descriptores_renderer_por_tipo", {})
+                for tipo, cuenta in por_tipo.items():
+                    acumulado[tipo] = acumulado.get(tipo, 0) + cuenta
     return grupos
 
 
