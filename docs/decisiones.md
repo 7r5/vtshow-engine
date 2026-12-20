@@ -231,7 +231,7 @@ estaba por arrancar en la misma máquina y esta foto no la necesitaba.
 - **Memoria:** el modelo real trae 105 capas únicas (109 referencias desde los 40 estados, 178 cuadros).
   Decodificadas a tamaño natural suman 753.9 MB: no caben todas a la vez en el presupuesto de 256 MB, ni
   hace falta — la caché es LRU y lo fijado no se suelta. Lo fijado es hasta seis estados: la base, la cara
-  actual, la pedida y tres expresiones del plan (`fijarCache` toma la anterior, la vigente y la siguiente).
+  actual, la pedida y tres expresiones del plan (`fijarCache` toma la vigente y las dos que siguen).
   El estado más pesado suma 26.3 MB decodificado, así que el peor caso de lo
   fijado es ≤ 6 × 26.3 ≈ 158 MB: no pasa el presupuesto, el aviso de `excedido` no se dispara con este
   modelo y sobra ~1.6×. El calentamiento llena hasta el 60 % (153.6 MB) y para, por diseño. El paquete real no
