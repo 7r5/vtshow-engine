@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -15,38 +16,120 @@ from .sinventana import sin_ventana
 Linea = tuple[bool, str]
 
 
+NODE_MINIMO = 20
+
+
+def _mayor_node(version: str) -> int | None:
+    """El MAYOR de una salida de `node --version` («v24.22.1» → 24); None si no se puede leer."""
+    m = re.match(r"v?(\d+)", (version or "").strip())
+    return int(m.group(1)) if m else None
+
+
+def _lineas_depuracion(sal) -> str:
+    """La salida `-v` de yt-dlp va a stderr (y algo a stdout): se lee todo junto."""
+    return "\n".join(x for x in (getattr(sal, "stdout", None), getattr(sal, "stderr", None)) if x)
+
+
+def _version_ejs(texto: str) -> str | None:
+    """`yt_dlp_ejs-0.3.2` en la línea «Optional libraries» de `yt-dlp -v`: la versión que el binario real ve."""
+    m = re.search(r"yt_dlp_ejs-(\d[^\s,;]*)", texto or "")
+    return m.group(1) if m else None
+
+
+def _runtimes_js(texto: str) -> list[str] | None:
+    """La línea «JS runtimes» de `yt-dlp -v` («node-24.13.0», «deno-2.5.2», «none»…); None si no está."""
+    for linea in (texto or "").splitlines():
+        if "JS runtimes:" in linea:
+            resto = linea.split("JS runtimes:", 1)[1].strip()
+            return [x.strip() for x in resto.split(",") if x.strip()]
+    return None
+
+
 class DesafiosJS:
-    """Lo que yt-dlp necesita para resolver los desafíos de YouTube: el paquete `yt-dlp-ejs` en el mismo
-    Python de la cocina y Node para correrlo. Sin eso las bajadas dan 403 a puñados (#58: 11 de 29)."""
+    """Lo que yt-dlp necesita para resolver los desafíos de YouTube: el paquete `yt-dlp-ejs` y un runtime JS
+    que yt-dlp de verdad vea. Sin eso las bajadas dan 403 a puñados (#58: 11 de 29).
+
+    La fuente de verdad es el binario real de la configuración (`cfg.yt_dlp`): su salida `-v` lista las
+    bibliotecas opcionales (ahí `yt_dlp_ejs-<versión>`, la que ese yt-dlp va a usar, sea un .exe suelto o los
+    Scripts de otro intérprete) y la línea «JS runtimes» (qué runtime detectó, con su versión y si lo da por
+    soportado). Que Node esté en el PATH de quien corre `revisar` NO prueba que yt-dlp lo use: yt-dlp ≥ 2025.11
+    solo activa Deno por defecto y usa Node solo si se le pide (`--js-runtimes node` o su configuración).
+    Sin binario conocido se cae al camino anterior: `yt_dlp_ejs` en `python` y Node en el PATH."""
 
     def __init__(self, correr=subprocess.run, cual=shutil.which):
         self._correr, self._cual = correr, cual
 
-    def comprobar(self, python: str) -> list[Linea]:
+    def comprobar(self, python: str, yt_dlp: str | None = None) -> list[Linea]:
         r: list[Linea] = []
+        if yt_dlp:
+            r.extend(self._segun_yt_dlp(yt_dlp))
+        else:
+            r.extend(self._segun_python(python))
+        r.append(self._node())
+        return r
+
+    def _segun_python(self, python: str) -> list[Linea]:
         try:
             sal = self._correr([python, "-c",
                                 "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('yt_dlp_ejs') else 1)"],
                                capture_output=True, text=True, timeout=30, **sin_ventana())
             if sal.returncode == 0:
-                r.append((True, "yt-dlp-ejs está en el python de la cocina"))
-            else:
-                r.append((False, "falta yt-dlp-ejs en el python de la cocina: sin él YouTube da 403 al bajar "
-                                 f"(instálalo en ese python: {python} -m pip install yt-dlp-ejs)"))
+                return [(True, "yt-dlp-ejs está en el python de la cocina")]
+            return [(False, "falta yt-dlp-ejs en el python de la cocina: sin él YouTube da 403 al bajar "
+                            f"(instálalo en ese python: {python} -m pip install yt-dlp-ejs)")]
         except (OSError, subprocess.SubprocessError) as e:
-            r.append((False, f"no puedo comprobar yt-dlp-ejs en el python de la cocina ({python}): {e}"))
+            return [(False, f"no puedo comprobar yt-dlp-ejs en el python de la cocina ({python}): {e}")]
+
+    def _segun_yt_dlp(self, yt_dlp: str) -> list[Linea]:
+        """Preguntarle al yt-dlp real. Su `-v` sin URL sale con error tras imprimir la cabecera de depuración,
+        así que NO se exige código 0: se parsea lo que haya impreso."""
+        try:
+            sal = self._correr([yt_dlp, "-v"], capture_output=True, text=True, timeout=30, **sin_ventana())
+        except (OSError, subprocess.SubprocessError) as e:
+            return [(False, f"no puedo preguntarle al yt-dlp de la configuración ({yt_dlp} -v): {e}"),
+                    (False, "sin la salida de `yt-dlp -v` no sé qué runtime JS ve yt-dlp ni qué yt-dlp-ejs trae")]
+        texto = _lineas_depuracion(sal)
+        r: list[Linea] = []
+        version = _version_ejs(texto)
+        if version:
+            r.append((True, f"yt-dlp-ejs {version} según el yt-dlp real ({yt_dlp} -v)"))
+        else:
+            r.append((False, "el yt-dlp de la configuración no lista yt-dlp-ejs en sus bibliotecas opcionales "
+                             f"(`{yt_dlp} -v`): sin él YouTube da 403 al bajar (instala yt-dlp-ejs junto a ese "
+                             "yt-dlp, en su mismo intérprete o carpeta, no en otro python)"))
+        runtimes = _runtimes_js(texto)
+        if runtimes is None:
+            r.append((False, f"la salida de `{yt_dlp} -v` no trae la línea «JS runtimes»: no sé qué runtime JS ve yt-dlp"))
+        elif not runtimes or runtimes == ["none"]:
+            r.append((False, "yt-dlp no ve ningún runtime JS (su línea «JS runtimes» dice none): que Node esté en el "
+                             "PATH no basta, porque yt-dlp solo activa Deno por defecto y usa Node solo con "
+                             "`--js-runtimes node` o su archivo de configuración"))
+        else:
+            buenos = [x for x in runtimes if "unsupported" not in x.lower()]
+            if buenos:
+                r.append((True, "yt-dlp ve runtime JS: " + ", ".join(buenos) + " (línea «JS runtimes» de su -v)"))
+            else:
+                r.append((False, "yt-dlp ve runtime(s) JS pero ninguno soportado: " + ", ".join(runtimes) +
+                                 " (línea «JS runtimes» de su -v)"))
+        return r
+
+    def _node(self) -> Linea:
         nodo = self._cual("node")
         if not nodo:
-            r.append((False, "falta Node: yt-dlp-ejs lo necesita para resolver los desafíos de YouTube"))
-        else:
-            try:
-                sal = self._correr([nodo, "--version"], capture_output=True, text=True, timeout=30, **sin_ventana())
-                version = (sal.stdout or "").strip()
-                r.append((True, f"node responde: {version}") if sal.returncode == 0 and version
-                         else (False, "node está en el PATH pero no responde"))
-            except (OSError, subprocess.SubprocessError) as e:
-                r.append((False, f"no puedo correr node ({nodo}): {e}"))
-        return r
+            return (False, "falta Node: yt-dlp-ejs lo necesita para resolver los desafíos de YouTube")
+        try:
+            sal = self._correr([nodo, "--version"], capture_output=True, text=True, timeout=30, **sin_ventana())
+        except (OSError, subprocess.SubprocessError) as e:
+            return (False, f"no puedo correr node ({nodo}): {e}")
+        version = (sal.stdout or "").strip()
+        if sal.returncode != 0 or not version:
+            return (False, "node está en el PATH pero no responde")
+        mayor = _mayor_node(version)
+        if mayor is None:
+            return (False, f"node responde «{version}» pero no puedo leer su versión: hace falta Node {NODE_MINIMO} o mayor")
+        if mayor < NODE_MINIMO:
+            return (False, f"node responde: {version}, pero hace falta Node {NODE_MINIMO} o mayor para yt-dlp-ejs")
+        return (True, f"node responde: {version}")
 
 
 def revisar(cfg: ConfigPC, cliente: ClienteHttp | None, metadatos: fuente.Metadatos | None,
@@ -80,7 +163,7 @@ def revisar(cfg: ConfigPC, cliente: ClienteHttp | None, metadatos: fuente.Metada
         except (OSError, subprocess.SubprocessError, IndexError) as e:
             ok(False, "", f"no puedo correr {nombre} ({exe}): {e}")
     if desafios is not None:
-        r.extend(desafios.comprobar(cfg.python))
+        r.extend(desafios.comprobar(cfg.python, cfg.yt_dlp))
     c = Candado(cfg.estado / "cocina.lock", cfg.mutex)
     libre = c.tomar()
     c.soltar()
