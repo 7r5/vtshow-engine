@@ -8,7 +8,7 @@ contenedores, redes ni datasets del sistema actual (7r5/vtshow).
 | Servicio | Puerto en el NAS | Nota |
 |---|---|---|
 | `nucleo` (API) | 8770 (`VTSHOW_PUERTO`) | solo tailnet/LAN, nunca por el túnel. Si el sistema actual ya usa 8770, cambia el valor |
-| `mcp` | 127.0.0.1:8781 (`VTSHOW_MCP_PUERTO`) | solo local al NAS; el túnel llega aquí. **8771 es del Cerebro actual y no se usa** |
+| `mcp` | 8781 (`VTSHOW_MCP_PUERTO`) en la interfaz de `VTSHOW_MCP_BIND` (por defecto 127.0.0.1) | el túnel llega aquí; qué interfaz usar, abajo en «Túnel». **8771 es del Cerebro actual y no se usa** |
 
 Antes de levantar: `ss -ltn | grep -E ':(8770|8781)\b'` debe salir vacío.
 
@@ -134,6 +134,20 @@ En Cloudflare Zero Trust → Networks → Tunnels → tu túnel → *Public host
 `<host nuevo>` → servicio `HTTP` → `http://<IP del NAS>:8781` (o `http://127.0.0.1:8781` si ese cloudflared usa red del host).
 Muse exige HTTPS en 443 y URL fija sin redirecciones: Cloudflare lo da por defecto; no actives redirecciones en ese hostname.
 No toca los hostnames que ya tienes.
+
+**La interfaz del MCP (`VTSHOW_MCP_BIND` en `despliegue/.env`) tiene que coincidir con cómo llega tu cloudflared:**
+
+- Si el cloudflared usa **la red del host** (corre en el propio NAS, fuera de Docker o con `--network host`): deja
+  `VTSHOW_MCP_BIND=127.0.0.1` (el valor por defecto) y apunta el hostname a `http://127.0.0.1:8781`. El MCP no se
+  publica en ninguna otra interfaz.
+- Si el cloudflared llega **por la IP del NAS** (p. ej. corre en otro contenedor o en otra máquina): pon
+  `VTSHOW_MCP_BIND=<IP del NAS>` y apunta el hostname a `http://<IP del NAS>:8781`. Sin esto, el MCP solo escucha
+  en 127.0.0.1 y el túnel no lo alcanza. Esa IP tiene que ser **fija o estar reservada en el DHCP**: si la IP del
+  NAS cambia, el contenedor `mcp` no arranca porque no puede hacer bind a la dirección anterior.
+
+Con cualquiera de las dos, **el MCP siempre exige token**: sin token responde 401 (es la prueba del paso 7). Publicarlo
+en la IP del NAS no lo deja abierto a la LAN sin más: quien llegue sin el token recibe 401 igual. Aun así, no uses
+`0.0.0.0`: publica solo la interfaz que tu cloudflared necesita.
 
 Alternativa (túnel propio): pon `CLOUDFLARE_TUNNEL_TOKEN` en `.env` y agrega `--profile tunel` al `up`; ahí el servicio es `http://mcp:8771`.
 
