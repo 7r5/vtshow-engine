@@ -3,7 +3,7 @@ from datetime import datetime
 
 import pytest
 
-from vtshow.errores import InvarianteRota
+from vtshow.errores import InvarianteRota, Rechazado
 from vtshow.nucleo.anfitrion import COCINA_LEASE_MS
 from vtshow.reloj import HORA, MINUTO, SEGUNDO
 
@@ -104,6 +104,142 @@ def test_cortar_el_stream_lleva_a_la_despedida(nucleo, p, reloj, mundo):
     assert p.fila.sesion_activa()["estado"] == "cierre"
     mundo.vaciar()
     assert any("Gracias por venir" in a.texto for a in mundo.voz.registro)
+
+
+# ── reprogramar_inicio: el modo lo ejecuta el Programador (#27) ──
+
+def _iso(p, ms):
+    return datetime.fromtimestamp(ms / 1000, p.paquete.tz).isoformat()
+
+
+def _reprogramar(nucleo, p, clave, nuevo_inicio, modo):
+    r = nucleo.comandos["pixela"].recibir(clave=clave, comando="reprogramar_inicio",
+                                          args={"hora": _iso(p, nuevo_inicio), "modo": modo})
+    assert r["estado"] == "hecho", r
+    return r["resultado"]
+
+
+def _turno_reprogramable(nucleo, reloj, minutos=30):
+    """Autorización amplia y un turno que empieza en `minutos`: regresa (turno_id, inicio)."""
+    nucleo.anfitrion.autorizar("pixela", desde=reloj.ahora() - HORA, hasta=reloj.ahora() + 6 * HORA)
+    return turno_en(nucleo, reloj, minutos=minutos)
+
+
+def _tick_con_conductor(nucleo, p):
+    conductor_vivo(p)
+    nucleo.programador.tick()
+
+
+def test_al_aire_en_espera_sale_a_la_hora_de_siempre_y_abre_a_la_nueva(nucleo, p, reloj, mundo):
+    tid, inicio = _turno_reprogramable(nucleo, reloj)
+    nuevo = inicio + 25 * MINUTO
+    r = _reprogramar(nucleo, p, "rep-1", nuevo, "al_aire_en_espera")
+    assert r["modo"] == "al_aire_en_espera" and r["aire_desde"] == inicio
+    t = nucleo.anfitrion.turno(tid)
+    assert t["inicio"] == nuevo and t["modo_inicio"] == "al_aire_en_espera" and t["aire_desde"] == inicio
+
+    # El preflight corre contra la hora de siempre (inicio - 10 min), no contra la nueva.
+    reloj.avanzar(inicio - 10 * MINUTO - reloj.ahora())
+    _tick_con_conductor(nucleo, p)
+    s = p.fila.sesion_activa()
+    assert s is not None and s["estado"] == "espera" and s["modo_inicio"] == "al_aire_en_espera"
+
+    # A la hora de siempre: al aire, pero en la escena de espera y sin apertura.
+    reloj.avanzar(inicio - reloj.ahora())
+    _tick_con_conductor(nucleo, p)
+    s = p.fila.sesion_activa()
+    assert s["estado"] == "en_vivo" and s["espera_al_aire_en"] == inicio
+    assert p.db.uno("SELECT 1 FROM tareas WHERE clave_idempotencia = ?", (f"espera-{s['id']}",))
+    assert p.db.uno("SELECT 1 FROM tareas WHERE clave_idempotencia = ?", (f"apertura-{s['id']}",)) is None
+    mundo.vaciar()
+    assert mundo.escena.actual() == p.paquete.escenas["ESPERA"]
+
+    # A la hora nueva: la apertura pone EN VIVO.
+    reloj.avanzar(nuevo - reloj.ahora())
+    _tick_con_conductor(nucleo, p)
+    assert p.db.uno("SELECT 1 FROM tareas WHERE clave_idempotencia = ?", (f"apertura-{s['id']}",))
+    mundo.vaciar()
+    assert mundo.escena.actual() == p.paquete.escenas["EN_VIVO"]
+
+
+def test_abrir_tarde_no_abre_hasta_la_hora_nueva(nucleo, p, reloj, mundo):
+    tid, inicio = _turno_reprogramable(nucleo, reloj)
+    nuevo = inicio + 25 * MINUTO
+    r = _reprogramar(nucleo, p, "rep-2", nuevo, "abrir_tarde")
+    assert r["aire_desde"] is None and r["escena_mientras"] is None
+    t = nucleo.anfitrion.turno(tid)
+    assert t["modo_inicio"] == "abrir_tarde" and t["aire_desde"] is None
+
+    # Pasó la hora de siempre y no hay nada al aire: ni sesión en vivo ni tarea de espera.
+    reloj.avanzar(inicio + MINUTO - reloj.ahora())
+    _tick_con_conductor(nucleo, p)
+    s = p.fila.sesion_activa()
+    assert s is None or s["estado"] == "espera"
+    assert p.db.valor("SELECT COUNT(*) FROM tareas WHERE clave_idempotencia LIKE 'espera-%'") == 0
+
+    reloj.avanzar(nuevo - reloj.ahora())
+    _tick_con_conductor(nucleo, p)
+    s = p.fila.sesion_activa()
+    assert s["estado"] == "en_vivo" and s["espera_al_aire_en"] is None
+    assert p.db.uno("SELECT 1 FROM tareas WHERE clave_idempotencia = ?", (f"apertura-{s['id']}",))
+
+
+def test_reprogramar_con_la_sesion_ya_abierta(nucleo, p, reloj, mundo):
+    """El comando llega con la sesión en «espera» (preflight ya corrido): el modo
+    se le aplica a esa sesión, no solo al turno."""
+    tid, inicio = _turno_reprogramable(nucleo, reloj)
+    reloj.avanzar(inicio - 9 * MINUTO - reloj.ahora())
+    _tick_con_conductor(nucleo, p)
+    s = p.fila.sesion_activa()
+    assert s is not None and s["estado"] == "espera"
+
+    nuevo = inicio + 20 * MINUTO
+    _reprogramar(nucleo, p, "rep-3", nuevo, "al_aire_en_espera")
+    s = p.fila.sesion_activa()
+    assert s["inicio_programado"] == nuevo and s["modo_inicio"] == "al_aire_en_espera" \
+        and s["aire_desde"] == inicio
+
+    reloj.avanzar(inicio - reloj.ahora())
+    _tick_con_conductor(nucleo, p)
+    s = p.fila.sesion_activa()
+    assert s["estado"] == "en_vivo" and s["espera_al_aire_en"] == inicio
+    mundo.vaciar()
+    assert mundo.escena.actual() == p.paquete.escenas["ESPERA"]
+
+    reloj.avanzar(nuevo - reloj.ahora())
+    _tick_con_conductor(nucleo, p)
+    mundo.vaciar()
+    assert mundo.escena.actual() == p.paquete.escenas["EN_VIVO"]
+
+
+def test_en_la_fase_de_espera_al_aire_se_puede_mover_otra_vez(nucleo, p, reloj):
+    tid, inicio = _turno_reprogramable(nucleo, reloj)
+    nuevo = inicio + 25 * MINUTO
+    _reprogramar(nucleo, p, "rep-4", nuevo, "al_aire_en_espera")
+    reloj.avanzar(inicio - reloj.ahora())
+    _tick_con_conductor(nucleo, p)
+    assert p.fila.sesion_activa()["espera_al_aire_en"] == inicio
+
+    # Todavía no abrió de verdad: mover la apertura otra vez es válido y el
+    # aire_desde se queda en la hora que el público esperaba desde el principio.
+    mas_tarde = nuevo + 15 * MINUTO
+    r = nucleo.programador.reprogramar("pixela", mas_tarde, modo="al_aire_en_espera", fin="mantener")
+    assert r["aire_desde"] == inicio
+    assert p.fila.sesion_activa()["inicio_programado"] == mas_tarde
+
+    # Pero ya al aire en espera no se puede «volver a cerrado».
+    with pytest.raises(Rechazado) as e:
+        nucleo.programador.reprogramar("pixela", mas_tarde + 15 * MINUTO, modo="abrir_tarde", fin="mantener")
+    assert e.value.codigo == "ya_al_aire_en_espera"
+
+    # Y una sesión que ya abrió de verdad no se mueve (como siempre).
+    reloj.avanzar(mas_tarde - reloj.ahora())
+    _tick_con_conductor(nucleo, p)
+    assert p.db.uno("SELECT 1 FROM tareas WHERE clave_idempotencia LIKE 'apertura-%'")
+    with pytest.raises(Rechazado) as e:
+        nucleo.programador.reprogramar("pixela", mas_tarde + 30 * MINUTO,
+                                       modo="al_aire_en_espera", fin="mantener")
+    assert e.value.codigo == "ya_en_vivo"
 
 
 # ── cocina ────────────────────────────────────────────────────────
