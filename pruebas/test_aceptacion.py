@@ -43,6 +43,25 @@ def test_otras_noches_tambien_pasan(nucleo_sim, semilla):
     assert reporte.ok, reporte.problemas
 
 
+def test_el_corte_del_manager_se_mide_y_no_deja_nada_a_medias(nucleo_sim):
+    """Issue #47: la orden de corte (comando de riesgo alto + confirmación, el camino que
+    recorre el MCP) termina la sesión en segundos, con la despedida dicha, la última línea
+    acabada antes del fin de la sesión y ninguna tarea a medias."""
+    sim = Simulacion(nucleo_sim, "pixela", Escenario(duracion_ms=HORA, personas=10, mensajes=60,
+                                                     canciones=1, subs=1, cortar_en_ms=56 * MINUTO))
+    reporte = sim.correr()
+    assert reporte.ok, reporte.problemas
+    corte = reporte.metricas["corte"]
+    assert corte is not None and corte["voz_desde_corte_ms"] is not None
+    assert corte["voz_desde_corte_ms"] < MINUTO, f"la voz siguió {corte['voz_desde_corte_ms']} ms tras el corte"
+    # La sesión cierra tras la pausa de la escena DESPEDIDA que pide la receta (120 s en pixela).
+    assert corte["desde_el_corte_ms"] < 3 * MINUTO
+    assert corte["ultima_voz_fin_ms"] <= corte["sesion_terminada_en_ms"]
+    despedida = sim.voz.registro[-1]
+    assert despedida.inicio == corte["confirmado_en_ms"] and "19:00" in despedida.texto, \
+        "la despedida (con la fecha del próximo stream, tal cual) sonó al confirmarse el corte"
+
+
 def test_si_la_ingesta_muere_hay_alarma_en_menos_de_2_minutos(nucleo_sim):
     """El sábado en que la ingesta murió tres días sin que nadie lo notara, no se repite."""
     from vtshow.adaptadores.falsos import LLMFalso

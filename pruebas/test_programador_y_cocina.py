@@ -106,6 +106,37 @@ def test_cortar_el_stream_lleva_a_la_despedida(nucleo, p, reloj, mundo):
     assert any("Gracias por venir" in a.texto for a in mundo.voz.registro)
 
 
+def test_corte_con_el_conductor_muerto_alarma_en_el_cierre(nucleo, p, reloj):
+    """El corte también se vigila: si el Conductor muere a media despedida, su latido viejo
+    alarma durante el cierre igual que en vivo (antes el cierre no se revisaba y la sesión
+    se quedaba en silencio hasta el tope de 15 min)."""
+    en_vivo(p, reloj)
+    r = nucleo.comandos["pixela"].recibir(clave="corte", comando="cortar_stream")
+    nucleo.comandos["pixela"].confirmar(r["id"])
+    assert p.fila.sesion_activa()["estado"] == "cierre"
+    conductor_vivo(p)                       # tomó la despedida… y no volvió a latir
+    reloj.avanzar(61 * SEGUNDO)
+    nucleo.programador.tick()
+    assert any("conductor" in a["mensaje"] for a in p.salud.alarmas_abiertas())
+
+
+def test_corte_que_no_termina_levanta_su_propia_alarma(nucleo, p, reloj):
+    """Una despedida atascada (el Conductor vivo pero el cierre sin acabar) alarma con nombre
+    propio al pasar CORTE_ALARMA_MS, sin esperar al tope de 15 min, y sin duplicarse."""
+    from vtshow.nucleo.programador import CORTE_ALARMA_MS
+    en_vivo(p, reloj)
+    r = nucleo.comandos["pixela"].recibir(clave="corte", comando="cortar_stream")
+    nucleo.comandos["pixela"].confirmar(r["id"])
+    reloj.avanzar(CORTE_ALARMA_MS - SEGUNDO)
+    nucleo.programador.tick()
+    assert not any("no se ha terminado de ejecutar" in a["mensaje"] for a in p.salud.alarmas_abiertas())
+    reloj.avanzar(2 * SEGUNDO)
+    nucleo.programador.tick()
+    nucleo.programador.tick()
+    propias = [a for a in p.salud.alarmas_abiertas() if "no se ha terminado de ejecutar" in a["mensaje"]]
+    assert len(propias) == 1 and propias[0]["severidad"] == "critica"
+
+
 # ── cocina ────────────────────────────────────────────────────────
 
 def test_dos_cocineros_y_solo_uno_cocina(nucleo, p, reloj):
