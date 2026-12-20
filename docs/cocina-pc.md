@@ -4,6 +4,9 @@ El adaptador (`vtshow cocina servir`) es el lado de la PC de la cocina de cancio
 `cocina_completa.py` (no la reemplaza ni la importa): le toma trabajos a la API, la corre una a la vez,
 la vigila y, antes de reportar «lista», verifica lo que entregó.
 
+Los datos medidos del BPM que reporta la cocina — si sale al doble, cuándo sí y cuándo no — están en
+[`bpm-cocina.md`](bpm-cocina.md).
+
 ```text
 API (NAS)  ──tomar──▶  adaptador  ──▶  cocina_completa.py  (yt-dlp → Demucs → RVC → mezcla → BPM → letra)
    ▲                      │ latidos (mientras la cocina avanza)
@@ -45,9 +48,10 @@ API (NAS)  ──tomar──▶  adaptador  ──▶  cocina_completa.py  (yt-d
    - letra: de **segundos a milisegundos**, ordenada y recortada a la duración de la canción (máx. 400 líneas de
      200 caracteres);
    - BPM (40–250), duración, y el **género** (ver «El género» abajo). La octava del BPM se revisa contra la
-     envolvente de la voz antes de entregarlo: si la envolvente apoya la otra octava se corrige con aviso, y
-     si nada lo confirma queda «BPM dudoso» y el balanceo usa el valor conservador (el medido plegado a
-     70–140 BPM). Ver `docs/decisiones.md`, «Octava del BPM».
+     envolvente de la voz antes de entregarlo: si la envolvente apoya la otra octava se corrige con aviso
+     solo cuando el medido está fuera de 70–140 BPM y la corrección cae dentro de ese rango, y si nada lo
+     confirma queda «BPM dudoso» con aviso siempre, y el balanceo usa el valor conservador (el medido
+     plegado a 70–140 BPM). Ver `docs/decisiones.md`, «Octava del BPM».
    Lo que falte se entrega con **avisos** (sin guía, sin BPM, sin letra, sin envolvente…) que llegan al manager
    como alarma.
 7. **Si el adaptador se reinicia** con una cocina viva, la retoma (diario + pid y hora de inicio); si ya

@@ -23,6 +23,13 @@ def test_sin_correccion_de_octava_el_error_de_la_mitad_pasa():
     detecta(parche, lambda: t.test_corrige_la_mitad_cuando_la_voz_va_al_doble())
 
 
+def test_sin_la_guarda_de_rango_se_corrigen_bpm_buenos():
+    """Mutación: la otra octava se acepta siempre → vuelven los 86→43 y 100→200 de la revisión."""
+    def parche(mp):
+        mp.setattr(bpm_mod, "_correccion_permitida", lambda medido, candidato: True)
+    detecta(parche, lambda: t.test_no_corrige_un_medido_en_rango_aunque_la_voz_apunte_a_otra_octava())
+
+
 def test_sin_pliegue_el_dudoso_balancea_al_valor_crudo():
     """Mutación: `plegar` no pliega → el dudoso fuera de rango ya no usa el valor conservador."""
     def parche(mp):

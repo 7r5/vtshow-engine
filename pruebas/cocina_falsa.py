@@ -4,7 +4,7 @@
     COCINA_FALSA_RAIZ   carpeta con trabajo/, canciones/ y canciones-con-nombre/
     COCINA_FALSA        ok | falla | muere | espera | sin-guia | sin-letra | bpm-raro | letra-enorme | copia-suelta
                         | guia-corta | guia-ilegible | guia-silenciosa | guia-cantada | bpm-mitad
-                        «bpm-mitad»: la guía pulsa a 172 BPM pero la cocina reporta 86 (el error de octava de #56)
+                        «bpm-mitad»: la guía pulsa a 126 BPM pero la cocina reporta 63 (el error de octava de #56)
                         «guia-cantada» (o COCINA_FALSA_GUIA=cantada con cualquier modo): la voz canta
                         cocina_datos.RAFAGAS_CANTADAS_S (una línea cada 5 s)
                         «espera»: no avanza (ni CPU ni salida) hasta que exista RAIZ/seguir; se cuelga si nunca existe
@@ -50,8 +50,8 @@ if modo == "guia-ilegible":
     guia.write_bytes(azar.randbytes(90_000))
 elif modo != "sin-guia":                    # un WAV de verdad: tonos donde «canta» (cocina_datos.RAFAGAS_S)
     import cocina_datos
-    if modo == "bpm-mitad":                 # pulsos cortos a 172 BPM: la envolvente marca ese tempo
-        pulsos = [(k * 60 / 172, k * 60 / 172 + 0.09) for k in range(int(cocina_datos.DURACION_S * 172 / 60))]
+    if modo == "bpm-mitad":                 # pulsos cortos a 126 BPM: la envolvente marca ese tempo
+        pulsos = [(k * 60 / 126, k * 60 / 126 + 0.09) for k in range(int(cocina_datos.DURACION_S * 126 / 60))]
         cocina_datos.escribir_guia(guia, rafagas=pulsos)
     else:
         cocina_datos.escribir_guia(guia, duracion_s=60.0 if modo == "guia-corta" else cocina_datos.DURACION_S,
@@ -71,6 +71,6 @@ suelta = None
 if modo == "copia-suelta":     # la cocina vieja, con la fila local sin este título: «Canción <id>»
     suelta = raiz / "canciones-con-nombre" / f"{cid:02d} - Canción {cid} (completa).mp3"
     suelta.write_bytes(mezcla)
-print(json.dumps({"ok": True, "mp3": str(copia1), "bpm": 300 if modo == "bpm-raro" else 86 if modo == "bpm-mitad" else 96.5, "duracion_s": 180.0,
+print(json.dumps({"ok": True, "mp3": str(copia1), "bpm": 300 if modo == "bpm-raro" else 63 if modo == "bpm-mitad" else 96.5, "duracion_s": 180.0,
                   "copia_nombre": str(suelta) if suelta else None,
                   "copia_nombre_error": None if suelta else "[Errno 2] No such file: canciones_fila.json"}), flush=True)
