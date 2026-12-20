@@ -288,14 +288,21 @@ guía de uso y de medición: `docs/pod-pc.md`; imagen y compose: `despliegue/pod
 | Sin tope de CPU | El pod no lleva `cpus` ni `mem_limit` en el compose | Un tope falsearía el criterio; los límites de la máquina van en `.wslconfig` |
 | MediaMTX | Imagen fija `1.22.1`, solo RTMP; la API (9997) abierta a la red de Docker, sin publicar | Por defecto MediaMTX solo deja usar su API desde 127.0.0.1: el medidor corre en otro contenedor y recibía 401 (se comprobó con una IP no local) |
 
-**«Sostenida» y «estable» son definiciones mías** (el documento dice «CPU sostenida del pod ≤ 25 %» y «memoria
-estable, sin crecer hora tras hora»): sostenida = la **peor ventana de 5 min**, no el promedio (un promedio de 2 h
-esconde un tramo de una hora a 44 %); estable = pendiente de mínimos cuadrados ≤ 5 % por hora después de 10 min de
-calentamiento. Las dos son ajustables (`--cpu-max`, `--memoria-max-pct-h`, `Umbrales`).
-**Condiciones que agregué** a los cuatro umbrales, porque sin ellas un número no prueba nada: 2 h completas, sin
-reinicios, la cocina activa (≥ 5 % de CPU de la máquina durante ≥ 50 % del tiempo, según el registro de la PC) y el
-perfil del stream. Si falta alguna el resultado es «no concluyente», y **nunca se aprueba por falta de datos**.
-Por confirmar con el manager: esas definiciones, los 16 hilos por defecto (`VTSHOW_POD_HILOS_MAQUINA`) y los umbrales de «cocina activa».
+**«Sostenida» y «estable» las propuso Claude y las confirmó el manager el 2026-12-18** (issue 16; son las que ya
+usaron las mediciones aprobadas del 2026-12-17, sin cambios, así que `vtshow/pod/criterio.py` no se tocó). El
+documento dice «CPU sostenida del pod ≤ 25 %» y «memoria estable, sin crecer hora tras hora»: sostenida = la
+**peor ventana de 5 min**, no el promedio (un promedio de 2 h esconde un tramo de una hora a 44 %); estable =
+pendiente de mínimos cuadrados ≤ 5 % por hora sobre la ventana evaluada, tras el calentamiento (10 min, o el declarado si es más largo). Las dos son
+ajustables (`--cpu-max`, `--memoria-max-pct-h`, `Umbrales`).
+**El calentamiento se declara antes de medir** y no se ajusta después de ver los datos (en las corridas aprobadas:
+3 h totales, 1 h de calentamiento, se evalúan las últimas 2 h). El escalón único de FFmpeg (+~135 MB a los ~50 min,
+luego plano): si cae dentro del calentamiento declarado no cuenta; si cae ya en la ventana evaluada cuenta contra
+la pendiente — la regla no se afloja para que pase (esto cierra la alternativa que el issue 15 dejaba abierta).
+**Condiciones que agregué** a los cuatro umbrales, porque sin ellas un número no prueba nada, también confirmadas:
+2 h completas, sin reinicios, la cocina activa (≥ 5 % de CPU de la máquina en promedio en ≥ 50 % de las ventanas de
+10 min, según el registro de la PC) y el perfil del stream. Si falta alguna el resultado es «no concluyente», y
+**nunca se aprueba por falta de datos**. Los 16 hilos por defecto (`VTSHOW_POD_HILOS_MAQUINA`) son los de la PC del
+manager y quedan como están.
 
 **El reposo.** Si FFmpeg empieza a capturar mientras Chromium todavía abre la escena, el desfase de audio y video
 queda en ≈ −770 ms (el audio sale antes que la imagen) y los primeros segundos duplican o descartan ~20 fotogramas.
@@ -390,15 +397,14 @@ del documento de diseño, con estas cifras:
   `thp_collapse_alloc`, `fallos` = `thp_fault_alloc`), y en `meta.json` el modo de THP y el ritmo de `khugepaged`; el informe
   trae la sección «Páginas enormes (THP) y el escalón de FFmpeg», que dice el mayor salto de FFmpeg y qué parte de él son
   páginas enormes. Es informativa: no cambia el veredicto, ni la regla de memoria ni el pod. Falta una corrida con esta versión
-  (puede ser la de la página real, issue 19) y, si se confirma, decidir entre evitar el escalón (`PR_SET_THP_DISABLE` en FFmpeg,
-  medido antes y después) o que `memoria_estable` distinga escalón único de fuga (necesita el visto bueno del manager, issue 16).
+  (puede ser la de la página real, issue 19) y, si se confirma, solo queda evitar el escalón.
 - **El desfase final fue la peor lectura de la serie** (−48 ms; 6 de 7 pares, con 69 ms de dispersión): pasa, pero
   conviene medir más pares al final en la próxima. **Hecho (issue 17):** la lectura final dura 26 s (~12 pares) y va marcada
   `final` en `desfases.jsonl`; el informe muestra mediana, rango y dispersión. Una lectura final con más de 40 ms de
   dispersión entre pares (lo que explica la resolución de ±20 ms) no puede ser el único respaldo del veredicto: se exige también
   que la mediana de las últimas 3 lecturas pase, y si no hay otras lecturas queda «no concluyente». Nunca afloja nada: la
   lectura final sola ya tiene que pasar. Con los datos de esta corrida (−48 ms, 69 ms de dispersión) el respaldo sale −12 ms y sigue aprobado.
-- Siguen siendo definiciones mías: «sostenida» = peor ventana de 5 min y «estable» = pendiente de toda la ventana ≤ 5 %/h.
+- En su momento eran definiciones mías: «sostenida» = peor ventana de 5 min y «estable» = pendiente de toda la ventana ≤ 5 %/h. El manager las confirmó tal cual el 2026-12-18 (issue 16; ver «Pod de stream» arriba).
 
 ### Resultado de la medición de 3 h con la página real (2026-12-17): aprobada con salvedad
 
