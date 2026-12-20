@@ -73,6 +73,23 @@ revisa `VTSHOW_PERSONAJES_HOST` antes que nada. Para actualizar al personaje: `g
 6. **Publicar** con tu cloudflared actual (recomendado, ver abajo).
 7. **Probar por fuera**: `curl -i https://<host>/mcp` debe dar 401 (no 404 ni 502). Luego registra el conector en Muse con `https://<host>/mcp` y el token.
 
+## Revisar la instalación: `vtshow setup`
+
+Antes de levantar (y cuando algo no arranca), un solo comando recorre la instalación y dice qué está bien
+y qué falta, sin imprimir nunca un secreto (de cada key solo mira la forma: que empiece como la de su proveedor):
+
+```bash
+vtshow setup                                # ✓ / ✗ / avisos, con cómo arreglar cada ✗; sale con error si algo bloquea
+vtshow setup --arreglar                     # solo lo seguro, con confirmación: crear datos/ y datos/secretos/ y poner 0600 en los secretos
+vtshow setup --cocina-config cocina-pc.yaml # en la PC, también revisa que exista la configuración de la cocina
+```
+
+Revisa: la carpeta de datos y los permisos 0600 de `secretos/*`, que haya tokens guardados,
+`VTSHOW_PERSONAJES_HOST` apuntando a una carpeta que existe con paquetes (sin la variable avisa de que
+arrancaría el personaje de ejemplo), la key del Cerebro y la de la voz, ffmpeg y Chromium, Docker y el
+pod, y que los puertos 8770, 8781, 8772 y 8773 estén libres. Funciona igual en la PC (Windows, sin
+contenedor: lo que no aplica sale como aviso, no como bloqueo) y en el NAS.
+
 ## Actualizar el Núcleo: la PC y el NAS van juntos
 
 Para actualizar: `git pull` en el NAS y el mismo `up -d --build` del paso 3 (las migraciones de las bases corren al

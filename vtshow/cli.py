@@ -7,6 +7,7 @@
     vtshow migrar
     vtshow servir --puerto 8770
     vtshow mcp --api http://127.0.0.1:8770 --puerto 8771
+    vtshow setup [--arreglar] [--cocina-config cocina-pc.yaml]
     vtshow cocina servir --config cocina-pc.yaml       (en la PC de la cocina)
     vtshow cocina revisar --config cocina-pc.yaml
     vtshow cocina probar --config cocina-pc.yaml --titulo "…" --artista "…" [--link …]
@@ -400,6 +401,39 @@ def cmd_cocina_revisar(args) -> int:
     return 0 if all(ok for ok, _ in lineas) else 1
 
 
+def cmd_setup(args) -> int:
+    from .instalacion import arreglar, bloquea, entorno_efectivo, revisar
+    # La instalación del NAS se define en despliegue/.env (VTSHOW_DATOS_HOST,
+    # VTSHOW_PERSONAJES_HOST, los puertos): sin leerlo, setup revisaba ./datos y no veía la
+    # instalación real. El entorno de la terminal manda sobre el archivo, como en Compose.
+    entorno = entorno_efectivo(Path(args.env_file) if args.env_file else None)
+    datos = Path(args.datos) if args.datos else Path(entorno.get("VTSHOW_DATOS_HOST") or _datos(args))
+    cocina_config = Path(args.cocina_config) if args.cocina_config else None
+    lineas = revisar(datos, _personajes(args), entorno=entorno, cocina_config=cocina_config)
+    if args.arreglar:
+        if args.si:
+            confirmado = True
+        else:
+            try:
+                respuesta = input("¿Arreglo lo seguro (crear carpetas de datos y poner 0600 en los secretos)? [s/N] ")
+            except EOFError:
+                respuesta = ""   # sin terminal (un cron, un pipe): nadie confirmó, no se toca nada
+            confirmado = respuesta.strip().lower() in ("s", "sí", "si", "y")
+        if confirmado:
+            hechos = arreglar(datos)
+            for h in hechos:
+                print(f"✓ {h}")
+            if not hechos:
+                print("nada seguro que arreglar")
+            lineas = revisar(datos, _personajes(args), entorno=entorno, cocina_config=cocina_config)
+        else:
+            print("sin arreglos (no confirmado)")
+    marcas = {"bien": "✓ ", "mal": "✗ ", "aviso": "· "}
+    for estado, texto in lineas:
+        print(marcas[estado] + texto)
+    return 1 if bloquea(lineas) else 0
+
+
 def cmd_respaldar(args) -> int:
     from .reloj import RelojReal
     from .respaldo import respaldar_todo
@@ -694,6 +728,16 @@ def crear_parser() -> argparse.ArgumentParser:
     s.add_argument("--buscar", help="título de una canción para probar la búsqueda de la versión oficial")
     s.add_argument("--artista")
     s.set_defaults(f=cmd_cocina_revisar)
+
+    s = sub.add_parser("setup", help="revisa la instalación entera y dice qué falta (sin imprimir secretos)")
+    s.add_argument("--arreglar", action="store_true",
+                   help="arregla solo lo seguro (crear carpetas de datos, permisos 0600), con confirmación")
+    s.add_argument("--si", action="store_true", help="con --arreglar: no pedir confirmación")
+    s.add_argument("--cocina-config", help="también revisa que exista esta configuración de la cocina (cocina-pc.yaml)")
+    s.add_argument("--env-file", default="despliegue/.env",
+                   help="el .env de Compose (por defecto despliegue/.env): de ahí salen VTSHOW_DATOS_HOST, "
+                        "VTSHOW_PERSONAJES_HOST y los puertos; el entorno de la terminal manda sobre él")
+    s.set_defaults(f=cmd_setup)
 
     s = sub.add_parser("respaldar", help="respalda todas las bases")
     s.add_argument("--destino", required=True)
