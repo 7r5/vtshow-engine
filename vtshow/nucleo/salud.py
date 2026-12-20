@@ -90,6 +90,11 @@ class Salud:
             (fuente, severidad, mensaje, self.reloj.ahora(), clave))
         return cur.lastrowid if cur.rowcount else None
 
+    def alarma_abierta(self, clave: str) -> bool:
+        """¿Hay una alarma abierta con esa clave? Para no resolver (UPDATE) en cada línea sana."""
+        return self.db.valor(
+            "SELECT 1 FROM alarmas WHERE clave = ? AND resuelta_en IS NULL", (clave,)) is not None
+
     def resolver(self, clave: str) -> None:
         """Cierra la alarma abierta con esa clave y libera la clave para la próxima falla."""
         self.db.ejecutar(

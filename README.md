@@ -134,11 +134,15 @@ vtshow escenas servir --personaje <slug>   # las escenas en http://127.0.0.1:877
 vtshow voz estado                        # qué voz suena y por qué (real o de pruebas)
 vtshow voz decir "Hola" --emocion sonidera   # dice una frase aquí mismo (--local: sin gastar créditos)
 vtshow voz probar                        # una frase normal, una larga y una por cada filtro de voz
+vtshow boca calibrar --guia <voz-guia.wav> --mezcla <cancion.mp3>   # lo medible de boca_adelanto_ms y de los umbrales, en una canción real
 vtshow simular --horas 2 --voz local     # el show completo, con cada línea por la capa de voz
 ```
 
 Una VTuber nueva: `vtshow personaje nuevo <slug> --nombre "<Nombre>"`, llenar su
 paquete y `vtshow validar`. Sin tocar `vtshow/`.
+
+Instalación completa, desde cero y en orden (cuentas, dónde va cada secreto, NAS, cocina, pod y
+qué comprobar tras cada paso): [`docs/instalacion.md`](docs/instalacion.md).
 
 ## En el NAS
 

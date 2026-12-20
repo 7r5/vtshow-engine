@@ -64,6 +64,27 @@ contesta.
   (uno por receptor) se descarta; el agradecimiento es el evento de regalo,
   con su `cantidad`. Y un cheer o regalo anónimo llega con la identidad fija
   «Anónimo», no con campos vacíos que revienten el Núcleo.
+- **Vigilancia: latido por actividad, audiencia y jitter (#35).** El
+  servicio chequea cada 10 s y late al Núcleo (`POST /latido`, componente
+  `ingesta`) solo si el adaptador tuvo actividad real hace menos de 20 s:
+  un welcome cuya suscripción salió bien, un keepalive o una notificación.
+  Conectar NO es actividad (un socket que conecta pero cuya suscripción
+  siempre falla no está trayendo chat), y una revocación de EventSub borra
+  la actividad aunque el socket siga abierto. Si la conexión muere y la
+  reconexión no levanta, el latido se detiene solo: el Núcleo levanta su
+  alarma `sin-latido-ingesta` (umbral 90 s; el peor caso desde el último
+  mensaje del WebSocket es ~110 s, menos de 2 min) y Uptime Kuma deja de
+  recibir el push que el propio Núcleo reenvía al monitor
+  `<slug>/ingesta` de `datos/secretos/kuma.yaml` (la URL es secreta y
+  nunca se imprime). Toda reconexión —la del servicio y las internas del
+  adaptador (socket cerrado, silencio de keepalive)— espera con
+  retroceso exponencial (1 s → 60 s) y jitter (entre la mitad y la espera
+  entera), para no golpear a Twitch todas a la vez tras una caída
+  general, y la espera se reinicia tras un welcome con suscripción
+  exitosa. Y cada minuto, si el canal está en vivo, el servicio reporta
+  la audiencia (`Helix GET /streams` → `POST /audiencia`, red `twitch`),
+  que alimenta el ritmo del chat del Núcleo; sin stream en vivo no se
+  reporta nada.
 
 ## Credenciales (las pone el manager)
 
@@ -140,7 +161,7 @@ token sin filtrar secretos. Los eventos del #33 (conversión por tipo, tabla
 de suscripciones, bits y follows agradecidos por nombre en vivo, reentrega
 sin duplicar y retenido restringido) están en
 `pruebas/test_ingesta_eventos.py`. Las mutaciones de esas reglas están en
-`pruebas/test_ingesta_mutaciones.py` (`pytest -m mutacion`).
+`pruebas/test_ingesta_mutaciones.py` (`pytest -m mutacion`).`pruebas/test_ingesta_mutaciones.py` (`pytest -m mutacion`).
 
     pytest pruebas/test_ingesta_twitch.py -q
     pytest -m mutacion pruebas/test_ingesta_mutaciones.py
