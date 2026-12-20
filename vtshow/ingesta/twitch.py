@@ -11,10 +11,11 @@ Núcleo deduplica por (`red`, `mensaje_id`).
 Escribir: Helix `POST /helix/chat/messages`. Twitch limita el ritmo (20
 mensajes cada 30 s para una cuenta normal; 100 si el bot es mod): el
 `LimitadorRitmo` lo hace cumplir antes de cada envío. Y cada mensaje del
-Núcleo se publica **a lo más una vez**: el id queda marcado «en vuelo» ANTES
-de llamar a Helix y en un registro en disco (`RegistroEnviados`) tras
-publicar, ANTES de avisar `enviado`; así que si la respuesta de Helix se
-pierde o el adaptador se cae entre publicar y avisar, al volver no lo
+Núcleo se publica **a lo más una vez**: el id queda marcado «en vuelo» en el
+registro en disco (`RegistroEnviados`, escritura atómica) ANTES de llamar a
+Helix, y como enviado en el mismo registro tras publicar, ANTES de avisar
+`enviado`; así que si la respuesta de Helix se pierde o el adaptador se cae
+(o el proceso se reinicia) entre publicar y avisar, al volver no lo
 republica: avisa `enviado` directamente.
 
 Los susurros (DM) nunca son chat: este adaptador no se suscribe a
@@ -145,6 +146,15 @@ class RegistroEnviados:
     Se marca ANTES de avisar `enviado` al Núcleo. Si el proceso muere entre
     publicar y avisar, el lease del Núcleo vence y el mensaje vuelve a
     `tomar`: el adaptador ve el registro, no republica, y avisa `enviado`.
+
+    Los ids «en vuelo» (intentados sin respuesta segura) viven en el MISMO
+    archivo JSON, con escritura atómica, y se guardan ANTES de llamar a
+    Helix: si el proceso se reinicia tras perder la respuesta, o cae entre
+    `mandar_chat` y `marcar`, el registro nuevo sobre el mismo archivo sigue
+    viendo el id en vuelo y no lo republica. El formato en disco es
+    `{"enviados": [...], "en_vuelo": [...]}`; se sigue leyendo el formato
+    viejo (una lista suelta de ids enviados) para no perder el registro de
+    un despliegue anterior.
     """
 
     def __init__(self, ruta: Path):
@@ -153,9 +163,25 @@ class RegistroEnviados:
         self._en_vuelo: set[int] = set()
         self._candado = threading.Lock()
         try:
-            self._ids = {int(x) for x in json.loads(self.ruta.read_text(encoding="utf-8"))}
+            datos = json.loads(self.ruta.read_text(encoding="utf-8"))
         except (OSError, ValueError, TypeError):
-            self._ids = set()
+            datos = None
+        try:
+            if isinstance(datos, dict):
+                self._ids = {int(x) for x in datos.get("enviados") or []}
+                self._en_vuelo = {int(x) for x in datos.get("en_vuelo") or []} - self._ids
+            elif isinstance(datos, list):
+                self._ids = {int(x) for x in datos}
+        except (ValueError, TypeError):
+            self._ids, self._en_vuelo = set(), set()
+
+    def _guardar(self) -> None:
+        """Escribe ambos conjuntos al JSON, atómico (tmp + replace). Se llama con el candado tomado."""
+        self.ruta.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.ruta.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"enviados": sorted(self._ids),
+                                   "en_vuelo": sorted(self._en_vuelo)}), encoding="utf-8")
+        tmp.replace(self.ruta)
 
     def ya(self, mensaje_id: int) -> bool:
         with self._candado:
@@ -167,23 +193,24 @@ class RegistroEnviados:
             return mensaje_id in self._en_vuelo
 
     def marcar_en_vuelo(self, mensaje_id: int) -> None:
-        """Se marca ANTES de llamar a Helix: si la respuesta se pierde, el id ya consta como intentado."""
+        """Se marca Y SE GUARDA EN DISCO antes de llamar a Helix: si la respuesta se
+        pierde y el proceso se reinicia, el id ya consta como intentado en el archivo."""
         with self._candado:
             self._en_vuelo.add(mensaje_id)
+            self._guardar()
 
     def olvidar_en_vuelo(self, mensaje_id: int) -> None:
-        """Twitch rechazó el mensaje con respuesta clara (no salió): un reintento sí puede reenviar."""
+        """Twitch rechazó el mensaje con respuesta clara (no salió): un reintento sí puede reenviar.
+        El olvido también se guarda: si no, tras un reinicio el id seguiría en vuelo en disco."""
         with self._candado:
             self._en_vuelo.discard(mensaje_id)
+            self._guardar()
 
     def marcar(self, mensaje_id: int) -> None:
         with self._candado:
             self._ids.add(mensaje_id)
             self._en_vuelo.discard(mensaje_id)
-            self.ruta.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.ruta.with_suffix(".tmp")
-            tmp.write_text(json.dumps(sorted(self._ids)), encoding="utf-8")
-            tmp.replace(self.ruta)
+            self._guardar()
 
 
 # ── ritmo de salida ───────────────────────────────────────────────
