@@ -36,7 +36,8 @@ class FuentesFalsas:
                  rss_mb: Callable[[str, float], float] | None = None, detalle_mb: Callable[[float], dict] | None = None,
                  dispersion: Callable[[float], float] = lambda t: 3.0,
                  thp_mb: Callable[[str, float], float] | None = None, thp_sistema: Callable[[float], dict] | None = None,
-                 escena: Callable[[float], dict] | None = None):
+                 escena: Callable[[float], dict] | None = None,
+                 descriptores_renderer: Callable[[float], int] | None = None):
         self.reloj = reloj
         self.t0 = reloj.ahora() / 1000
         self.hilos, self.mem_mb, self.dup_por_s, self.drop_por_s = hilos, mem_mb, dup_por_s, drop_por_s
@@ -44,6 +45,7 @@ class FuentesFalsas:
         self.rss_mb, self.detalle_mb, self.dispersion_f = rss_mb, detalle_mb, dispersion
         self.thp_mb, self.thp_sistema = thp_mb, thp_sistema
         self.escena_f = escena
+        self.descriptores_renderer_f = descriptores_renderer
         self._cpu_us = 5_000_000.0
         self._propio_us = 0.0
         self._ultimo = self.t0
@@ -81,6 +83,10 @@ class FuentesFalsas:
         if self.thp_mb:
             for nombre, datos in g.items():
                 datos["thp_bytes"] = int(self.thp_mb(nombre, t) * 1024 * 1024)
+        if self.descriptores_renderer_f is not None:
+            total = int(self.descriptores_renderer_f(t))
+            g["chromium"]["descriptores_renderer"] = total
+            g["chromium"]["descriptores_renderer_por_tipo"] = {"memfd_shm": total // 2, "sockets": total - total // 2}
         return g
 
     def thp(self):
