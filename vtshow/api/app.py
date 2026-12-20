@@ -5,6 +5,7 @@ invariante responde 409 con el nombre de la regla; nunca un 500.
 """
 from __future__ import annotations
 
+import json
 import threading
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal
@@ -14,7 +15,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from .. import __version__
-from ..errores import ErrorVtshow, NoAutenticado, SinPermiso
+from ..errores import ErrorVtshow, NoAutenticado, Rechazado, SinPermiso
 from ..nucleo import cerebro, chat, consumo, redacciones, ritmo
 from ..nucleo.app import Nucleo
 from ..nucleo.eventos import Evento, procesar
@@ -63,6 +64,9 @@ class EventoIn(BaseModel):
 class LatidoIn(BaseModel):
     componente: Literal["ingesta", "cerebro", "conductor"]
     detalle: str | None = Field(None, max_length=200)
+    # Solo el Conductor, y solo desde el pod: su estado (página, escena, audio, MediaMTX, FFmpeg)
+    # para el preflight del Programador (#28). Claves cortas y valores chicos, nunca texto libre.
+    pod: dict | None = Field(None)
 
 
 class RespuestaTextoIn(BaseModel):
@@ -369,7 +373,15 @@ def crear_app(nucleo: Nucleo, tokens: Tokens, *, programar_cada_s: float | None 
     def latido_componente(cuerpo: LatidoIn, slug: str, cred: Credencial = Depends(credencial)):
         if cred.cliente != cuerpo.componente or not ("*" in cred.personajes or slug in cred.personajes):
             raise SinPermiso("sin_permiso", "cada componente solo late por sí mismo")
-        nucleo.personaje(slug).salud.latido(cuerpo.componente, cuerpo.detalle)
+        if cuerpo.pod is not None:
+            if cuerpo.componente != "conductor":
+                raise SinPermiso("sin_permiso", "el estado del pod solo lo reporta el Conductor")
+            if len(json.dumps(cuerpo.pod)) > 1000:
+                raise Rechazado("reporte_pod_grande", "el reporte del pod es un estado chico, no un volcado")
+        p = nucleo.personaje(slug)
+        p.salud.latido(cuerpo.componente, cuerpo.detalle)
+        if cuerpo.pod is not None:
+            p.salud.reportar_pod(cuerpo.pod)
         return {"ok": True}
 
     # Cerebro ──────────────────────────────────────────────────────

@@ -15,8 +15,16 @@ def turno_en(nucleo, reloj, minutos=12, duracion=HORA):
     return nucleo.anfitrion.programar_turno("pixela", inicio, inicio + duracion), inicio
 
 
+POD_SANO = {"pagina_ms": 120, "escena": "YA COMENZAMOS", "audio_db": -18.0, "mediamtx": True, "ffmpeg": True}
+
+
+def pod_sano(p, **cambios):
+    p.salud.reportar_pod({**POD_SANO, **cambios})  # el reporte del pod de mentira (#28)
+
+
 def conductor_vivo(p):
     p.fila.tomar("pod")  # el pod sondea la fila: eso es su latido
+    pod_sano(p)
 
 
 def test_sin_autorizacion_no_abre_y_avisa(nucleo, p, reloj):
@@ -64,6 +72,77 @@ def test_preflight_falla_si_el_pod_no_sondea(nucleo, p, reloj):
     assert nucleo.anfitrion.turno(tid)["estado"] == "fallido"
     assert p.db.valor("SELECT estado FROM sesiones") == "abortada"
     assert any("preflight" in a["mensaje"] for a in nucleo.anfitrion.salud.alarmas_abiertas())
+
+
+def _preflight_con_pod(nucleo, p, reloj, reporte):
+    """Un turno autorizado con el Conductor vivo y el pod reportando `reporte` (None = no reporta)."""
+    nucleo.anfitrion.autorizar("pixela", desde=reloj.ahora(), hasta=reloj.ahora() + 3 * HORA)
+    tid, _ = turno_en(nucleo, reloj)
+    reloj.avanzar(3 * MINUTO)
+    p.fila.tomar("pod")
+    if reporte is not None:
+        p.salud.reportar_pod(reporte)
+    nucleo.programador.tick()
+    return tid
+
+
+def _abortada_con(nucleo, p, tid, *trozos):
+    assert nucleo.anfitrion.turno(tid)["estado"] == "fallido"
+    assert p.db.valor("SELECT estado FROM sesiones") == "abortada"
+    motivo = p.db.valor("SELECT motivo_fin FROM sesiones")
+    for t in trozos:
+        assert t in motivo, f"falta «{t}» en el motivo: {motivo}"
+    assert any(a["severidad"] == "critica" and "preflight" in a["mensaje"]
+               for a in nucleo.anfitrion.salud.alarmas_abiertas())
+
+
+def test_preflight_falla_si_el_pod_no_reporta(nucleo, p, reloj):
+    """Un pod caído no reporta nada: el turno no abre (#28)."""
+    tid = _preflight_con_pod(nucleo, p, reloj, None)
+    _abortada_con(nucleo, p, tid, "no reportó su estado")
+
+
+def test_preflight_falla_con_el_reporte_del_pod_vencido(nucleo, p, reloj):
+    pod_sano(p)
+    reloj.avanzar(3 * MINUTO)  # el reporte quedó viejo; el Conductor sí sigue sondeando
+    tid = _preflight_con_pod(nucleo, p, reloj, None)
+    _abortada_con(nucleo, p, tid, "no reportó su estado")
+
+
+def test_preflight_falla_si_la_pagina_esta_muda(nucleo, p, reloj):
+    tid = _preflight_con_pod(nucleo, p, reloj, {**POD_SANO, "pagina_ms": 4500})
+    _abortada_con(nucleo, p, tid, "página", "muda")
+
+
+def test_preflight_falla_si_la_pagina_no_reporta(nucleo, p, reloj):
+    tid = _preflight_con_pod(nucleo, p, reloj, {**POD_SANO, "pagina_ms": None})
+    _abortada_con(nucleo, p, tid, "página del pod no reporta")
+
+
+def test_preflight_falla_con_la_escena_equivocada(nucleo, p, reloj):
+    tid = _preflight_con_pod(nucleo, p, reloj, {**POD_SANO, "escena": "EN VIVO"})
+    _abortada_con(nucleo, p, tid, "escena", "EN VIVO", "YA COMENZAMOS")
+
+
+def test_preflight_falla_si_el_stream_va_en_silencio(nucleo, p, reloj):
+    tid = _preflight_con_pod(nucleo, p, reloj, {**POD_SANO, "audio_db": -120.0})
+    _abortada_con(nucleo, p, tid, "silencio")
+
+
+def test_preflight_falla_si_el_pod_no_midio_el_audio(nucleo, p, reloj):
+    tid = _preflight_con_pod(nucleo, p, reloj, {**POD_SANO, "audio_db": None})
+    _abortada_con(nucleo, p, tid, "no midió el audio")
+
+
+def test_preflight_falla_sin_mediamtx_o_sin_ffmpeg(nucleo, p, reloj):
+    tid = _preflight_con_pod(nucleo, p, reloj, {**POD_SANO, "mediamtx": False, "ffmpeg": False})
+    _abortada_con(nucleo, p, tid, "MediaMTX", "FFmpeg")
+
+
+def test_preflight_pasa_con_el_pod_sano(nucleo, p, reloj):
+    tid = _preflight_con_pod(nucleo, p, reloj, dict(POD_SANO))
+    assert p.fila.sesion_activa()["estado"] == "espera"
+    assert nucleo.anfitrion.turno(tid)["estado"] == "preflight"
 
 
 def test_un_freno_olvidado_se_revoca_antes_del_stream(nucleo, p, reloj):
