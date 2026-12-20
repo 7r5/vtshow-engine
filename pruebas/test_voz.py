@@ -4,6 +4,7 @@ import json
 import shutil
 import socket
 import threading
+import time
 
 import httpx
 import numpy as np
@@ -634,10 +635,68 @@ def test_tras_una_caida_lenta_las_lineas_no_repagan_la_espera(tmp_path):
     assert s.estado()["respaldo_activo"]
     segunda = s.audio("La segunda línea")
     assert segunda.de_respaldo and proveedor.textos == ["La primera línea"], "ni se llamó al proveedor"
-    reloj.avanzar(121_000)                                 # vence la ventana: la siguiente línea sondea
+    reloj.avanzar(121_000)                                 # vence la ventana: la siguiente línea NO sondea en primer plano
     tercera = s.audio("La tercera línea")
-    assert not tercera.de_respaldo and proveedor.textos[-1] == "La tercera línea"
-    assert not s.estado()["respaldo_activo"]
+    assert tercera.de_respaldo, "la línea sale del respaldo; la sonda corre en un hilo aparte"
+    s._hilo_sonda.join(timeout=5)
+    assert proveedor.textos[-1] == "La tercera línea", "la sonda sí llamó al proveedor, en segundo plano"
+    assert not s.estado()["respaldo_activo"], "la sonda respondió bien: la ventana se cierra"
+    assert not s.audio("La cuarta línea").de_respaldo, "ya con la ventana cerrada, la línea va al proveedor"
+
+
+class ProveedorQueSigueColgado(VozDeTono):
+    """La primera falla es lenta (avanza el reloj falso y abre la ventana); después se queda colgado
+    en un evento real hasta que la prueba lo suelta, y entonces falla. Si `ya_respondio`, contesta."""
+
+    def __init__(self, reloj):
+        super().__init__()
+        self.reloj_falso = reloj
+        self.llamadas = 0
+        self.sonda_empezo = threading.Event()
+        self.soltar_sonda = threading.Event()
+        self.ya_respondio = False
+
+    def sintetizar(self, texto):
+        self.llamadas += 1
+        self.textos.append(texto)
+        if self.llamadas == 1:
+            self.reloj_falso.avanzar(30_000)
+            raise VozNoDisponible("voz_proveedor_caido", "el doble está colgado")
+        if self.ya_respondio:
+            return onda(500, self.hz)
+        self.sonda_empezo.set()
+        self.soltar_sonda.wait(timeout=10)
+        raise VozNoDisponible("voz_proveedor_caido", "el doble sigue colgado")
+
+
+def test_al_vencer_la_ventana_la_linea_sale_del_respaldo_y_la_sonda_va_en_otro_hilo(tmp_path):
+    """El proveedor sigue colgado después de la ventana: la línea tras el vencimiento sale del
+    respaldo rápido (no paga la sonda en primer plano), la ventana no se cierra mientras la sonda
+    no responde, y las líneas que llegan con la sonda en curso tampoco se cuelgan ni re-sondean."""
+    reloj = RelojFalso()
+    proveedor = ProveedorQueSigueColgado(reloj)
+    s = ServicioVoz(proveedor, tmp_path / "cache", respaldo=_respaldo_local(), reloj=reloj)
+    assert s.audio("La primera línea").de_respaldo
+    assert s.audio("La segunda línea").de_respaldo and proveedor.llamadas == 1
+    reloj.avanzar(121_000)                                 # vence la ventana con el proveedor aún colgado
+    inicio = time.monotonic()
+    tercera = s.audio("La tercera línea")
+    assert tercera.de_respaldo and time.monotonic() - inicio < 2, "la línea no espera a la sonda colgada"
+    assert proveedor.sonda_empezo.wait(timeout=2), "la sonda sí arrancó, en su hilo"
+    assert s.estado()["respaldo_activo"] and s.estado()["sonda_en_curso"]
+    cuarta = s.audio("La cuarta línea")
+    assert cuarta.de_respaldo and proveedor.llamadas == 2, "con la sonda en curso no hay segunda sonda ni llamada en primer plano"
+    proveedor.soltar_sonda.set()
+    s._hilo_sonda.join(timeout=5)
+    assert not s._hilo_sonda.is_alive()
+    assert s.estado()["respaldo_activo"], "la sonda falló: la ventana se abre de nuevo, no se cierra"
+    assert s.audio("La quinta línea").de_respaldo and proveedor.llamadas == 2
+    proveedor.ya_respondio = True
+    reloj.avanzar(121_000)                                 # vence la ventana nueva: otra sonda, ahora sí responde
+    assert s.audio("La sexta línea").de_respaldo
+    s._hilo_sonda.join(timeout=5)
+    assert not s.estado()["respaldo_activo"], "la sonda respondió bien: la ventana se cierra"
+    assert not s.audio("La séptima línea").de_respaldo
 
 
 def test_una_caida_rapida_no_abre_la_ventana(tmp_path):
