@@ -40,7 +40,16 @@ def procesar(p: "NucleoPersonaje", ev: Evento) -> dict:
     if ev.tipo not in TIPOS:
         raise Rechazado("tipo_desconocido", f"tipo de evento desconocido: {ev.tipo}")
     p.salud.latido("ingesta", f"{ev.red}:{ev.tipo}")
-    if ev.usuario.lower() in {u.lower() for u in p.paquete.limites.ignorar_usuarios}:
+    # Ignorar compara contra el `usuario`, contra el id (`usuario_id`) y
+    # también contra el nombre visible — pero SOLO para ignorar. En YouTube
+    # el `usuario` es el `channelId`, así que una lista con nombres
+    # (`nightbot`, …) no filtraba nada por ahí; por el id sí filtra, y por
+    # el nombre también vale aquí porque ignorar a un impostor que se
+    # llame «Nightbot» no le da ningún privilegio (reconocer al manager,
+    # en cambio, va solo por id).
+    ignorados = {u.casefold() for u in p.paquete.limites.ignorar_usuarios}
+    if (ev.usuario.casefold() in ignorados or ev.usuario_id.casefold() in ignorados
+            or (ev.nombre is not None and ev.nombre.casefold() in ignorados)):
         return {"resultado": "ignorado"}
 
     identidad_id, persona_id = p.comunidad.identidad(ev.red, ev.usuario_id, ev.usuario, ev.nombre)

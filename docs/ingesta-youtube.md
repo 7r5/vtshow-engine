@@ -43,6 +43,19 @@ limitador de ritmo), sin copiar código.
 - **Lo que no es texto no es de este adaptador.** Los Super Chat, Super
   Sticker y membresías llegan en el mismo `list`, pero son eventos de
   dinero/comunidad (#98): aquí se descartan, no se convierten en chat.
+- **Lo propio no se oye, ni tras un reinicio.** El `id` que regresa
+  `liveChatMessages.insert` se guarda en un registro en disco
+  (`ingesta-youtube-propios.json`) en cuanto la llamada vuelve, y al leer
+  se descarta por `mensaje_id`. Antes el registro era solo en memoria y
+  por texto: tras un reinicio a media transmisión, lo publicado volvía
+  como chat nuevo.
+- **El fin del chat también llega en una respuesta 200.** Además de los
+  errores `liveChatEnded`/`liveChatNotFound`, si la página de `list`
+  trae `offlineAt` el chat guardado se da por terminado y se rebusca la
+  transmisión con la cadencia lenta.
+- **Sin chat, la salida duerme.** Sin transmisión, el hilo de salida
+  espera dormido (hasta que haya chat, le pidan parar o pase el intervalo
+  de rebúsqueda) en vez de dar vueltas sin dormir quemando un núcleo.
 
 ## La cuota (el presupuesto)
 
@@ -80,6 +93,22 @@ Con el sondeo típico de 2 s, leer el chat cuesta unas 2 500 unidades por
 hora solo de `list`: la cuota por defecto alcanza para un stream largo,
 pero no para sondear en vacío todo el día — por eso el servicio solo corre
 con stream (o ensayo) en marcha.
+
+## Identidad: en YouTube todo va por `channelId`
+
+En YouTube el `usuario` de un evento es el **`channelId`** del autor
+(`UC…`), no su nombre visible: el nombre se lo puede poner cualquiera.
+
+- **`manager.yaml` → `usuarios.youtube` lleva el `channelId` (`UC…`), no
+  el nombre.** Si ahí va el nombre visible, el manager deja de reconocerse
+  sin ningún aviso: nadie le da el rol por llamarse como él, porque un
+  impostor podría ponerse el mismo nombre.
+- **`limites.yaml` → `ignorar_usuarios`:** para YouTube, una entrada
+  filtra si es el `channelId` del bot/cuenta a ignorar. Además, y **solo
+  para ignorar**, el Núcleo compara también contra el nombre visible
+  (ignorar por nombre no da privilegios a nadie), así que las entradas
+  clásicas por nombre (`nightbot`, `streamelements`, …) sí filtran el
+  chat de YouTube cuyo autor se llame así.
 
 ## Credenciales (las pone el manager)
 

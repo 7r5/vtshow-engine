@@ -38,14 +38,25 @@ La identidad: el `usuario` de un evento es el `channelId` del autor
 `nombre`. Un nombre se lo puede poner cualquiera: reconocer al manager o
 ignorar a alguien por el nombre dejaría pasar a un impostor.
 
-El chat que termina: si Google dice `liveChatEnded`, `liveChatNotFound` u
-`offlineAt`, el id guardado ya no sirve: se borra y la transmisión activa
-se vuelve a buscar con cadencia lenta (5 min), sin salir del servicio; el
-siguiente stream se toma solo cuando aparezca.
+El chat que termina: si Google dice `liveChatEnded` o `liveChatNotFound`
+(en un error), o la respuesta 200 de `list` trae `offlineAt` (no es un
+motivo de error: es un campo de la página), el id guardado ya no sirve: se
+borra y la transmisión activa se vuelve a buscar con cadencia lenta
+(5 min), sin salir del servicio; el siguiente stream se toma solo cuando
+aparezca.
 
 Lo propio no se oye: los mensajes que el adaptador inserta regresan por
-`list` como del canal dueño (`cred.canal_id`); si el texto coincide con
-uno enviado, se descartan en vez de entregarse como chat por contestar.
+`list` como del canal dueño (`cred.canal_id`). El `id` que regresa
+`insertar` se guarda en un registro en disco (`RegistroPropios`) en el
+momento en que la llamada vuelve, y al leer se descarta por
+`mensaje_id`: un reinicio a media transmisión ya no hace que el personaje
+se oiga a sí mismo, y un mensaje manual del dueño (otro id, aunque repita
+el texto) sí pasa.
+
+Sin chat no se gira: el hilo de salida, cuando aún no hay transmisión (o
+el chat terminó), espera dormido —en tramos cortos, revisando si ya hay
+chat o si le piden parar, hasta el intervalo de rebúsqueda— en vez de dar
+vueltas sin dormir quemando un núcleo.
 """
 from __future__ import annotations
 
@@ -80,8 +91,10 @@ FRACCION_RESERVA = 0.10                          # del tope: para inserts y busc
 ZONA_CUOTA = ZoneInfo("America/Los_Angeles")     # la cuota se reinicia a medianoche del Pacífico
 INTERVALO_MINIMO_MS = 1_000                      # ni aunque Google pida menos: no quemar cuota en vacío
 CADENCIA_REBUSQUEDA_S = 300.0                    # sin transmisión (o tras el fin del chat): rebuscar cada 5 min
-PROPIOS_MAX = 200                                # textos enviados que se recuerdan para no oírse a sí mismo
-RAZONES_CHAT_TERMINADO = ("liveChatEnded", "liveChatNotFound", "offlineAt")
+PROPIOS_MAX = 200                                # ids enviados que se recuerdan para no oírse a sí mismo
+# `offlineAt` NO va aquí: no es un motivo de error, es un campo de la respuesta 200
+# de `list` y se revisa en `paso_entrada`.
+RAZONES_CHAT_TERMINADO = ("liveChatEnded", "liveChatNotFound")
 
 
 class ErrorCuota(ErrorTwitch):
@@ -89,7 +102,7 @@ class ErrorCuota(ErrorTwitch):
 
 
 class ErrorChatTerminado(ErrorTwitch):
-    """El chat ya no existe (`liveChatEnded`/`liveChatNotFound`/`offlineAt`): hay que rebuscar la transmisión."""
+    """El chat ya no existe (`liveChatEnded`/`liveChatNotFound`): hay que rebuscar la transmisión."""
 
 
 def _razones_error(respuesta: httpx.Response) -> list[str]:
@@ -337,6 +350,62 @@ class ApiYouTube:
         return (items[0].get("snippet") or {}).get("liveChatId")
 
 
+# ── el registro de mensajes propios ───────────────────────────────
+
+class RegistroPropios:
+    """Los `id` de YouTube de los mensajes que este adaptador insertó, en disco.
+
+    Lo que `insertar` regresa se anota aquí en cuanto la llamada vuelve, y
+    al leer se descarta por `mensaje_id` (ver `_es_propio`). En disco (JSON
+    atómico, como el registro de enviados) para que un reinicio a media
+    transmisión no pierda la lista: sin esto, el historial que trae `list`
+    tras el reinicio entregaba lo publicado como chat nuevo. Acotado a
+    `PROPIOS_MAX`: los ids más viejos salen primero. Sin `ruta`, vive solo
+    en memoria (pruebas que no simulan reinicio).
+    """
+
+    def __init__(self, ruta: Path | None = None, *, maximo: int = PROPIOS_MAX):
+        self.ruta = Path(ruta) if ruta is not None else None
+        self.maximo = int(maximo)
+        self._ids: deque[str] = deque(maxlen=self.maximo)
+        self._candado = threading.Lock()
+        if self.ruta is not None:
+            try:
+                datos = json.loads(self.ruta.read_text(encoding="utf-8"))
+            except (OSError, ValueError, TypeError):
+                datos = None
+            if isinstance(datos, list):
+                self._ids = deque((str(x) for x in datos if x), maxlen=self.maximo)
+
+    def _guardar(self) -> None:
+        """Escribe la lista al JSON, atómico (tmp + replace). Se llama con el candado tomado."""
+        if self.ruta is None:
+            return
+        self.ruta.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.ruta.with_suffix(".tmp")
+        tmp.write_text(json.dumps(list(self._ids)), encoding="utf-8")
+        tmp.replace(self.ruta)
+
+    def registrar(self, mensaje_id: str) -> None:
+        with self._candado:
+            if mensaje_id not in self._ids:
+                self._ids.append(str(mensaje_id))
+            self._guardar()
+
+    def descartar(self, mensaje_id: str) -> bool:
+        """True si el id era de un mensaje propio (y se consume: ya no consta)."""
+        with self._candado:
+            if mensaje_id not in self._ids:
+                return False
+            self._ids.remove(mensaje_id)
+            self._guardar()
+            return True
+
+    def __contains__(self, mensaje_id: str) -> bool:
+        with self._candado:
+            return mensaje_id in self._ids
+
+
 # ── el adaptador entero ───────────────────────────────────────────
 
 class AdaptadorYouTube:
@@ -345,16 +414,23 @@ class AdaptadorYouTube:
     def __init__(self, cliente: ClienteIngesta, api: ApiYouTube, live_chat_id: str | None, *,
                  dueno: str = "ingesta-youtube", vistos: RegistroVistos | None = None,
                  enviados: RegistroEnviados | None = None, presupuesto: PresupuestoCuota | None = None,
+                 propios: RegistroPropios | None = None,
                  espera_salida_ms: int = 20_000, entrega_intentos: int = 4,
                  entrega_espera_s: float = 0.5, dormir: Callable[[float], None] = time.sleep,
                  buscar_chat: Callable[[], str | None] | None = None,
                  cadencia_rebusqueda_s: float = CADENCIA_REBUSQUEDA_S,
+                 espera_sin_chat_s: float | None = None,
                  reloj_mono: Callable[[], float] = time.monotonic):
         self.cliente, self.api, self.live_chat_id = cliente, api, live_chat_id
         self.dueno = dueno
         self.vistos = vistos or RegistroVistos()
         self.enviados = enviados
         self.presupuesto = presupuesto
+        self.propios = propios or RegistroPropios()
+        # Sin chat, la salida duerme hasta que haya chat (o le pidan parar),
+        # como mucho este rato: por defecto, el intervalo de rebúsqueda.
+        self.espera_sin_chat_s = (cadencia_rebusqueda_s if espera_sin_chat_s is None
+                                  else float(espera_sin_chat_s))
         self.espera_salida_ms = espera_salida_ms
         self.entrega_intentos, self.entrega_espera_s, self.dormir = entrega_intentos, entrega_espera_s, dormir
         self.parar = threading.Event()
@@ -366,7 +442,6 @@ class AdaptadorYouTube:
         self.cadencia_rebusqueda_s = cadencia_rebusqueda_s
         self._reloj_mono = reloj_mono
         self._proxima_busqueda = 0.0
-        self._propios: deque[str] = deque(maxlen=PROPIOS_MAX)
         self._dia_cuota_visto = presupuesto.dia if presupuesto is not None else None
         if presupuesto is not None:
             api.cobrar = self._anotar_cuota     # la API cobra cada llamada al libro, falle o no
@@ -453,19 +528,21 @@ class AdaptadorYouTube:
     def _es_propio(self, evento: dict) -> bool:
         """¿Es un mensaje que este adaptador insertó? Vuelve por `list` como del canal dueño.
 
-        Solo se descarta si el autor es `cred.canal_id` Y el texto coincide con
-        uno enviado: un mensaje manual del dueño con otro texto sí es chat.
-        Al descartarlo se consume una copia registrada (si el dueño repite el
-        mismo texto a mano después, ese sí pasa).
+        Se descarta por `mensaje_id`: el `id` que regresó `insertar` quedó
+        guardado en el registro en disco (`RegistroPropios`), así que el
+        descarte sobrevive a un reinicio. Un mensaje manual del dueño lleva
+        otro id y sí pasa, aunque repita el texto de uno enviado. Al
+        descartarlo se consume el registro de ese id.
         """
         canal = getattr(self.api.cred, "canal_id", "")
         if not canal or evento.get("usuario_id") != canal:
             return False
-        texto = evento.get("texto") or ""
-        if texto not in self._propios:
-            return False
-        self._propios.remove(texto)
-        return True
+        return self.propios.descartar(str(evento.get("mensaje_id") or ""))
+
+    def _anotar_propio(self, respuesta) -> None:
+        """Guarda en el registro en disco el `id` que regresó `insertar`, en cuanto vuelve."""
+        if isinstance(respuesta, dict) and respuesta.get("id"):
+            self.propios.registrar(str(respuesta["id"]))
 
     def _chat_terminado(self) -> None:
         log.warning("el chat en vivo de YouTube terminó o ya no existe; rebusco la "
@@ -528,6 +605,11 @@ class AdaptadorYouTube:
             self.intervalo_ms = (self.presupuesto.intervalo_lectura_ms(self.intervalo_ms)
                                  if self.presupuesto is not None else INTERVALO_MINIMO_MS)
             return 0
+        if pagina.get("offlineAt"):
+            # `offlineAt` viene en la respuesta 200 de `list` (no es un motivo
+            # de error): la transmisión ya terminó, el chat guardado no sirve.
+            self._chat_terminado()
+            return 0
         self._page_token = pagina.get("nextPageToken") or self._page_token
         intervalo = pagina.get("pollingIntervalMillis") or INTERVALO_MINIMO_MS
         self.intervalo_ms = (self.presupuesto.intervalo_lectura_ms(intervalo)
@@ -564,11 +646,29 @@ class AdaptadorYouTube:
 
     # salida ───────────────────────────────────────────────────────
 
+    def _esperar_chat(self) -> None:
+        """Sin chat, duerme en vez de girar: en tramos cortos, hasta que haya chat o le pidan parar.
+
+        Antes esto regresaba al instante y `bucle_salida` daba vueltas sin
+        dormir (~0.8 s de CPU por segundo: un núcleo entero entre streams).
+        La espera total es `espera_sin_chat_s` (por defecto, el intervalo de
+        rebúsqueda); los tramos de ≤1 s hacen que un chat que aparece —el
+        hilo de entrada lo encuentra— se tome sin esperar la vuelta entera.
+        """
+        restante = self.espera_sin_chat_s
+        while self.live_chat_id is None and not self.parar.is_set() and restante > 0:
+            tramo = min(restante, 1.0)
+            if self.parar.wait(tramo):
+                return
+            restante -= tramo
+
     def paso_salida(self) -> bool:
         """Toma un mensaje del Núcleo (long-poll), lo publica a lo más una vez y avisa. True si tomó uno."""
         self._revisar_cambio_de_dia()
         if self.live_chat_id is None:
-            return False        # sin chat no se toma nada: el mensaje espera en la bandeja del Núcleo
+            self._esperar_chat()    # dormido, no girando: sin chat no se toma nada de la bandeja
+            if self.live_chat_id is None:
+                return False        # el mensaje espera en la bandeja del Núcleo
         mensaje = self.cliente.chat_tomar(self.dueno, RED, self.espera_salida_ms)
         if not mensaje:
             return False
@@ -587,9 +687,11 @@ class AdaptadorYouTube:
             return True
         if self.enviados is not None:
             self.enviados.marcar_en_vuelo(mid)              # ANTES de Google: si la respuesta se pierde, consta
-        self._propios.append(mensaje["texto"])              # si vuelve por `list`, es él mismo: no contestarse
         try:
-            self.api.insertar(self.live_chat_id, mensaje["texto"])
+            respuesta = self.api.insertar(self.live_chat_id, mensaje["texto"])
+            # El id que regresa `insertar` va al registro en disco YA: si vuelve
+            # por `list` (incluso tras un reinicio) se descarta por mensaje_id.
+            self._anotar_propio(respuesta)
         except ErrorIrreparable:
             raise                                           # el servicio debe parar, no avisar fallido
         except ErrorCuota:
