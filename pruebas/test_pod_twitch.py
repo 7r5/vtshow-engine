@@ -1,10 +1,17 @@
 """La salida a Twitch del pod (issue #96): el relé local que guarda la clave fuera de FFmpeg.
 
 Todo contra un ingest de mentira en esta misma máquina: nada sale a Twitch de verdad. El ingest
-hace el handshake RTMP como pregunta-respuesta (el cliente espera S0/S1 antes de seguir), que es
-exactamente lo que el intento anterior (PR #89) trababa reteniendo bytes a ciegas.
+hace el handshake RTMP como pregunta-respuesta y **parsea los chunks y los comandos AMF** de lo
+que recibe: la review del PR #103 demostró que con un cliente de mentira que manda texto plano
+(`|connect|app/…`) las pruebas no veían que el reemplazo de bytes crudos corrompía el mensaje
+(el largo AMF quedaba el del marcador y solo se sustituía el primer comando). Por eso el cliente
+de mentira de aquí habla RTMP de verdad, y hay además una prueba con el ffmpeg real de la máquina.
 """
+import shutil
 import socket
+import struct
+import subprocess
+import sys
 import threading
 import time
 
@@ -13,10 +20,12 @@ import pytest
 from vtshow.pod import twitch
 from vtshow.pod.arranque import ErrorArranque
 from vtshow.pod.config import Config, ConfigPodInvalida
-from vtshow.pod.twitch import (MARCADOR, AutorizacionApi, ReemplazoEnFlujo, ReleTwitch,
-                               autorizacion_desde_anfitrion, leer_clave)
+from vtshow.pod.twitch import (MARCADOR, AutorizacionApi, ReemplazoEnFlujo, ReescritorRtmp,
+                               ReleTwitch, autorizacion_desde_anfitrion, leer_clave,
+                               reescribir_amf0)
 
 CLAVE = "clave-de-mentira-12345"          # de mentira: solo vive en estas pruebas
+CLAVE_LARGA = "live_" + "x" * 38          # 43 caracteres, como una clave de Twitch de verdad
 HORA_MS = 3600 * 1000
 
 
@@ -39,12 +48,160 @@ def leer_n(sock: socket.socket, n: int, timeout: float = 5.0) -> bytes:
     return datos
 
 
+# ── AMF0 y RTMP de mentira (del lado del cliente y del ingest) ──────
+
+def amf_cadena(s: str) -> bytes:
+    b = s.encode()
+    return b"\x02" + struct.pack(">H", len(b)) + b
+
+
+def amf_numero(n: float) -> bytes:
+    return b"\x00" + struct.pack(">d", n)
+
+
+def amf_objeto(pares: dict) -> bytes:
+    salida = bytearray(b"\x03")
+    for k, v in pares.items():
+        kb = k.encode()
+        salida += struct.pack(">H", len(kb)) + kb + v
+    return bytes(salida) + b"\x00\x00\x09"
+
+
+def comando_amf(nombre: str, *valores: bytes) -> bytes:
+    return amf_cadena(nombre) + amf_numero(0) + b"".join(valores)
+
+
+def trocear(csid: int, tipo: int, flujo: int, payload: bytes, tam: int = 128) -> bytes:
+    """Un mensaje RTMP troceado como lo manda un cliente de verdad: fmt 0 y continuaciones fmt 3."""
+    salida = bytearray([csid])
+    salida += (0).to_bytes(3, "big") + len(payload).to_bytes(3, "big")
+    salida.append(tipo)
+    salida += flujo.to_bytes(4, "little")
+    for i in range(0, max(len(payload), 1), tam):
+        if i:
+            salida.append(0xC0 | csid)
+        salida += payload[i:i + tam]
+    return bytes(salida)
+
+
+def cadenas_amf(payload: bytes) -> list[str]:
+    """Las cadenas de un payload AMF0, decodificadas de verdad (con su largo): si un largo quedó
+    mal tras una sustitución, lo que sale de aquí no es la cadena original."""
+    encontradas: list[str] = []
+
+    def valor(d: bytes, p: int) -> int:
+        tipo = d[p]
+        if tipo == 0x00:
+            return p + 9
+        if tipo == 0x01:
+            return p + 2
+        if tipo in (0x05, 0x06):
+            return p + 1
+        if tipo == 0x07:
+            return p + 3
+        if tipo == 0x0B:
+            return p + 11
+        if tipo == 0x02:
+            n = struct.unpack(">H", d[p + 1:p + 3])[0]
+            encontradas.append(d[p + 3:p + 3 + n].decode("utf-8", "replace"))
+            return p + 3 + n
+        if tipo in (0x0C, 0x0F):
+            n = struct.unpack(">I", d[p + 1:p + 5])[0]
+            encontradas.append(d[p + 5:p + 5 + n].decode("utf-8", "replace"))
+            return p + 5 + n
+        if tipo in (0x03, 0x08, 0x10):
+            p += 1
+            if tipo == 0x08:
+                p += 4
+            if tipo == 0x10:
+                n = struct.unpack(">H", d[p:p + 2])[0]
+                p += 2 + n
+            while d[p:p + 3] != b"\x00\x00\x09":
+                n = struct.unpack(">H", d[p:p + 2])[0]
+                p += 2 + n
+                p = valor(d, p)
+            return p + 3
+        if tipo == 0x0A:
+            n = struct.unpack(">I", d[p + 1:p + 5])[0]
+            p += 5
+            for _ in range(n):
+                p = valor(d, p)
+            return p
+        raise ValueError(f"tipo AMF no soportado en la prueba: {tipo:#x}")
+
+    p = 0
+    while p < len(payload):
+        p = valor(payload, p)
+    return encontradas
+
+
+class ParserRtmp:
+    """Reensambla mensajes RTMP de un flujo de chunks (lo que el ingest de mentira ve)."""
+
+    def __init__(self):
+        self.buf = bytearray()
+        self.estados: dict[int, dict] = {}
+        self.tam = 128
+        self.mensajes: list[tuple[int, bytes, int, int]] = []   # (tipo, payload, csid, flujo)
+
+    def alimentar(self, datos: bytes) -> None:
+        self.buf += datos
+        while self._un_chunk():
+            pass
+
+    def _un_chunk(self) -> bool:
+        buf = self.buf
+        if not buf:
+            return False
+        b0 = buf[0]
+        fmt, csid, pos = b0 >> 6, b0 & 0x3F, 1
+        if csid == 0:
+            if len(buf) < 2:
+                return False
+            csid, pos = 64 + buf[1], 2
+        elif csid == 1:
+            if len(buf) < 3:
+                return False
+            csid, pos = 64 + buf[1] + 256 * buf[2], 3
+        e = self.estados.setdefault(csid, {"longitud": 0, "tipo": 0, "flujo": 0,
+                                           "parcial": bytearray(), "restante": 0})
+        mh = {0: 11, 1: 7, 2: 3, 3: 0}[fmt]
+        if len(buf) < pos + mh:
+            return False
+        if fmt == 0:
+            e["longitud"] = int.from_bytes(buf[pos + 3:pos + 6], "big")
+            e["tipo"] = buf[pos + 6]
+            e["flujo"] = int.from_bytes(buf[pos + 7:pos + 11], "little")
+            e["parcial"], e["restante"] = bytearray(), e["longitud"]
+        elif fmt == 1:
+            e["longitud"] = int.from_bytes(buf[pos + 3:pos + 6], "big")
+            e["tipo"] = buf[pos + 6]
+            e["parcial"], e["restante"] = bytearray(), e["longitud"]
+        elif fmt == 2:
+            e["parcial"], e["restante"] = bytearray(), e["longitud"]
+        elif e["restante"] == 0:
+            e["parcial"], e["restante"] = bytearray(), e["longitud"]
+        tomar = min(self.tam, e["restante"])
+        if len(buf) < pos + mh + tomar:
+            return False
+        e["parcial"] += buf[pos + mh:pos + mh + tomar]
+        e["restante"] -= tomar
+        del buf[:pos + mh + tomar]
+        if e["restante"] == 0:
+            payload = bytes(e["parcial"])
+            self.mensajes.append((e["tipo"], payload, csid, e["flujo"]))
+            if e["tipo"] == 1 and len(payload) >= 4:
+                self.tam = int.from_bytes(payload[:4], "big") & 0x7FFFFFFF or self.tam
+        return True
+
+
 class IngestFalso:
-    """Un Twitch de mentira: handshake pregunta-respuesta, graba lo que recibe y puede quedarse callado."""
+    """Un Twitch de mentira: handshake pregunta-respuesta, parsea RTMP y graba los mensajes."""
 
     def __init__(self):
         self.puerto = puerto_libre()
         self.recibido = bytearray()
+        self.parser = ParserRtmp()
         self.conexiones: list[socket.socket] = []
         self._oidor = socket.socket()
         self._oidor.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -75,15 +232,68 @@ class IngestFalso:
             c0c1 = leer_n(conn, 1537)                       # C0 + C1
             self.recibido += c0c1
             conn.sendall(b"\x03" + c0c1[1:] + c0c1[1:])     # S0+S1 (eco) + S2
-            resto = conn.recv(65536)                        # C2 + el `connect` con la URL
-            self.recibido += resto
-            while True:                                     # lo demás, tal cual llegue
+            c2 = leer_n(conn, 1536)                         # el C2, crudo
+            self.recibido += c2
+            parser = ParserRtmp()                           # un parser por conexión…
+            self.parser = parser
+            vistos = 0
+            while True:                                     # los chunks, parseados a mensajes
                 datos = conn.recv(65536)
                 if not datos:
                     break
                 self.recibido += datos
+                parser.alimentar(datos)
+                while vistos < len(parser.mensajes):        # …y se responde como un servidor de verdad
+                    tipo, payload, csid, flujo = parser.mensajes[vistos]
+                    vistos += 1
+                    if tipo in (17, 20) and payload:
+                        self._responder(conn, payload, csid, flujo)
         except OSError:
             pass
+
+    def _responder(self, conn: socket.socket, payload: bytes, csid: int, flujo: int) -> None:
+        """Lo mínimo de un ingest real: sin `_result` del connect/createStream y sin el
+        `onStatus NetStream.Publish.Start`, un cliente de verdad (ffmpeg) cuelga con error."""
+        cuerpo = payload[1:] if payload[:1] == b"\x00" else payload
+        cadenas = cadenas_amf(cuerpo)
+        if not cadenas:
+            return
+        nombre = cadenas[0]
+        txn = 0.0
+        p = 1 + 2 + len(cadenas[0].encode())
+        if cuerpo[p:p + 1] == b"\x00":
+            txn = struct.unpack(">d", cuerpo[p + 1:p + 9])[0]
+        if nombre == "connect":
+            conn.sendall(trocear(2, 5, 0, struct.pack(">I", 5000000)))        # Window Acknowledgement
+            # Sin «Set Chunk Size»: el tamaño queda en 128, el mismo al que trocea `trocear`
+            # (declarar otro y trocear a 128 desincroniza al cliente, que lee el chunk entero).
+            resultado = (amf_cadena("_result") + amf_numero(txn)
+                         + amf_objeto({"fmsVer": amf_cadena("FMS/3,5,7,7009"),
+                                       "capabilities": amf_numero(31), "mode": amf_numero(1)})
+                         + amf_objeto({"level": amf_cadena("status"),
+                                       "code": amf_cadena("NetConnection.Connect.Success"),
+                                       "description": amf_cadena("Connection succeeded.")}))
+            conn.sendall(trocear(3, 20, 0, resultado))
+        elif nombre == "createStream":
+            conn.sendall(trocear(3, 20, 0, amf_cadena("_result") + amf_numero(txn) + b"\x05" + amf_numero(1)))
+        elif nombre == "publish":
+            estado = (amf_cadena("onStatus") + amf_numero(0) + b"\x05"
+                      + amf_objeto({"level": amf_cadena("status"),
+                                    "code": amf_cadena("NetStream.Publish.Start"),
+                                    "description": amf_cadena("Started publishing."),
+                                    "details": amf_cadena(cadenas[1] if len(cadenas) > 1 else "")}))
+            conn.sendall(trocear(csid, 20, flujo, estado))
+
+    def comandos(self) -> list[tuple[str, list[str]]]:
+        """Los comandos AMF recibidos, como (nombre, cadenas): lo que Twitch vería, con largos bien."""
+        salida = []
+        for tipo, payload, _csid, _flujo in self.parser.mensajes:
+            if tipo in (17, 20) and payload:
+                cuerpo = payload[1:] if tipo == 17 and payload[:1] == b"\x00" else payload
+                cadenas = cadenas_amf(cuerpo)
+                if cadenas:
+                    salida.append((cadenas[0], cadenas))
+        return salida
 
     def enviar(self, datos: bytes):
         for c in self.conexiones:
@@ -109,11 +319,17 @@ def ingest():
     i.detener()
 
 
+def hacer_rele(ingest, **kwargs) -> ReleTwitch:
+    datos = dict(puerto=puerto_libre(), destino=f"rtmp://127.0.0.1:{ingest.puerto}/app",
+                 clave=CLAVE, autorizacion=lambda: True, personaje="pixela",
+                 registrar=lambda texto: None, revision_s=0.1, retencion_s=0.05)
+    datos.update(kwargs)
+    return ReleTwitch(**datos)
+
+
 @pytest.fixture
 def rele(ingest):
-    r = ReleTwitch(puerto=puerto_libre(), destino=f"rtmp://127.0.0.1:{ingest.puerto}/app",
-                   clave=CLAVE, autorizacion=lambda: True, personaje="pixela",
-                   registrar=lambda texto: None, revision_s=0.1, retencion_s=0.05)
+    r = hacer_rele(ingest)
     r.iniciar()
     yield r
     r.detener()
@@ -123,66 +339,162 @@ def cliente_del_rele(rele: ReleTwitch) -> socket.socket:
     return socket.create_connection(("127.0.0.1", rele.puerto), timeout=5)
 
 
-def handshake_y_connect(cliente: socket.socket, extra: bytes = b"") -> None:
-    """El cliente RTMP de mentira: manda C0+C1, ESPERA S0/S1 antes de seguir (pregunta-respuesta)
-    y después manda el `connect` con la URL que trae el marcador en el lugar de la clave."""
+def handshake_y_comandos(cliente: socket.socket, playpath: str = MARCADOR) -> None:
+    """El cliente RTMP de mentira, pero de verdad: C0+C1, ESPERA S0/S1 antes de seguir
+    (pregunta-respuesta), el C2, y los comandos AMF troceados donde FFmpeg pone el playpath:
+    `releaseStream`, `FCPublish` y `publish`, con el marcador en el lugar de la clave."""
     c1 = b"\x03" + bytes(1536)
     cliente.sendall(c1)
     s0s1s2 = leer_n(cliente, 1537 + 1536)
     assert s0s1s2[:1] == b"\x03"
-    cliente.sendall(bytes(1536) + b"|connect|app/" + MARCADOR.encode() + extra)
+    cliente.sendall(bytes(1536))                            # el C2
+    app = amf_objeto({"app": amf_cadena("app"), "tcUrl": amf_cadena("rtmp://127.0.0.1/app"),
+                      "type": amf_cadena("nonprivate")})
+    cliente.sendall(trocear(3, 20, 0, comando_amf("connect", app)))
+    cliente.sendall(trocear(3, 20, 0, comando_amf("releaseStream", amf_cadena(playpath))))
+    cliente.sendall(trocear(3, 20, 0, comando_amf("FCPublish", amf_cadena(playpath))))
+    cliente.sendall(trocear(3, 20, 0, comando_amf("createStream")))
+    cliente.sendall(trocear(8, 20, 1, comando_amf("publish", amf_cadena(playpath))))
 
 
-# ── el handshake y la sustitución ───────────────────────────────────
+def vaciar(cliente: socket.socket) -> None:
+    """Lee lo que el ingest ya respondió (los `_result`/`onStatus` de sus comandos) hasta que el
+    socket se queda callado: lo que se aserta después es solo lo que llegue a partir de ahí."""
+    cliente.settimeout(0.3)
+    try:
+        while cliente.recv(65536):
+            pass
+    except (socket.timeout, TimeoutError):
+        pass
+    cliente.settimeout(5)
+
+
+def esperar(condicion, segundos: float = 5.0) -> bool:
+    limite = time.time() + segundos
+    while time.time() < limite:
+        if condicion():
+            return True
+        time.sleep(0.02)
+    return condicion()
+
+
+# ── el handshake y la sustitución a nivel de mensaje ────────────────
 
 def test_handshake_pregunta_respuesta_y_la_clave_llega_al_ingest(ingest, rele):
     cliente = cliente_del_rele(rele)
-    handshake_y_connect(cliente, extra=b"|lo-que-sigue")
-    limite = time.time() + 5
-    while CLAVE.encode() not in bytes(ingest.recibido) and time.time() < limite:
-        time.sleep(0.02)
+    handshake_y_comandos(cliente)
+    assert esperar(lambda: CLAVE.encode() in bytes(ingest.recibido))
     recibido = bytes(ingest.recibido)
     assert CLAVE.encode() in recibido                       # el ingest recibió la clave de verdad…
     assert MARCADOR.encode() not in recibido                # …y nunca el marcador
-    assert b"|lo-que-sigue" in recibido                     # y el flujo siguió tras la sustitución
     cliente.close()
+
+
+def test_los_tres_comandos_llevan_la_clave_con_el_largo_amf_bien(ingest):
+    """La crítica de la review del #103: con una clave de 43 caracteres (el marcador tiene 17),
+    `releaseStream`, `FCPublish` y `publish` tienen que llegar parseables y con la clave entera."""
+    rele = hacer_rele(ingest, clave=CLAVE_LARGA)
+    rele.iniciar()
+    try:
+        cliente = cliente_del_rele(rele)
+        handshake_y_comandos(cliente)
+        assert esperar(lambda: len(ingest.comandos()) >= 5)
+        comandos = dict()
+        for nombre, cadenas in ingest.comandos():
+            comandos.setdefault(nombre, cadenas)
+        for nombre in ("releaseStream", "FCPublish", "publish"):
+            assert nombre in comandos, f"el ingest no recibió el comando {nombre}"
+            assert CLAVE_LARGA in comandos[nombre], f"{nombre} no trae la clave: {comandos[nombre]}"
+        todas = [c for _, cadenas in ingest.comandos() for c in cadenas]
+        assert MARCADOR not in todas                        # el marcador no llega en ningún comando
+        cliente.close()
+    finally:
+        rele.detener()
+
+
+def test_reescribir_amf0_recalcula_largos_y_no_toca_lo_demas():
+    payload = comando_amf("publish", amf_cadena(MARCADOR))
+    nuevo, n, comando = reescribir_amf0(payload, MARCADOR.encode(), CLAVE_LARGA.encode())
+    assert comando == "publish" and n == 1
+    assert cadenas_amf(nuevo) == ["publish", CLAVE_LARGA]    # parsea con el largo nuevo, no con 17
+    intacto, n2, _ = reescribir_amf0(comando_amf("createStream"), MARCADOR.encode(), CLAVE_LARGA.encode())
+    assert n2 == 0 and intacto == comando_amf("createStream")
+    assert reescribir_amf0(b"\xff\xff\xff", MARCADOR.encode(), CLAVE_LARGA.encode()) is None
 
 
 def test_el_ingest_callado_no_corta_la_sesion(ingest, rele):
     cliente = cliente_del_rele(rele)
-    handshake_y_connect(cliente)
-    limite = time.time() + 5
-    while not rele.conexiones and time.time() < limite:
-        time.sleep(0.02)
-    assert rele.conexiones, "el relé no abrió la conexión al ingest"
+    handshake_y_comandos(cliente)
+    assert esperar(lambda: bool(rele.conexiones)), "el relé no abrió la conexión al ingest"
     assert rele.conexiones[0].timeout_remoto_al_conectar is None   # sin timeout heredado: la falla de #89
+    vaciar(cliente)                                         # las respuestas del ingest a sus comandos
     time.sleep(1.5)                                         # el ingest se queda callado…
-    ingest.enviar(b"sigues-ahi")                           # …y al hablar, la sesión sigue viva
+    ingest.enviar(b"sigues-ahi")                            # …y al hablar, la sesión sigue viva
     assert leer_n(cliente, len(b"sigues-ahi")) == b"sigues-ahi"
     cliente.close()
 
 
+def test_la_congestion_del_destino_no_tumba_la_sesion(ingest, rele):
+    """La alta de la review del #103: si el destino deja de leer unos segundos, el `sendall`
+    bloqueante espera y la sesión sobrevive; con el timeout de 0,5 s en el socket moría a los 0,55 s."""
+    a1, a2 = socket.socketpair()                            # el «FFmpeg» de mentira
+    b1, b2 = socket.socketpair()                            # el «Twitch» que no lee
+    b1.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 2048)
+    from vtshow.pod.twitch import Conexion
+    conexion = Conexion(a2, b1, CLAVE.encode())
+    filtro = ReemplazoEnFlujo(b"zzzz-nunca", b"yyyy")
+    hilo = threading.Thread(target=rele._bombear, args=(conexion, a2, b1, filtro), daemon=True)
+    hilo.start()
+    try:
+        a1.settimeout(10)
+        b2.settimeout(10)
+        emisor = threading.Thread(target=lambda: a1.sendall(b"x" * 262144), daemon=True)
+        emisor.start()                                      # mucho más que el búfer: sendall se bloquea
+        time.sleep(1.2)                                     # la congestión dura más que la retención
+        assert not conexion.cerrada                         # …y la sesión sigue viva
+        recibido = b""
+        while len(recibido) < 262144:                       # al volver a leer, llega todo, íntegro
+            trozo = b2.recv(65536)
+            assert trozo
+            recibido += trozo
+        assert recibido == b"x" * 262144
+    finally:
+        conexion.cerrar()
+        for s in (a1, a2, b1, b2):
+            s.close()
+        hilo.join(timeout=3)
+
+
 def test_la_respuesta_con_la_clave_no_la_devuelve_a_ffmpeg(ingest, rele):
     cliente = cliente_del_rele(rele)
-    handshake_y_connect(cliente)
-    limite = time.time() + 5
-    while not ingest.conexiones and time.time() < limite:
-        time.sleep(0.02)
+    handshake_y_comandos(cliente)
+    assert esperar(lambda: bool(ingest.conexiones))
+    vaciar(cliente)                                         # las respuestas del ingest a sus comandos
     ingest.enviar(f"error: la clave {CLAVE} no vale".encode())
     esperado = f"error: la clave {MARCADOR} no vale".encode()
     assert leer_n(cliente, len(esperado)) == esperado       # a FFmpeg le llega con el marcador, no la clave
     cliente.close()
 
 
-# ── el filtro, por piezas ───────────────────────────────────────────
+# ── el filtro de bytes, por piezas ──────────────────────────────────
 
 def test_el_filtro_solo_retiene_el_principio_del_marcador():
     f = ReemplazoEnFlujo(MARCADOR.encode(), CLAVE.encode(), ventana=1024)
     assert f.alimentar(b"abc") == b"abc"                    # nada que pueda ser el marcador: sale ya
     assert f.alimentar(b"xy" + MARCADOR[:4].encode()) == b"xy"   # solo se retiene ese principio
     resto = f.alimentar(MARCADOR[4:].encode() + b"fin")
-    assert resto == CLAVE.encode() + b"fin"                 # al completarse, se sustituye una vez
+    assert resto == CLAVE.encode() + b"fin"                 # al completarse, se sustituye
     assert f.alimentar(b"mas") == b"mas"
+
+def test_el_filtro_reemplaza_todas_las_apariciones_sin_ventana():
+    """La media de la review del #103: el filtro se apagaba tras el primer reemplazo y la segunda
+    y tercera copia de la clave salían tal cual."""
+    f = ReemplazoEnFlujo(CLAVE.encode(), MARCADOR.encode())
+    datos = f"uno {CLAVE} dos {CLAVE} tres {CLAVE}".encode()
+    assert f.alimentar(datos) == f"uno {MARCADOR} dos {MARCADOR} tres {MARCADOR}".encode()
+    partido = ReemplazoEnFlujo(CLAVE.encode(), MARCADOR.encode())
+    salida = partido.alimentar(f"a{CLAVE[:5]}".encode()) + partido.alimentar(f"{CLAVE[5:]}b{CLAVE}c".encode())
+    assert salida == f"a{MARCADOR}b{MARCADOR}c".encode()    # también a trozos, y también la segunda
 
 def test_el_filtro_suelta_lo_retenido_y_avisa_si_no_hubo_marcador():
     f = ReemplazoEnFlujo(MARCADOR.encode(), CLAVE.encode(), ventana=8)
@@ -191,6 +503,22 @@ def test_el_filtro_suelta_lo_retenido_y_avisa_si_no_hubo_marcador():
     g = ReemplazoEnFlujo(MARCADOR.encode(), CLAVE.encode(), ventana=1024)
     g.alimentar(b"abc" + MARCADOR[:3].encode())
     assert g.soltar() == MARCADOR[:3].encode()              # lo retenido se suelta tal cual al esperar
+
+
+def test_aviso_temprano_si_el_playpath_no_trae_el_marcador(ingest):
+    """La baja de la review del #103: el aviso salía al cerrar la conexión, horas después; ahora
+    sale en cuanto el comando con playpath se completa, con la conexión aún abierta."""
+    avisos: list[str] = []
+    rele = hacer_rele(ingest, registrar=avisos.append)
+    rele.iniciar()
+    try:
+        cliente = cliente_del_rele(rele)
+        handshake_y_comandos(cliente, playpath="OTRA-COSA-DISTINTA")
+        assert esperar(lambda: any("sin el marcador" in a or "sin sustituir" in a for a in avisos))
+        assert rele.conexiones                              # el aviso salió con la conexión viva
+        cliente.close()
+    finally:
+        rele.detener()
 
 
 # ── la autorización: la tabla del Núcleo manda ──────────────────────
@@ -236,20 +564,54 @@ def test_al_revocar_o_vencer_se_corta_la_salida(anfitrion, reloj, ingest, rele):
     rele2.iniciar()
     try:
         cliente = cliente_del_rele(rele2)
-        handshake_y_connect(cliente)
-        limite = time.time() + 5
-        while not rele2.conexiones and time.time() < limite:
-            time.sleep(0.02)
-        assert rele2.conexiones
+        handshake_y_comandos(cliente)
+        assert esperar(lambda: bool(rele2.conexiones))
         anfitrion.revocar("pixela")                         # el manager revoca a media transmisión…
-        limite = time.time() + 5
-        while rele2.conexiones and time.time() < limite:
-            time.sleep(0.02)
-        assert not rele2.conexiones                         # …y la salida se corta, con su motivo
+        assert esperar(lambda: not rele2.conexiones)        # …y la salida se corta, con su motivo
         assert "revocó o venció" in rele2.motivo_corte
         cliente.close()
     finally:
         rele2.detener()
+
+
+def test_el_vencimiento_a_media_transmision_corta_la_salida(ingest):
+    """La prueba que faltaba según la review del #103: la autorización VENCE con el stream en
+    marcha (no una revocación) y la salida se corta con el motivo registrado."""
+    vence_en = time.monotonic() + 0.6
+    rele = hacer_rele(ingest, autorizacion=lambda: time.monotonic() < vence_en, revision_s=0.05)
+    rele.iniciar()
+    try:
+        cliente = cliente_del_rele(rele)
+        handshake_y_comandos(cliente)
+        assert esperar(lambda: bool(rele.conexiones))
+        assert esperar(lambda: not rele.conexiones)         # venció: el vigilante cortó solo
+        assert "revocó o venció" in rele.motivo_corte
+        cliente.close()
+    finally:
+        rele.detener()
+
+
+def test_un_fallo_suelto_de_la_autorizacion_no_corta(ingest):
+    """La baja de la review del #103: una sola consulta fallida (un tropiezo de red) no puede
+    tumbar un stream en vivo; hacen falta los fallos seguidos que pide el vigilante."""
+    estado = {"llamadas": 0}
+
+    def autorizacion() -> bool:
+        estado["llamadas"] += 1
+        return estado["llamadas"] != 6                      # un solo fallo suelto, ya con la conexión viva
+
+    rele = hacer_rele(ingest, autorizacion=autorizacion, revision_s=0.05)
+    rele.iniciar()
+    try:
+        cliente = cliente_del_rele(rele)
+        handshake_y_comandos(cliente)
+        assert esperar(lambda: bool(rele.conexiones))
+        time.sleep(0.8)                                     # varios ciclos del vigilante, fallo incluido
+        assert rele.conexiones                              # la salida sigue en pie
+        assert estado["llamadas"] > 6
+        cliente.close()
+    finally:
+        rele.detener()
 
 
 def test_la_autorizacion_vencida_no_cuenta(anfitrion, reloj):
@@ -259,14 +621,20 @@ def test_la_autorizacion_vencida_no_cuenta(anfitrion, reloj):
 
 def test_el_endpoint_de_autonomia(api_y_nucleo):
     cliente, tokens, nucleo, reloj = api_y_nucleo
-    h = {"Authorization": f"Bearer {tokens['muse']}"}
-    assert cliente.get("/v1/personajes/pixela/autonomia", headers=h).json()["vigente"] is False
+    url = "/v1/personajes/pixela/autonomia"
+    for quien in ("pod", "conductor", "muse"):
+        h = {"Authorization": f"Bearer {tokens[quien]}"}
+        assert cliente.get(url, headers=h).json()["vigente"] is False, quien
     nucleo.anfitrion.autorizar("pixela", desde=reloj.ahora(), hasta=reloj.ahora() + HORA_MS)
-    r = cliente.get("/v1/personajes/pixela/autonomia", headers=h)
-    assert r.json()["vigente"] is True and r.json()["hasta"] == reloj.ahora() + HORA_MS
-    assert cliente.get("/v1/personajes/pixela/autonomia").status_code == 401
-    assert cliente.get("/v1/personajes/pixela/autonomia",
-                       headers={"Authorization": f"Bearer {tokens['muse_otra']}"}).status_code == 403
+    for quien in ("pod", "conductor", "muse"):
+        r = cliente.get(url, headers={"Authorization": f"Bearer {tokens[quien]}"})
+        assert r.json()["vigente"] is True and r.json()["hasta"] == reloj.ahora() + HORA_MS, quien
+    # Sin el alcance de solo lectura no hay lectura: un token con solo fila/voz recibe 403
+    # (era el fallo de la review del #103 con el token del Conductor antes del alcance nuevo)…
+    assert cliente.get(url, headers={"Authorization": f"Bearer {tokens['solo_fila_voz']}"}).status_code == 403
+    # …y el token del pod, que SÍ lee la ruta, no puede autorizarse a sí mismo por comandos:
+    assert cliente.get(url).status_code == 401
+    assert cliente.get(url, headers={"Authorization": f"Bearer {tokens['pod_otra']}"}).status_code == 403
 
 
 @pytest.fixture
@@ -275,8 +643,10 @@ def api_y_nucleo(nucleo, reloj):
     from vtshow.api.app import crear_app
     from vtshow.api.auth import Tokens
     tokens = Tokens()
-    t = {c: tokens.nuevo(c, ["pixela"]) for c in ["muse"]}
-    t["muse_otra"] = tokens.nuevo("muse", ["otra"])
+    t = {c: tokens.nuevo(c, ["pixela"]) for c in ["muse", "conductor", "pod"]}
+    t["pod_otra"] = tokens.nuevo("pod", ["otra"])
+    t["solo_fila_voz"] = tokens.nuevo("conductor", ["pixela"])
+    tokens.entradas[-1]["alcances"] = ["fila", "voz"]       # un token de Conductor anterior al alcance nuevo
     return TestClient(crear_app(nucleo, tokens, programar_cada_s=None)), t, nucleo, reloj
 
 
@@ -355,37 +725,96 @@ def test_canario_la_clave_no_esta_en_el_argv_ni_en_el_destino(tmp_path):
     assert leer_clave(clave_archivo) == CLAVE               # y se lee una vez, de su archivo
 
 
+def test_el_listo_del_rele_sale_del_propio_hijo(tmp_path):
+    """La media de la review del #103: con el puerto tomado por otro proceso, la sonda decía
+    «listo» y el relé moría detrás. Ahora el listo es la línea «escuchando» del propio hijo."""
+    from vtshow.pod.arranque import Servicio, rele_listo
+    log = tmp_path / "rele-twitch.log"
+    dormir = [sys.executable, "-c", "import time; time.sleep(30)"]
+    ajeno = Servicio("rele-twitch", dormir, log=log)        # un proceso vivo que NO es el relé…
+    ajeno.iniciar()
+    try:
+        assert not rele_listo(ajeno, 0)                     # …no dice «listo» aunque esté vivo
+        with log.open("a", encoding="utf-8") as f:
+            f.write("[rele-twitch] escuchando en 127.0.0.1:1936 para pixela\n")
+        assert rele_listo(ajeno, 0)                         # la línea del propio hijo sí vale
+        assert not rele_listo(ajeno, log.stat().st_size)    # pero no una línea de una corrida anterior
+    finally:
+        ajeno.detener()
+
+
 def test_las_conexiones_se_limpian_al_cerrar(ingest, rele):
     cliente = cliente_del_rele(rele)
-    handshake_y_connect(cliente)
-    limite = time.time() + 5
-    while not rele.conexiones and time.time() < limite:
-        time.sleep(0.02)
-    assert len(rele.conexiones) == 1
+    handshake_y_comandos(cliente)
+    assert esperar(lambda: len(rele.conexiones) == 1)
     cliente.close()
-    limite = time.time() + 5
-    while rele.conexiones and time.time() < limite:
-        time.sleep(0.02)
-    assert rele.conexiones == []                            # ni conexiones ni hilos colgando
+    assert esperar(lambda: rele.conexiones == [])           # ni conexiones ni hilos colgando
+
+
+def test_los_hilos_de_conexiones_cerradas_no_se_acumulan(ingest, rele):
+    """La baja de la review del #103: `ReleTwitch.hilos` crecía con cada conexión de la sesión."""
+    for _ in range(3):
+        cliente = cliente_del_rele(rele)
+        handshake_y_comandos(cliente)
+        cliente.close()
+    assert esperar(lambda: rele.conexiones == [])
+    time.sleep(0.6)                                         # el aceptador purga en su ciclo de espera
+    assert len(rele.hilos) <= 3                             # quedan el aceptador y el vigilante, no 3 por conexión
+
+
+# ── el canario de verdad: ffmpeg real contra el ingest que parsea ───
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="sin ffmpeg en esta máquina")
+def test_ffmpeg_real_contra_un_ingest_que_parsea_rtmp(ingest):
+    """La prueba que la review del #103 pidió: ffmpeg REAL (el de la máquina) contra el relé y un
+    ingest que parsea RTMP. Los tres comandos tienen que llegar con la clave de 43 caracteres y
+    los largos bien, el marcador no puede llegar nunca, y el medio (audio/video) tiene que fluir.
+    Canario: ni en el argv de ffmpeg (leído de /proc, como lo vería `ps`) ni en el entorno va la clave."""
+    rele = hacer_rele(ingest, clave=CLAVE_LARGA)
+    rele.iniciar()
+    proc = None
+    try:
+        proc = subprocess.Popen(
+            ["ffmpeg", "-hide_banner", "-loglevel", "error",
+             "-f", "lavfi", "-i", "testsrc=duration=30:size=320x240:rate=15",
+             "-f", "lavfi", "-i", "sine=duration=30:frequency=440",
+             "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+             "-c:a", "aac", "-f", "flv", f"rtmp://127.0.0.1:{rele.puerto}/app/{MARCADOR}"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        assert esperar(lambda: any(n == "publish" for n, _ in ingest.comandos()), segundos=20)
+        with open(f"/proc/{proc.pid}/cmdline", "rb") as f:
+            argv_real = f.read()
+        assert MARCADOR.encode() in argv_real               # ffmpeg solo conoce el marcador…
+        assert CLAVE_LARGA.encode() not in argv_real        # …la clave no está en su argv
+        comandos = {}
+        for nombre, cadenas in ingest.comandos():
+            comandos.setdefault(nombre, cadenas)
+        for nombre in ("releaseStream", "FCPublish", "publish"):
+            assert nombre in comandos, f"ffmpeg mandó {sorted(comandos)} y falta {nombre}"
+            assert CLAVE_LARGA in comandos[nombre], f"{nombre} no trae la clave: {comandos[nombre]}"
+        todas = [c for _, cadenas in ingest.comandos() for c in cadenas]
+        assert MARCADOR not in todas
+        assert esperar(lambda: any(t in (8, 9) for t, *_ in ingest.parser.mensajes), segundos=20)  # hay medio
+    finally:
+        if proc is not None:
+            proc.terminate()
+            proc.wait(timeout=10)
+        rele.detener()
 
 
 # ── verificaciones para las mutaciones (sin fixtures: las usa test_pod_mutaciones) ──
 
 def verificar_handshake():
     ingest = IngestFalso().iniciar()
-    rele = ReleTwitch(puerto=puerto_libre(), destino=f"rtmp://127.0.0.1:{ingest.puerto}/app",
-                      clave=CLAVE, autorizacion=lambda: True, personaje="pixela",
-                      registrar=lambda t: None, revision_s=0.1, retencion_s=0.05)
+    rele = hacer_rele(ingest)
     rele.iniciar()
     try:
         cliente = cliente_del_rele(rele)
         try:
-            handshake_y_connect(cliente)
+            handshake_y_comandos(cliente)
         except OSError as e:
             raise AssertionError(f"el handshake no se completó: {e}") from e
-        limite = time.time() + 5
-        while CLAVE.encode() not in bytes(ingest.recibido) and time.time() < limite:
-            time.sleep(0.02)
+        assert esperar(lambda: CLAVE.encode() in bytes(ingest.recibido))
         assert CLAVE.encode() in bytes(ingest.recibido)
         cliente.close()
     finally:
@@ -395,16 +824,12 @@ def verificar_handshake():
 
 def verificar_sin_timeout_heredado():
     ingest = IngestFalso().iniciar()
-    rele = ReleTwitch(puerto=puerto_libre(), destino=f"rtmp://127.0.0.1:{ingest.puerto}/app",
-                      clave=CLAVE, autorizacion=lambda: True, personaje="pixela",
-                      registrar=lambda t: None, revision_s=0.1, retencion_s=0.05)
+    rele = hacer_rele(ingest)
     rele.iniciar()
     try:
         cliente = cliente_del_rele(rele)
-        handshake_y_connect(cliente)
-        limite = time.time() + 5
-        while not rele.conexiones and time.time() < limite:
-            time.sleep(0.02)
+        handshake_y_comandos(cliente)
+        assert esperar(lambda: bool(rele.conexiones))
         assert rele.conexiones and rele.conexiones[0].timeout_remoto_al_conectar is None
         cliente.close()
     finally:
@@ -414,9 +839,7 @@ def verificar_sin_timeout_heredado():
 
 def verificar_sin_autorizacion_no_sale():
     ingest = IngestFalso().iniciar()
-    rele = ReleTwitch(puerto=puerto_libre(), destino=f"rtmp://127.0.0.1:{ingest.puerto}/app",
-                      clave=CLAVE, autorizacion=lambda: False, personaje="pixela",
-                      registrar=lambda t: None, revision_s=0.1, retencion_s=0.05)
+    rele = hacer_rele(ingest, autorizacion=lambda: False)
     rele.iniciar()
     try:
         cliente = cliente_del_rele(rele)

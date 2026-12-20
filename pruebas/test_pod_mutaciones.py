@@ -869,25 +869,15 @@ import test_pod_twitch as tw
 from vtshow.pod import twitch as twitch_mod
 
 
-def _retencion_a_ciegas(mp):
-    """La falla de #89: retener siempre len(marcador)-1 bytes, sin mirar si pueden ser su principio."""
-    def alimentar_roto(self, datos):
-        if self.hecho:
-            return datos
-        buf = self._retenido + datos
-        pos = buf.find(self.buscar)
-        if pos >= 0:
-            self.hecho = True
-            self._retenido = b""
-            return buf[:pos] + self.reemplazar + buf[pos + len(self.buscar):]
-        self._retenido = buf[-(len(self.buscar) - 1):]
-        return buf[:len(buf) - (len(self.buscar) - 1)]
-    mp.setattr(twitch_mod.ReemplazoEnFlujo, "alimentar", alimentar_roto)
-    mp.setattr(twitch_mod.ReemplazoEnFlujo, "soltar", lambda self: b"")   # y sin soltarlo nunca al esperar
+def _sin_reescritura_a_nivel_de_mensaje(mp):
+    """La crítica de la review del #103: si los comandos AMF no se reescriben a nivel de mensaje
+    (con los largos recalculados), el ingest parsea RTMP y la clave no llega como debe: o llega el
+    marcador, o el mensaje sale mal formado. Aquí la reescritura se apaga del todo."""
+    mp.setattr(twitch_mod, "reescribir_amf0", lambda payload, buscar, reemplazar: (payload, 0, ""))
 
 
-def test_se_nota_la_retencion_a_ciegas_del_rele():
-    detecta(_retencion_a_ciegas, tw.verificar_handshake)
+def test_se_nota_si_no_se_reescribe_a_nivel_de_mensaje():
+    detecta(_sin_reescritura_a_nivel_de_mensaje, tw.verificar_handshake)
 
 
 def _timeout_heredado(mp):

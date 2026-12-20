@@ -501,12 +501,21 @@ def argv_rele_twitch(c: Config) -> list[str]:
             "--personaje", c.personaje_twitch, "--token-archivo", c.token_twitch]
 
 
-def rele_escuchando(c: Config) -> bool:
+def rele_listo(servicio: Servicio, desde: int = 0) -> bool:
+    """El «listo» del relé sale del PROPIO hijo (la media de la review del #103): su línea
+    «escuchando en …» en su registro, escrita tras abrir el puerto, y el proceso sigue vivo.
+    Sondear el puerto no sirve: si otro proceso lo tiene tomado, la sonda conecta con ESE proceso
+    y dice «listo» mientras el relé arranca y muere al no poder abrirlo. `desde` es el tamaño que
+    el registro tenía antes de lanzar esta corrida: una línea de una corrida anterior no vale."""
+    if not servicio.vivo() or servicio.log is None:
+        return False
     try:
-        socket.create_connection(("127.0.0.1", c.twitch_rele_puerto), timeout=2).close()
-        return True
+        with servicio.log.open("rb") as f:
+            f.seek(desde)
+            cola = f.read().decode("utf-8", "replace")
     except OSError:
         return False
+    return "escuchando en" in cola
 
 
 def construir_servicios(c: Config, estado: EstadoPod) -> list[Servicio]:
@@ -536,9 +545,21 @@ def construir_servicios(c: Config, estado: EstadoPod) -> list[Servicio]:
     if c.twitch:
         # Antes de FFmpeg: el relé tiene que estar escuchando (y con la autorización comprobada:
         # su proceso no arranca sin ella) para que FFmpeg le transmita a él, nunca a Twitch directo.
-        servicios.insert(len(servicios) - 1,
-                         Servicio("rele-twitch", argv_rele_twitch(c), listo=lambda: rele_escuchando(c),
-                                  espera_s=espera, log=logs / "rele-twitch.log"))
+        # Su «listo» es su propia línea «escuchando» en su registro (ver `rele_listo`), no una sonda
+        # al puerto: la marca es el tamaño del registro antes de lanzarlo, para no leer una línea vieja.
+        log_rele = logs / "rele-twitch.log"
+        marca_rele = {"desde": 0}
+
+        def _antes_rele() -> None:
+            try:
+                marca_rele["desde"] = log_rele.stat().st_size
+            except OSError:
+                marca_rele["desde"] = 0
+
+        servicio_rele = Servicio("rele-twitch", argv_rele_twitch(c), espera_s=espera, log=log_rele,
+                                 antes=_antes_rele)
+        servicio_rele.listo = lambda: rele_listo(servicio_rele, marca_rele["desde"])
+        servicios.insert(len(servicios) - 1, servicio_rele)
     if c.conductor:
         # El último: necesita el show ya sirviendo (escenas :8773 y avatar :8772, dentro de la pieza «escena»)
         # y la pantalla ya transmitiendo. Sin `listo`: no sirve ningún puerto; estar vivo es estar conduciendo

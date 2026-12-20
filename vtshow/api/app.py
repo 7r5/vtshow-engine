@@ -300,10 +300,18 @@ def crear_app(nucleo: Nucleo, tokens: Tokens, *, programar_cada_s: float | None 
         return {"cliente": cred.cliente, "alcances": sorted(cred.alcances), "personajes": sorted(cred.personajes)}
 
     @app.get(P + "/autonomia")
-    def autonomia(p: NucleoPersonaje = Depends(personaje_con("observar"))):
+    def autonomia(par: tuple = Depends(personaje_con_alguno("autonomia", "observar"))):
         """¿Hay autorización de autonomía vigente para ESTE personaje ahora mismo? Es la consulta del
         relé de Twitch del pod (issue #96): sin un «vigente» de aquí no sale, y si deja de serlo a
-        media transmisión, corta. Solo dice sí/no y hasta cuándo: nada más sale de la tabla."""
+        media transmisión, corta. Solo dice sí/no y hasta cuándo: nada más sale de la tabla.
+
+        La ruta se abre con el alcance de solo lectura `autonomia` (el del cliente `pod` y el que
+        suma el token del Conductor, que es el que el pod usa por defecto): la review del PR #103
+        cazó que antes exigía `observar`, que el token del pod no tiene (403 y el relé no arrancaba),
+        y que los tokens que sí podían leerla (`muse`, `panel`) traen alcances de escritura. Con
+        `autonomia` el pod lee esto y nada más; autorizarse sigue exigiendo `comandos`. `observar`
+        se sigue aceptando para el manager (la herramienta MCP `ver_autonomia`)."""
+        p = par[0]
         a = nucleo.anfitrion.autorizacion_actual(p.slug)
         return {"vigente": a is not None, "hasta": a["hasta"] if a else None}
 
