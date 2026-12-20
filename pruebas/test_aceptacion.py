@@ -197,3 +197,27 @@ def test_forzar_el_sonidero_a_un_personaje_que_no_lo_define_falla(datos, persona
                      voz=_voz_local(n, tmp_path))
     reporte = sim.correr()
     assert not reporte.ok and any("tramos de sonidero" in x for x in reporte.problemas), reporte.problemas
+
+
+def test_la_cli_simula_el_sonidero_aunque_el_filtro_no_se_llame_grave_eco(personajes_dir, capsys):
+    """Por la CLI (las demás pruebas del sonidero construyen Simulacion directo y no ven esta ruta):
+    si la voz sonidera de pixela usa otro filtro (`aguda`), `simular --voz local` igual agenda
+    los saludos y cuenta sus 4 tramos. La regla que entró con #86 en la CLI solo agendaba si
+    existía un filtro llamado literalmente `grave_eco`, y el sonidero dejaba de probarse en
+    silencio («✓ sin problemas» con 0 tramos); la única regla válida es la de
+    Simulacion._sonidero_activo() (review de seguimiento del #102)."""
+    import json
+
+    from vtshow.cli import main as cli
+    emociones = personajes_dir / "pixela" / "biblia" / "emociones.yaml"
+    texto = emociones.read_text(encoding="utf-8")
+    bloque = "filtro: grave_eco\n    parametros: {tono: 0.40, eco: [0.08, 0.03], ganancia: 1.9}"
+    assert bloque in texto
+    emociones.write_text(texto.replace(bloque, "filtro: aguda\n    parametros: {tono: 1.16, ganancia: 1.0}"),
+                         encoding="utf-8")
+    assert cli(["--personajes", str(personajes_dir), "simular", "--slug", "pixela",
+                "--horas", "1", "--voz", "local"]) == 0
+    salida = capsys.readouterr().out
+    metricas, _ = json.JSONDecoder().raw_decode(salida)
+    assert metricas["voz"]["tramos_de_sonidero"] == 4
+    assert "✓ sin problemas" in salida
