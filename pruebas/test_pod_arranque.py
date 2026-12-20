@@ -654,8 +654,8 @@ def verificar_el_corte_directo_detiene_la_salida_y_lo_mide(tmp_path):
         estado = json.loads(c.ruta_estado.read_text())
         assert estado["estado"] == "cortado"
         assert estado["corte_en_epoch"] is not None
-        assert estado["corte_ms"] is not None and 0 <= estado["corte_ms"] < 5000, \
-            f"el corte tardó {estado['corte_ms']} ms: la salida tiene que caer en segundos"
+        assert estado["corte_ms"] is not None and 0 < estado["corte_ms"] < 5000, \
+            f"el corte tardó {estado['corte_ms']} ms: la salida tiene que caer en segundos (y medir > 0, no un 0 fijo)"
     finally:
         parar_y_esperar(pod, hilo)
 
@@ -664,25 +664,56 @@ def test_el_corte_directo_detiene_la_salida_y_lo_mide(tmp_path):
     verificar_el_corte_directo_detiene_la_salida_y_lo_mide(tmp_path)
 
 
-def verificar_un_corte_viejo_no_mata_a_un_pod_nuevo(tmp_path):
-    """El contenedor se reinicia solo: un `corte` que quedó de la corrida anterior se descarta
-    al arrancar, no detiene al pod que nace (un corte es de su corrida, no heredado)."""
+def verificar_un_corte_previo_impide_que_el_pod_vuelva_a_transmitir(tmp_path):
+    """Review del #112: el corte SOBREVIVE a los reinicios. Con `restart: unless-stopped`,
+    Docker revivía el pod tras su propio corte y el arranque descartaba el archivo: volvía
+    a transmitir. Ahora un `corte` presente al arrancar impide arrancar la salida, el pod
+    sale con 0 y el archivo queda hasta que el manager lo quite."""
     c = cfg(tmp_path)
     arranque.pedir_corte(c)
     ff = Servicio("ffmpeg", py(DORMIR), listo=lambda: True, log=tmp_path / "ffmpeg.log")
     pod = pod_de(tmp_path, [ff], cfg=c)
-    hilo, resultado = arrancar_en_hilo(pod)
-    try:
-        assert esperar(lambda: estado_del_pod(c).get("estado") == "transmitiendo")
-        time.sleep(0.3)
-        assert hilo.is_alive() and ff.vivo(), "el pod murió por un corte que no era suyo"
-        assert not c.ruta_corte.exists(), "el corte viejo debió descartarse al arrancar"
-    finally:
-        parar_y_esperar(pod, hilo)
+    assert pod.correr() == arranque.SALIDA_OK
+    assert not ff.vivo(), "el pod transmitió pese a haber un corte pedido"
+    assert c.ruta_corte.exists(), "el corte se descartó solo: tiene que quitarlo el manager"
+    assert estado_del_pod(c).get("estado") == "cortado"
+    arranque.quitar_corte(c)
+    assert not c.ruta_corte.exists()
 
 
-def test_un_corte_viejo_no_mata_a_un_pod_nuevo(tmp_path):
-    verificar_un_corte_viejo_no_mata_a_un_pod_nuevo(tmp_path)
+def test_un_corte_previo_impide_que_el_pod_vuelva_a_transmitir(tmp_path):
+    verificar_un_corte_previo_impide_que_el_pod_vuelva_a_transmitir(tmp_path)
+
+
+def test_en_un_corte_ffmpeg_se_detiene_primero(tmp_path):
+    """Review del #112: detener primero al Conductor (su gracia) dejaba a FFmpeg mandando
+    segundos de más; en un corte, FFmpeg es la primera pieza que se detiene."""
+    c = cfg(tmp_path)
+    orden = []
+
+    class Grabador(Servicio):
+        def detener(self, *a, **kw):
+            orden.append(self.nombre)
+            return super().detener(*a, **kw)
+
+    servicios = [Grabador("ffmpeg", py(DORMIR), listo=lambda: True),
+                 Grabador("conductor", py(DORMIR), listo=lambda: True)]   # el orden real: FFmpeg antes que el Conductor
+    pod = pod_de(tmp_path, servicios, cfg=c)
+    for s in servicios:
+        s.iniciar()
+    pod._cortado = True
+    pod.detener()
+    assert orden[0] == "ffmpeg", f"en un corte FFmpeg va primero, no {orden}"
+
+
+def test_cortar_no_depender_de_que_el_resto_de_la_configuracion_valide(tmp_path, monkeypatch):
+    """Review del #112: `vtshow pod cortar` es un botón de emergencia: con un destino
+    inválido en el entorno (la configuración completa no validaría) igual deja el archivo."""
+    from vtshow.pod import cli
+    monkeypatch.setenv("VTSHOW_POD_EJECUCION", str(tmp_path / "run"))
+    monkeypatch.setenv("VTSHOW_POD_DESTINO", "rtmps://publico.example/en-vivo")
+    assert cli.cmd_cortar(None) == 0
+    assert (tmp_path / "run" / "corte").exists()
 
 
 def test_el_comando_cortar_deja_el_archivo(tmp_path, monkeypatch):

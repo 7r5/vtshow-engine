@@ -137,6 +137,74 @@ def test_corte_que_no_termina_levanta_su_propia_alarma(nucleo, p, reloj):
     assert len(propias) == 1 and propias[0]["severidad"] == "critica"
 
 
+def test_el_corte_salta_las_canciones_de_cierre_y_va_a_la_despedida(nucleo, p, reloj):
+    """Review del #112: un corte del manager no canta las canciones «al cierre» antes de
+    despedirse (medido en la review: la despedida empezaba 495 s después del corte)."""
+    from vtshow.nucleo import pedidos
+    en_vivo(p, reloj)
+    pid = pedidos.desde_manager(p, titulo="De cierre", artista="Alguien", url=None,
+                                cuando="al_cierre", comando_id=None)
+    cid = p.db.valor("SELECT cancion_id FROM pedidos_cancion WHERE id = ?", (pid,))
+    pedidos.cancion_lista(p, cid, archivo_ref="canciones/x.mp3", sha256="a" * 64, duracion_ms=4 * MINUTO)
+    r = nucleo.comandos["pixela"].recibir(clave="corte", comando="cortar_stream")
+    nucleo.comandos["pixela"].confirmar(r["id"])
+    assert p.fila.sesion_activa()["estado"] == "cierre"
+    assert p.db.valor("SELECT COUNT(*) FROM tareas WHERE tipo = 'cancion'") == 0, \
+        "el corte encoló la canción de cierre antes que la despedida"
+    assert p.db.valor("SELECT COUNT(*) FROM tareas WHERE clave_idempotencia LIKE 'cierre-%'") == 1
+
+
+def test_el_corte_interrumpe_lo_que_suena_y_suspende_la_autorizacion(nucleo, p, reloj):
+    """Review del #112: el corte detiene la salida — interrumpe la tarea en curso y revoca la
+    autorización de autonomía del turno (lo que el relé vigila para mandar a Twitch)."""
+    from conftest import cancion_en_fila, pasar_gracia
+    nucleo.anfitrion.autorizar("pixela", desde=reloj.ahora() - HORA, hasta=reloj.ahora() + 3 * HORA)
+    en_vivo(p, reloj)
+    cancion_en_fila(p, reloj)
+    pasar_gracia(p, reloj)
+    tomada = p.fila.tomar("pod")
+    assert tomada is not None and p.fila.en_curso()["id"] == tomada["id"]
+    r = nucleo.comandos["pixela"].recibir(clave="corte", comando="cortar_stream")
+    nucleo.comandos["pixela"].confirmar(r["id"])
+    assert p.db.valor("SELECT estado FROM tareas WHERE id = ?", (tomada["id"],)) == "interrumpida"
+    assert not nucleo.anfitrion.autorizacion_vigente("pixela", reloj.ahora(), reloj.ahora() + HORA), \
+        "la autorización del turno siguió vigente tras el corte: el relé seguiría mandando"
+
+
+def test_el_tope_del_corte_cuenta_desde_el_corte_no_desde_el_fin(nucleo, p, reloj):
+    """Review del #112: corte a los 10 min de un show de 2 h con la despedida atorada: la
+    sesión se termina a los 15 min DEL CORTE, no 15 min después del fin programado."""
+    from vtshow.nucleo.programador import CIERRE_MAXIMO_MS
+    en_vivo(p, reloj)   # fin programado: ahora + 2 h
+    r = nucleo.comandos["pixela"].recibir(clave="corte", comando="cortar_stream")
+    nucleo.comandos["pixela"].confirmar(r["id"])
+    reloj.avanzar(CIERRE_MAXIMO_MS + SEGUNDO)
+    nucleo.programador.tick()
+    assert p.fila.sesion_activa() is None
+    assert p.sesion(p.db.valor("SELECT MAX(id) FROM sesiones"))["estado"] == "terminada"
+
+
+def test_un_cierre_normal_no_levanta_la_alarma_de_corte_antes_de_la_despedida(nucleo, p, reloj):
+    """Review del #112: en un cierre programado, los minutos de canciones de cierre previos a
+    la despedida no son un corte atorado: la alarma no se levanta antes de que la tarea de
+    despedida se tome."""
+    from vtshow.nucleo.programador import CORTE_ALARMA_MS
+    sid = en_vivo(p, reloj)
+    nucleo.programador.iniciar_cierre(p, sid)
+    reloj.avanzar(CORTE_ALARMA_MS + MINUTO)
+    nucleo.programador.tick()
+    assert not any("no se ha terminado de ejecutar" in a["mensaje"] for a in p.salud.alarmas_abiertas())
+
+
+def test_terminar_la_sesion_resuelve_la_alarma_del_corte(nucleo, p, reloj):
+    """Review del #112 (mutación cazada): quitar la resolución de la alarma en
+    `terminar_sesion` tiene que romper esta prueba — también cuando se termina por el tope."""
+    sid = en_vivo(p, reloj)
+    p.salud.alarma("programador", "critica", "el corte no terminó", clave=f"corte-sin-terminar-{sid}")
+    nucleo.programador.terminar_sesion(p, sid, "fin del turno")
+    assert not any(a["mensaje"] == "el corte no terminó" for a in p.salud.alarmas_abiertas())
+
+
 # ── cocina ────────────────────────────────────────────────────────
 
 def test_dos_cocineros_y_solo_uno_cocina(nucleo, p, reloj):

@@ -157,8 +157,9 @@ class Config:
         """El archivo que pide el corte directo de la salida (`vtshow pod cortar`): basta con que exista.
 
         Es el botón de emergencia del propio pod: no pasa por el Núcleo, ni por el Conductor, ni por
-        la red — quien tenga a mano la carpeta de ejecución (la consola del contenedor, el host) lo
-        deja y el supervisor detiene la salida en su siguiente vuelta."""
+        la red — quien tenga a mano la carpeta de ejecución DENTRO del contenedor (p. ej. con
+        `docker exec`) lo deja y el supervisor detiene la salida en su siguiente vuelta. La carpeta
+        `/run/vtshow` no está montada desde el host: desde el host no se puede dejar el archivo."""
         return Path(self.ejecucion) / "corte"
 
     @classmethod

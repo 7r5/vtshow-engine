@@ -519,7 +519,7 @@ class Simulacion:
         """El corte del manager, medido de punta a punta (issue #47): de la confirmación del
         comando a que la voz se calla — eso es la salida deteniéndose, y tiene que tardar
         segundos — y de ahí a la sesión terminada, que incluye la pausa de despedida que la
-        propia receta de cierre pida (la de pixela deja la escena DESPEDIDA 120 s). Sin nada
+        propia receta de cierre pida. Sin nada
         a medias: ni tareas colgadas ni líneas que empiecen tras el fin de la sesión."""
         confirmado = self._corte_confirmado_en
         fin = sesion["fin_real"]

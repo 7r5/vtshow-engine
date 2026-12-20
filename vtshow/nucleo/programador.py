@@ -15,6 +15,11 @@ El cierre también se vigila (issue #47): mientras la sesión está en «cierre�
 salud se sigue revisando, así que un Conductor que muere a media despedida
 alarma igual que en vivo, y una despedida que no termina en CORTE_ALARMA_MS
 levanta su propia alarma en vez de esperar en silencio al tope de 15 min.
+
+Un corte del manager no es un fin programado: salta las canciones de cierre,
+interrumpe lo que suena, suspende la autorización de autonomía de ese turno
+(así el relé que la vigila deja de mandar a Twitch) y sus topes se cuentan
+desde el corte, no desde el fin programado.
 """
 from __future__ import annotations
 
@@ -69,6 +74,7 @@ class Programador:
         self.chequeos = CHEQUEOS_POR_DEFECTO if chequeos is None else chequeos
         self.umbrales = UMBRALES_EN_VIVO if umbrales is None else umbrales
         self._ultima_generacion = -10**15
+        self._cortes: dict[int, int] = {}   # sesion_id -> cuándo el manager cortó (los topes del corte cuentan desde ahí)
 
     @property
     def reloj(self):
@@ -149,20 +155,24 @@ class Programador:
             # El corte se vigila como el resto del show: la salud se revisa también en cierre,
             # así un Conductor muerto a media despedida alarma por su latido igual que en vivo.
             p.salud.revisar(self.umbrales)
-            cierre = p.db.uno("SELECT estado, encolada_en FROM tareas WHERE clave_idempotencia = ?",
+            cierre = p.db.uno("SELECT estado, encolada_en, tomada_en FROM tareas WHERE clave_idempotencia = ?",
                               (f"cierre-{s['id']}",))
             if cierre and cierre["estado"] in ESTADOS_FINALES:
                 p.salud.resolver(f"corte-sin-terminar-{s['id']}")
-            if (cierre and cierre["estado"] in ESTADOS_FINALES) or ahora >= s["fin_programado"] + CIERRE_MAXIMO_MS:
+            # El tope duro cuenta desde el corte si lo hubo; si no, desde el fin programado.
+            tope_desde = self._cortes.get(s["id"], s["fin_programado"])
+            if (cierre and cierre["estado"] in ESTADOS_FINALES) or ahora >= tope_desde + CIERRE_MAXIMO_MS:
                 self.terminar_sesion(p, s["id"], "fin del turno")
-            elif cierre and ahora - cierre["encolada_en"] > CORTE_ALARMA_MS:
-                # La despedida sana tarda segundos. Si el cierre lleva más que esto sin terminar,
-                # algo se atascó (un paso que reintenta, una escena que no responde): se alarma
-                # con nombre propio, no se espera en silencio al tope de CIERRE_MAXIMO_MS.
-                p.salud.alarma("programador", "critica",
-                               f"el corte de la sesión {s['id']} no se ha terminado de ejecutar: la despedida "
-                               f"sigue en «{cierre['estado']}» tras {CORTE_ALARMA_MS // MINUTO} min",
-                               clave=f"corte-sin-terminar-{s['id']}")
+            elif cierre:
+                # La alarma cuenta desde que la despedida se TOMA, no desde que se encola: en un
+                # cierre normal las canciones de cierre suenan antes y no son un atasco. Solo en
+                # un corte del manager (sin canciones de cierre de por medio) cuenta desde encolar.
+                base_alarma = cierre["tomada_en"] or (cierre["encolada_en"] if s["id"] in self._cortes else None)
+                if base_alarma is not None and ahora - base_alarma > CORTE_ALARMA_MS:
+                    p.salud.alarma("programador", "critica",
+                                   f"el corte de la sesión {s['id']} no se ha terminado de ejecutar: la despedida "
+                                   f"sigue en «{cierre['estado']}» tras {CORTE_ALARMA_MS // MINUTO} min",
+                                   clave=f"corte-sin-terminar-{s['id']}")
 
     # ── transiciones ──────────────────────────────────────────────
 
@@ -175,14 +185,25 @@ class Programador:
                              variables={}, sesion_id=s["id"])
         pedidos.encolar_listas(p)
 
-    def iniciar_cierre(self, p: "NucleoPersonaje", sesion_id: int) -> None:
+    def iniciar_cierre(self, p: "NucleoPersonaje", sesion_id: int, *, corte: bool = False) -> None:
         s = p.sesion(sesion_id)
         p.poner_estado_sesion(sesion_id, "cierre")
         if s["turno_ref"]:
             self.anfitrion.poner_estado_turno(s["turno_ref"], "cerrando")
         p.fila.cancelar_pendientes(sesion_id, "cierre del stream", origenes=("cerebro",))
         p.fila.cancelar_pendientes(sesion_id, "no alcanzó el tiempo", tipos=("cancion", "seccion"))
-        pedidos.encolar_listas(p, al_cierre=True)
+        if corte:
+            self._cortes[sesion_id] = self.reloj.ahora()
+            # La salida se detiene con el corte: se suspende la autorización de autonomía del
+            # turno, que es lo que el relé (PR #103) vigila para mandar a Twitch, y se interrumpe
+            # lo que suena (su latido devuelve «no continuar» y el Conductor calla la voz).
+            self.anfitrion.revocar(p.slug)
+            en_curso = p.fila.en_curso()
+            if en_curso:
+                p.fila.interrumpir(en_curso["id"], "corte del manager")
+            # Sin canciones de cierre: la despedida va primero, no tras minutos de canciones.
+        else:
+            pedidos.encolar_listas(p, al_cierre=True)
         encargos = p.db.todos("SELECT id, texto FROM pendientes_cierre WHERE sesion_id = ? AND estado = 'pendiente' "
                               "ORDER BY creado_en", (sesion_id,))
         p.encolar_receta("cierre", tipo="seccion", prioridad=2, clave=f"cierre-{sesion_id}",
@@ -201,6 +222,9 @@ class Programador:
         p.db.ejecutar("UPDATE pendientes_cierre SET estado = 'no_dicho' WHERE sesion_id = ? "
                       "AND estado IN ('pendiente','incluido')", (sesion_id,))
         self._resumen(p, sesion_id)
+        # Terminar la sesión resuelve la alarma del corte, también cuando se termina por el tope.
+        p.salud.resolver(f"corte-sin-terminar-{sesion_id}")
+        self._cortes.pop(sesion_id, None)
         s = p.sesion(sesion_id)
         p.poner_estado_sesion(sesion_id, "terminada", motivo)
         if s["turno_ref"]:
@@ -246,7 +270,7 @@ class Programador:
         if s is None:
             raise Rechazado("sin_sesion_activa", "no hay un stream activo")
         if s["estado"] == "en_vivo":
-            self.iniciar_cierre(p, s["id"])
+            self.iniciar_cierre(p, s["id"], corte=True)
             return {"sesion_id": s["id"], "estado": "cierre"}
         if s["estado"] == "cierre":
             return {"sesion_id": s["id"], "estado": "cierre"}

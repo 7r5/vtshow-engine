@@ -276,15 +276,19 @@ figura que respira, un audio en bucle) y las escenas web ([`escenas.md`](escenas
 - Arranca en orden y espera a que cada pieza esté **lista** (no solo viva): Xvfb mide lo pedido → PulseAudio con su
   sumidero «escena» → servidor de la escena → Chromium pintando → el destino RTMP aceptando → FFmpeg entregando fotogramas.
 - Si **cualquier** pieza muere, o FFmpeg deja de avanzar, el pod entero se detiene con código 1 y Docker lo
-  reinicia (`restart: unless-stopped`). Códigos: 0 apagado pedido, 1 una pieza murió, 2 no arrancó, 3 configuración inválida.
+  reinicia (`restart: on-failure` en el servicio del pod: solo reinicia salidas con error; una salida 0 —corte
+  o apagado pedido— no revive sola). Códigos: 0 apagado pedido, 1 una pieza murió, 2 no arrancó, 3 configuración inválida.
   La excepción es el Conductor (si está encendido): el supervisor lo repone hasta su tope de reinicios, porque
   su estado vive en la fila del Núcleo; agotado el tope, el pod cae igual y la salud lo reporta.
 - Al apagar, FFmpeg recibe SIGINT primero (cierra el stream limpio), luego el resto en orden inverso.
 - **Corte directo (`vtshow pod cortar`):** deja el archivo `corte` en `/run/vtshow/` y el supervisor detiene
-  el pod en su siguiente vuelta (1 s), con código 0 y fase «cortado» en `pod.json` — sin hablar con el Núcleo
-  ni con el Conductor: es el corte que queda cuando ellos no responden. El estado anota `corte_ms`, cuánto
-  tardó FFmpeg en detenerse desde que se pidió. Un `corte` que ya estaba al arrancar se descarta (era de
-  otra corrida).
+  el pod en su siguiente vuelta (1 s) —deteniendo FFmpeg primero—, con código 0 y fase «cortado» en
+  `pod.json`, sin hablar con el Núcleo ni con el Conductor: es el corte que queda cuando ellos no responden.
+  El estado anota `corte_ms`, cuánto tardó FFmpeg en detenerse desde que se pidió. El corte **sobrevive a
+  los reinicios**: si el archivo está al arrancar, el pod no transmite y sale con 0 hasta que el manager lo
+  quite con `vtshow pod reanudar`. Ojo: `/run/vtshow` vive dentro del contenedor y **no está montado desde
+  el host**; el archivo se deja desde dentro (`docker exec` o la propia CLI en el contenedor), no desde
+  una carpeta del host.
 - `vtshow pod salud` (el HEALTHCHECK, cada 60 s) dice «sano» solo si el pod transmite y FFmpeg avanzó hace menos de
   20 s. Cada llamada gasta ~0.5 s de CPU: entra en la medición, y es una fracción de milésima de la máquina.
 - El estado vive en `/run/vtshow/pod.json` y los registros de cada pieza en `/run/vtshow/logs/`

@@ -727,11 +727,20 @@ sesión terminada); lo que faltaba era que el corte quedara **verificado, medido
    124 s (los 120 s de la pausa + la despedida). En el pod, el estado (`pod.json`) anota `corte_en_epoch` y
    `corte_ms`: cuánto tardó FFmpeg en detenerse desde que se pidió el corte directo.
 3. **El pod tiene su propio corte, sin Núcleo ni Conductor.** Si aparece el archivo `corte` en la carpeta
-   de ejecución, el supervisor detiene el pod entero en su siguiente vuelta (1 s) y sale con código 0 y
-   fase «cortado». Lo deja `vtshow pod cortar` (o quien tenga la carpeta a mano: la consola del contenedor,
-   el host). Es el corte que queda cuando el Conductor o el NAS no responden, porque no pasa por ninguno
-   de los dos ni por la red. Un archivo `corte` que ya estaba al arrancar es de otra corrida y se descarta:
-   un corte no se hereda (el contenedor se reinicia solo y no debe nacer muerto).
-4. **«Ninguna frase se corta» también tras una caída.** Nueva prueba: el Conductor se cae con una línea
+   de ejecución, el supervisor detiene el pod entero en su siguiente vuelta (1 s) —a FFmpeg primero— y
+   sale con código 0 y fase «cortado». Lo deja `vtshow pod cortar`, que solo necesita la carpeta de
+   ejecución (un botón de emergencia no depende de que el resto de la configuración valide). La carpeta
+   `/run/vtshow` vive dentro del contenedor y no está montada desde el host: el archivo se deja desde
+   dentro (`docker exec`), no desde el host. Es el corte que queda cuando el Conductor o el NAS no
+   responden, porque no pasa por ninguno de los dos ni por la red.
+4. **Correcciones de la review de este PR (2026-12-20).** El corte del manager ahora detiene la salida:
+   salta las canciones de cierre, interrumpe lo que suena y suspende la autorización de autonomía del
+   turno (lo que el relé de #103 vigila para mandar a Twitch). El tope de 15 min y la alarma de corte
+   atorado cuentan desde el corte / desde que la despedida se toma, no desde el fin programado ni desde
+   encolar el cierre, y terminar la sesión (también por el tope) resuelve la alarma. Y el corte del pod
+   sobrevive a los reinicios: un `corte` presente al arrancar impide transmitir hasta que el manager lo
+   quite (`vtshow pod reanudar`), y el servicio del pod pasa a `restart: on-failure` para que una salida
+   0 no reviva sola.
+5. **«Ninguna frase se corta» también tras una caída.** Nueva prueba: el Conductor se cae con una línea
    simple sonando (no una canción) y el siguiente la deja terminar — la línea se dice una sola vez y
    entera. Solo un corte pedido (interrumpir, silenciar, saltar) rompe una frase, como ya era la regla.
