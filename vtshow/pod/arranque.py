@@ -12,6 +12,13 @@ Cada pieza tiene que estar *lista* (no solo viva) antes de arrancar la siguiente
 Nada se reinicia en silencio: si una pieza cae, o si FFmpeg deja de avanzar, el pod entero se detiene con un
 código distinto de cero y la causa en el registro; Docker lo levanta limpio (`restart: unless-stopped`). Un pod
 que «sigue» con la escena congelada es peor que uno que cae.
+
+La única excepción es el Conductor, y es a propósito: su estado no vive en su proceso sino en la fila del
+Núcleo (con su lease y su recuperación), así que un Conductor nuevo retoma la tarea donde quedó sin repetir
+lo que ya sonó. Si cae, el supervisor lo repone — en voz alta en el registro y contando los reinicios en el
+estado — hasta `conductor_max_reinicios` veces; si no lo puede reponer, el pod cae como con cualquier pieza
+y `salud` lo reporta. Las piezas que pintan o suenan no se reponen así: una escena «reiniciada» a media
+canción sería peor que un pod caído.
 """
 from __future__ import annotations
 
@@ -88,8 +95,15 @@ class Servicio:
                  espera_s: float = 60.0, senal_de_cierre: int = signal.SIGTERM, gracia_s: float = 5.0,
                  log: Path | None = None, al_stdout: Callable[[str], None] | None = None,
                  al_stderr: Callable[[str], None] | None = None, cierre_normal: tuple[int, ...] = (0,),
-                 reposo_s: float = 0.0, antes: Callable[[], None] | None = None):
+                 reposo_s: float = 0.0, antes: Callable[[], None] | None = None,
+                 reiniciable: bool = False, max_reinicios: int = 3,
+                 reinicio_espera_s: float = 2.0, reinicio_tras_s: float = 300.0):
         self.nombre = nombre
+        self.reiniciable = reiniciable      # si cae, el supervisor la repone (solo el Conductor: ver el docstring)
+        self.max_reinicios = max_reinicios
+        self.reinicios = 0
+        self.reinicio_espera_s = reinicio_espera_s   # espera base entre reposiciones: se duplica en cada una
+        self.reinicio_tras_s = reinicio_tras_s       # si la pieza vivió al menos esto, su cuenta de reinicios se perdona
         self.antes = antes                  # corre antes de lanzar el programa (si levanta ErrorArranque, el pod no arranca)
         self.argv = argv
         self.entorno = entorno or {}
@@ -110,6 +124,14 @@ class Servicio:
 
     # arranque
     def iniciar(self) -> None:
+        # Una reposición no hereda lo del proceso anterior: su grupo se mata entero (como en
+        # `detener`, que no queden hijos sueltos) y su archivo de registro se cierra antes de
+        # abrir el nuevo — sin esto cada reinicio fugaba un descriptor y dejaba el grupo viejo.
+        if self.proc is not None:
+            self._senal(signal.SIGKILL)
+        if self._archivo:
+            self._archivo.close()
+            self._archivo = None
         env = {**os.environ, **self.entorno}
         if self.log:
             self.log.parent.mkdir(parents=True, exist_ok=True)
@@ -228,7 +250,7 @@ class Pod:
         datos = {
             "estado": self.fase, "motivo": self.motivo, "desde_epoch": self._inicio, "actualizado_epoch": self.reloj(),
             "servicios": {s.nombre: {"pid": s.proc.pid if s.proc else None, "inicio_epoch": s.inicio_epoch,
-                                     "vivo": s.vivo()} for s in self.servicios},
+                                     "vivo": s.vivo(), "reinicios": s.reinicios} for s in self.servicios},
             "ffmpeg": progreso, "ffmpeg_actualizado_epoch": progreso_epoch, "advertencias_ffmpeg": advertencias,
             "ultimas_advertencias_ffmpeg": list(self.estado.ultimas_advertencias),
             "destino": _sin_clave(self.cfg.destino),
@@ -262,6 +284,43 @@ class Pod:
         if self.fase == "parando":
             self.fase = "detenido"
         self.escribir_estado()
+
+    def _reintentar_muertos(self) -> bool:
+        """¿Se repuso todo lo que cayó? Solo las piezas reiniciables (el Conductor) y solo hasta su tope de
+        reinicios; cualquier otra pieza muerta, o un Conductor que ya agotó sus reinicios o que no vuelve a
+        quedar listo, regresa False y el pod cae con la causa de `_caida`."""
+        muertos = [s for s in self.servicios if not s.vivo()]
+        for s in muertos:
+            # Una pieza que vivió lo suyo antes de caer no quema su presupuesto: cuatro caídas
+            # aisladas a lo largo del stream no son un bucle de caídas. Su cuenta vuelve a cero.
+            if (s.reiniciable and s.reinicios and s.inicio_epoch
+                    and self.reloj() - s.inicio_epoch >= s.reinicio_tras_s):
+                _registrar(f"{s.nombre} llevaba {self.reloj() - s.inicio_epoch:.0f} s arriba: "
+                           "su cuenta de reinicios vuelve a cero")
+                s.reinicios = 0
+        if not muertos or any(not s.reiniciable or s.reinicios >= s.max_reinicios for s in muertos):
+            return False
+        for s in muertos:
+            s.reinicios += 1
+            _registrar(f"{s.nombre} cayó: reinicio {s.reinicios} de {s.max_reinicios}")
+            # Y entre reposiciones se espera, duplicando: reponer en caliente a un Conductor que
+            # cae al instante era un bucle de procesos; la espera la pone el `dormir` del pod.
+            espera = min(s.reinicio_espera_s * 2 ** (s.reinicios - 1), 60.0)
+            if espera > 0:
+                _registrar(f"{s.nombre}: se repone en {espera:g} s")
+                self.dormir(espera)
+            try:
+                if s.antes:
+                    s.antes()
+                s.iniciar()
+                s.esperar_listo(self.dormir, self.ahora)
+                if s.preparar:
+                    s.preparar()
+            except ErrorArranque as e:
+                _registrar(f"{s.nombre} no se pudo reponer: {e}")
+                return False
+            _registrar(f"{s.nombre} repuesto")
+        return True
 
     def _caida(self) -> str | None:
         """La causa de la caída, o None si todo sigue bien."""
@@ -299,6 +358,9 @@ class Pod:
         while not self._parar.is_set():
             causa = self._caida()
             if causa:
+                if self._reintentar_muertos():       # el Conductor se repone: su estado vive en la fila del Núcleo
+                    self.escribir_estado()
+                    continue
                 self.fase, self.motivo = "caido", causa
                 _registrar(f"CAÍDA: {causa}")
                 codigo = SALIDA_CAIDA
@@ -409,6 +471,27 @@ def escena_dir(c: Config) -> str:
     return str(resources.files("vtshow.pod") / "escena")
 
 
+def argv_conductor(c: Config) -> list[str]:
+    """El comando del Conductor dentro del pod. Lleva la RUTA del archivo del token, nunca el token:
+    ni en `ps`, ni en el estado en disco, ni en los registros."""
+    audio = c.conductor_audio or str(Path(os.environ.get("VTSHOW_DATOS", "datos")) / "personajes" / c.conductor_personaje)
+    return ["vtshow", "conductor", "--api", c.api_url, "--personaje", c.conductor_personaje,
+            "--token-archivo", c.conductor_token_archivo, "--audio", audio]
+
+
+def revisar_token_conductor(c: Config) -> None:
+    """El secreto montado tiene que estar y traer algo: sin él el Conductor no puede ni presentarse al Núcleo,
+    y es mejor decirlo al arrancar que dejar un pod «sano» que nunca dice una línea."""
+    ruta = Path(c.conductor_token_archivo)
+    try:
+        contenido = ruta.read_text("utf-8").strip()
+    except OSError as e:
+        raise ErrorArranque(f"conductor: no se pudo leer su token en {ruta} ({type(e).__name__}): "
+                            "móntalo como secreto (ver docs/pod-pc.md, «El Conductor dentro del pod»)") from e
+    if not contenido:
+        raise ErrorArranque(f"conductor: el archivo de su token está vacío: {ruta}")
+
+
 def construir_servicios(c: Config, estado: EstadoPod) -> list[Servicio]:
     ejec = Path(c.ejecucion)
     logs = ejec / "logs"
@@ -433,6 +516,13 @@ def construir_servicios(c: Config, estado: EstadoPod) -> list[Servicio]:
                  al_stdout=estado.linea_progreso, al_stderr=lambda l: (estado.linea_advertencia(l), _registrar(f"ffmpeg: {l.rstrip()}")),
                  cierre_normal=(0, 255), antes=lambda: esperar_destino(c)),         # FFmpeg sale con 255 al recibir SIGINT: es su cierre normal
     ]
+    if c.conductor:
+        # El último: necesita el show ya sirviendo (escenas :8773 y avatar :8772, dentro de la pieza «escena»)
+        # y la pantalla ya transmitiendo. Sin `listo`: no sirve ningún puerto; estar vivo es estar conduciendo
+        # (su trabajo se ve en la fila del Núcleo, no en una sonda local).
+        servicios.append(Servicio("conductor", argv_conductor(c), espera_s=espera, log=logs / "conductor.log",
+                                  antes=lambda: revisar_token_conductor(c),
+                                  reiniciable=True, max_reinicios=c.conductor_max_reinicios))
     return servicios
 
 
