@@ -66,8 +66,12 @@ def test_con_autorizacion_abre_sale_al_aire_cierra_y_termina(nucleo, p, reloj, m
 
 def test_preflight_falla_si_el_pod_no_sondea(nucleo, p, reloj):
     nucleo.anfitrion.autorizar("pixela", desde=reloj.ahora(), hasta=reloj.ahora() + 3 * HORA)
-    tid, _ = turno_en(nucleo, reloj)
+    tid, inicio = turno_en(nucleo, reloj)
     reloj.avanzar(3 * MINUTO)
+    nucleo.programador.tick()
+    # Una falla no aborta a la primera: se reevalúa hasta la hora de inicio.
+    assert nucleo.anfitrion.turno(tid)["estado"] == "preflight"
+    reloj.avanzar(inicio - reloj.ahora())
     nucleo.programador.tick()
     assert nucleo.anfitrion.turno(tid)["estado"] == "fallido"
     assert p.db.valor("SELECT estado FROM sesiones") == "abortada"
@@ -75,14 +79,28 @@ def test_preflight_falla_si_el_pod_no_sondea(nucleo, p, reloj):
 
 
 def _preflight_con_pod(nucleo, p, reloj, reporte):
-    """Un turno autorizado con el Conductor vivo y el pod reportando `reporte` (None = no reporta)."""
+    """Un turno autorizado con el Conductor vivo y el pod reportando `reporte` (None = no reporta).
+
+    Si el preflight no pasa a la primera, el reloj avanza hasta la hora de inicio con el
+    pod reportando lo mismo (fresco) y el Conductor sondeando: la reevaluación de cada
+    tick es lo que se prueba, y el aborto llega a la hora de inicio, no antes.
+    """
     nucleo.anfitrion.autorizar("pixela", desde=reloj.ahora(), hasta=reloj.ahora() + 3 * HORA)
-    tid, _ = turno_en(nucleo, reloj)
+    tid, inicio = turno_en(nucleo, reloj)
     reloj.avanzar(3 * MINUTO)
     p.fila.tomar("pod")
     if reporte is not None:
         p.salud.reportar_pod(reporte)
     nucleo.programador.tick()
+    # La sesión, no el turno: el turno sigue en «preflight» también cuando la sesión ya
+    # pasó a «espera» (solo cambia al salir al aire), y avanzar ahí la pondría en vivo.
+    sesion = p.fila.sesion_activa()
+    if sesion is not None and sesion["estado"] == "preflight":
+        reloj.avanzar(inicio - reloj.ahora())
+        p.fila.tomar("pod")
+        if reporte is not None:
+            p.salud.reportar_pod(reporte)
+        nucleo.programador.tick()
     return tid
 
 
@@ -143,6 +161,45 @@ def test_preflight_pasa_con_el_pod_sano(nucleo, p, reloj):
     tid = _preflight_con_pod(nucleo, p, reloj, dict(POD_SANO))
     assert p.fila.sesion_activa()["estado"] == "espera"
     assert nucleo.anfitrion.turno(tid)["estado"] == "preflight"
+
+
+def test_una_falla_momentanea_no_tumba_el_stream_si_se_cura_antes_del_inicio(nucleo, p, reloj):
+    """El preflight reevalúa hasta la hora de inicio: un silencio de una muestra no aborta."""
+    nucleo.anfitrion.autorizar("pixela", desde=reloj.ahora(), hasta=reloj.ahora() + 3 * HORA)
+    tid, inicio = turno_en(nucleo, reloj)
+    reloj.avanzar(3 * MINUTO)
+    conductor_vivo(p)
+    pod_sano(p, audio_db=-120.0)  # una muestra en silencio (entre canciones, p. ej.)
+    nucleo.programador.tick()
+    assert nucleo.anfitrion.turno(tid)["estado"] == "preflight", "abortó a la primera falla"
+    assert not [a for a in nucleo.anfitrion.salud.alarmas_abiertas() if a["severidad"] == "critica"]
+    pod_sano(p)  # el siguiente reporte ya trae audio
+    reloj.avanzar(2 * MINUTO)
+    nucleo.programador.tick()
+    assert p.fila.sesion_activa()["estado"] == "espera"
+
+
+def test_un_chequeo_que_truena_cuenta_como_motivo_y_no_traba_la_sesion(nucleo, p, reloj):
+    """Un chequeo que lanza no rompe el tick ni deja la sesión en preflight sin alarma."""
+    def chequeo_roto(p_):
+        raise TypeError("dato raro")
+
+    nucleo.programador.chequeos = [chequeo_roto, *nucleo.programador.chequeos]
+    tid = _preflight_con_pod(nucleo, p, reloj, dict(POD_SANO))
+    _abortada_con(nucleo, p, tid, "chequeo_roto", "no se pudo correr")
+
+
+def test_un_reporte_mal_formado_no_llega_a_la_base(p):
+    with pytest.raises(ValueError):
+        p.salud.reportar_pod({**POD_SANO, "audio_db": "fuerte"})
+    assert p.salud.reporte_pod() == (None, None)
+
+
+def test_el_audio_no_se_chequea_si_la_escena_inicial_es_silenciosa(nucleo, p, reloj, monkeypatch):
+    from vtshow.nucleo import programador
+    monkeypatch.setattr(programador, "_inicial_tiene_musica", lambda p_: False)
+    tid = _preflight_con_pod(nucleo, p, reloj, {**POD_SANO, "audio_db": -120.0})
+    assert p.fila.sesion_activa()["estado"] == "espera"
 
 
 def test_un_freno_olvidado_se_revoca_antes_del_stream(nucleo, p, reloj):

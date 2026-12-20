@@ -124,4 +124,6 @@ class ClienteHttp:
         self._post("/alarmas", {"severidad": severidad, "mensaje": mensaje})
 
     def reportar_pod(self, reporte):
-        self._post("/latido", {"componente": "conductor", "pod": reporte})
+        # Endpoint propio (`POST …/pod`), no el latido: reportar el estado del pod no debe
+        # refrescar el latido del Conductor (un bucle principal colgado seguiría «vivo»).
+        self._post("/pod", reporte)

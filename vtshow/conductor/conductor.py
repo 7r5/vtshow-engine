@@ -72,6 +72,11 @@ class Conductor:
         self.reintento_inicial_ms = reintento_inicial_ms
         self.reintento_max_ms = reintento_max_ms
         self._ultimo_latido = 0
+        # ¿Hay show en curso? Lo lee el bucle de reporte del pod para saber cuándo es seguro
+        # pedir la escena inicial (#28): con una tarea ejecutándose o recién terminada, la
+        # escena es del show y no se toca.
+        self.tarea_en_curso = False
+        self.ultima_tarea_en: int | None = None
 
     # ── ciclo ─────────────────────────────────────────────────────
 
@@ -106,6 +111,7 @@ class Conductor:
     def _ejecutar(self, tarea: dict) -> None:
         tid = tarea["id"]
         self._ultimo_latido = self.reloj.ahora()
+        self.tarea_en_curso = True
         self.nucleo.sonando(tid, self.dueno)
         try:
             if not tarea["pasos"]:
@@ -121,6 +127,9 @@ class Conductor:
         except _Interrumpida:
             self.voz.detener()
             self._volver_a_en_vivo(tarea)
+        finally:
+            self.tarea_en_curso = False
+            self.ultima_tarea_en = self.reloj.ahora()
 
     def _precargar_cantos(self, tarea: dict) -> None:
         """Al tomar la tarea: la mezcla de cada paso «cantar» empieza a bajar ya, mientras suenan

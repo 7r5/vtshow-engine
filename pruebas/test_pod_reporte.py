@@ -6,7 +6,7 @@ import time
 import httpx
 
 from vtshow.pod.config import Config
-from vtshow.pod.reporte import armar_reporte, leer_pagina, mediamtx_listo, medir_audio_db
+from vtshow.pod.reporte import armar_reporte, leer_pagina, mediamtx_listo, medir_audio_db, pedir_escena_inicial
 
 
 def _cliente(respuesta, estado=200):
@@ -18,6 +18,32 @@ def _cliente(respuesta, estado=200):
 def test_leer_pagina_dice_la_escena_y_hace_cuanto_reporto():
     c = _cliente({"estado": {"escena": "YA COMENZAMOS", "listo": True}, "edad_ms": 250})
     assert leer_pagina("http://pod", c) == {"pagina_ms": 250, "escena": "YA COMENZAMOS"}
+
+
+def _cliente_escenas(escena_actual, ordenes):
+    def atender(request):
+        if request.url.path == "/escenario.json":
+            return httpx.Response(200, json={"inicial": "YA COMENZAMOS"})
+        if request.url.path == "/v1/estado":
+            return httpx.Response(200, json={"estado": {"escena": escena_actual}, "edad_ms": 100})
+        if request.url.path == "/v1/ordenes":
+            ordenes.append(json.loads(request.content))
+            return httpx.Response(200, json={"seq": 1})
+        return httpx.Response(404)
+    return httpx.Client(transport=httpx.MockTransport(atender), base_url="http://pod")
+
+
+def test_pedir_escena_inicial_la_pide_si_la_pagina_quedo_en_la_despedida():
+    """El cierre anterior dejó la página en «GRACIAS»: se pide la inicial antes del preflight."""
+    ordenes = []
+    assert pedir_escena_inicial("http://pod", _cliente_escenas("GRACIAS", ordenes)) is True
+    assert ordenes == [{"tipo": "escena", "nombre": "YA COMENZAMOS"}]
+
+
+def test_pedir_escena_inicial_no_pide_nada_si_ya_esta_en_la_inicial():
+    ordenes = []
+    assert pedir_escena_inicial("http://pod", _cliente_escenas("YA COMENZAMOS", ordenes)) is True
+    assert ordenes == []
 
 
 def test_leer_pagina_sin_respuesta_no_inventa_nada():
