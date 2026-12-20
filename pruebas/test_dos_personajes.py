@@ -12,7 +12,7 @@ from vtshow.api.auth import Tokens
 from vtshow.cli import main
 from vtshow.nucleo import memoria
 from vtshow.nucleo.app import Nucleo
-from vtshow.reloj import HORA, RelojFalso
+from vtshow.reloj import HORA, MINUTO, RelojFalso
 from vtshow.simulacion import Escenario, Simulacion, correr_varias
 
 
@@ -22,7 +22,7 @@ def _crear_segundo(personajes_dir: Path) -> str:
     return "segunda"
 
 
-def test_recorrido_completo_nuevo_validar_alta_y_token(datos, personajes_dir, reloj):
+def test_recorrido_completo_nuevo_validar_alta_y_token(datos, personajes_dir, reloj, capsys):
     slug = _crear_segundo(personajes_dir)
     assert main(["validar", str(personajes_dir / slug)]) == 0
     n = Nucleo(datos=datos, personajes_dir=personajes_dir, reloj=reloj)
@@ -31,10 +31,18 @@ def test_recorrido_completo_nuevo_validar_alta_y_token(datos, personajes_dir, re
     assert (datos / "personajes" / slug / "nucleo.db").is_file()
     assert (datos / "personajes" / "pixela" / "nucleo.db").is_file()
 
-    # Token de un solo personaje y token de varios, por la CLI de verdad.
-    tokens = Tokens()
-    de_una = tokens.nuevo("muse", [slug])
-    de_varias = tokens.nuevo("muse", [slug, "pixela"])
+    # Token de un solo personaje y token de varios, creados con la CLI de verdad
+    # (`vtshow token nuevo` los guarda en <datos>/secretos/tokens.yaml y los muestra una vez).
+    def token_cli(*slugs):
+        args = ["--datos", str(datos), "token", "nuevo", "--cliente", "muse"]
+        for s in slugs:
+            args += ["--personaje", s]
+        assert main(args) == 0
+        return capsys.readouterr().out.strip().splitlines()[-1].strip()
+
+    tokens = Tokens.desde_archivo(datos / "secretos" / "tokens.yaml")
+    de_una = token_cli(slug)
+    de_varias = token_cli(slug, "pixela")
     assert tokens.verificar(de_una).personajes == frozenset({slug})
     assert tokens.verificar(de_varias).personajes == frozenset({slug, "pixela"})
 
@@ -94,3 +102,49 @@ def test_dos_personajes_en_el_mismo_nucleo_sin_mezclarse(datos, personajes_dir):
     for p in (pa, pb):
         assert p.db.valor("SELECT COUNT(*) FROM sesiones") == 1
         assert p.db.valor("SELECT COUNT(*) FROM tareas") > 0
+
+
+def test_el_gasto_del_cerebro_queda_en_la_base_de_cada_personaje(datos, personajes_dir):
+    """Con el Cerebro de verdad contra un proveedor de mentiras (`openai-falso`), el libro del
+    gasto de cada personaje trae solo las llamadas de SU show: ninguna fila cae en la ventana
+    del otro (con el cerebro «falso» el libro queda vacío y esto no probaría nada)."""
+    slug = _crear_segundo(personajes_dir)
+    n = Nucleo(datos=datos, personajes_dir=personajes_dir, reloj=RelojFalso())
+    n.alta_personaje("pixela")
+    n.alta_personaje(slug)
+    base = dict(duracion_ms=HORA, personas=10, mensajes=60, canciones=1, pedido_sin_encontrar=False,
+                cerebro="openai-falso")
+    sims = [Simulacion(n, "pixela", Escenario(semilla=7, **base)),
+            Simulacion(n, slug, Escenario(semilla=8, **base))]
+    reportes = correr_varias(sims)
+    assert all(r.ok for r in reportes), [r.problemas for r in reportes]
+    libros = []
+    for sim in sims:
+        tiempos = [f["creado_en"] for f in sim.p.db.todos("SELECT creado_en FROM consumo_llm")]
+        assert tiempos, f"el Cerebro de {sim.p.slug} no dejó gasto: la prueba no probaría nada"
+        assert all(sim.inicio <= t <= sim.fin + 20 * MINUTO for t in tiempos), \
+            f"hay llamadas fuera de la ventana del show de {sim.p.slug}"
+        libros.append(tiempos)
+    assert max(libros[0]) < min(libros[1]), "el gasto de un show se coló en el libro del otro"
+
+
+def test_simular_por_cli_con_dos_personajes_falla_si_uno_tiene_problemas(personajes_dir, monkeypatch, capsys):
+    """La rama de varios `--slug` de la CLI: reporte por personaje y código 1 si SOLO uno
+    de los shows trae problemas (la salida y el código de esa rama no los probaba nadie)."""
+    import vtshow.simulacion as simulacion
+    slug = _crear_segundo(personajes_dir)
+    original = simulacion.Simulacion.correr
+
+    def con_problema(self):
+        r = original(self)
+        if self.p.slug == slug:
+            r.problemas.append("problema inventado de la segunda")
+        return r
+
+    monkeypatch.setattr(simulacion.Simulacion, "correr", con_problema)
+    codigo = main(["--personajes", str(personajes_dir), "simular",
+                   "--slug", "pixela", "--slug", slug, "--horas", "1"])
+    assert codigo == 1, "un show con problemas basta para que la CLI salga con 1"
+    salida = capsys.readouterr().out
+    assert "── pixela ──" in salida and f"── {slug} ──" in salida, "el reporte sale por personaje"
+    assert "problema inventado de la segunda" in salida and "✗ hubo problemas" in salida

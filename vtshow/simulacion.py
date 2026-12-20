@@ -143,13 +143,13 @@ class Simulacion:
         self.fin = self.inicio + self.e.duracion_ms
         self.n.anfitrion.autorizar(self.p.slug, desde=ahora - HORA, hasta=self.fin + HORA, via="panel")
         self.n.anfitrion.programar_turno(self.p.slug, self.inicio, self.fin)
-        self.reloj.cada(2 * SEGUNDO, self.n.programador.tick)
-        self.reloj.cada(3 * SEGUNDO, self._cerebro)
-        self.reloj.cada(1 * SEGUNDO, self._redactor)
-        self.reloj.cada(MINUTO, self._audiencia)
-        self.reloj.cada(1 * SEGUNDO, self._chat_saliente)
-        self.reloj.cada(2 * SEGUNDO, self._cocina)
-        self.reloj.cada(30 * SEGUNDO, self._latido_ingesta)
+        self.reloj.cada(2 * SEGUNDO, self._mientras_mi_show(self.n.programador.tick))
+        self.reloj.cada(3 * SEGUNDO, self._mientras_mi_show(self._cerebro))
+        self.reloj.cada(1 * SEGUNDO, self._mientras_mi_show(self._redactor))
+        self.reloj.cada(MINUTO, self._mientras_mi_show(self._audiencia))
+        self.reloj.cada(1 * SEGUNDO, self._mientras_mi_show(self._chat_saliente))
+        self.reloj.cada(2 * SEGUNDO, self._mientras_mi_show(self._cocina))
+        self.reloj.cada(30 * SEGUNDO, self._mientras_mi_show(self._latido_ingesta))
         if self.e.ingesta_cae_en_ms is not None:
             self.reloj.en(self.inicio + self.e.ingesta_cae_en_ms, self._tumbar_ingesta)
         if self.e.memoria:
@@ -162,6 +162,19 @@ class Simulacion:
             self.reloj.en(self.inicio + (20 + 25 * i) * MINUTO, lambda i=i: self._sonidero(i))
         for i, texto in enumerate(self.e.encargos_cierre):
             self.reloj.en(self.inicio + 5 * MINUTO + i, lambda t=texto, i=i: self._encargo(t, i))
+
+    def _mientras_mi_show(self, fn):
+        """Envuelve un timer periódico de este show: cuando el reloj compartido ya pasó el límite
+        de corrida de ESTE show (`fin + 20 min`, lo que corre `correr_hasta`), el callback regresa
+        False y `RelojFalso.cada` lo da de baja. Sin esto, al correr varios shows en el mismo
+        Núcleo los timers del show anterior seguían disparando durante el siguiente: su
+        programador hacía tick dos veces en el mismo instante y su cocina se llevaba trabajos
+        del personaje en turno."""
+        def envuelto():
+            if self.reloj.ahora() > self.fin + 20 * MINUTO:
+                return False
+            fn()
+        return envuelto
 
     def _programar_chat(self) -> None:
         e, az = self.e, self.azar
@@ -325,9 +338,7 @@ class Simulacion:
             return
         t = self._trabajo
         if ahora >= self._fin_trabajo:
-            # La cocina es una para todo el Núcleo: el trabajo puede ser de otro personaje que corre en paralelo.
-            dueno = self.n.personaje(t["personaje_slug"]) if t.get("personaje_slug") else self.p
-            c = dueno.db.uno("SELECT titulo, fuente_url FROM canciones WHERE id = ?", (t["cancion_ref"],))
+            c = self.p.db.uno("SELECT titulo, fuente_url FROM canciones WHERE id = ?", (t["cancion_ref"],))
             if "inexistente" in c["titulo"].lower() and not c["fuente_url"]:
                 self.n.cocina_resultado(t["id"], "cocina-falsa", ok=False, no_encontrada=True)
             else:
