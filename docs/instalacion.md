@@ -249,7 +249,15 @@ huellas en ese `tokens.yaml` todos los clientes dan 401.
    junto con `VTSHOW_PERSONAJE=<slug>`; Conductor a su archivo en la PC; muse al gestor de
    secretos). Los YAML de la voz del paso 5 (`elevenlabs.yaml` y `<slug>.yaml`) y el de Twitch
    del paso 9 (`twitch.yaml`) se escriben directamente en `$VTSHOW_DATOS_HOST/secretos/`, que
-   es la carpeta `datos/secretos/` que el contenedor ve montada.
+   es la carpeta `datos/secretos/` que el contenedor ve montada. **Después de escribir cada
+   uno de esos archivos desde el host, déjale el dueño de la imagen y su 0600:**
+   `chown 1000:1000 $VTSHOW_DATOS_HOST/secretos/<archivo> && chmod 600 $VTSHOW_DATOS_HOST/secretos/<archivo>`.
+   Por qué: la imagen corre como uid 1000 y esa carpeta la creó el contenedor con 0700, así
+   que en el host el archivo se escribe con sudo y queda de root; sin el `chown`, el Núcleo
+   no puede leer la key ni el id de la voz (y suena la voz de pruebas sin avisar) y la
+   ingesta no puede leer ni reescribir su `twitch.yaml`. Los secretos que crea el propio
+   contenedor (`token nuevo`, `cerebro llave`) ya nacen con el dueño correcto y no
+   necesitan este paso.
 7. **Reinicia el Núcleo tras crear los tokens:** el Núcleo lee `tokens.yaml` al arrancar, y un
    token creado con el Núcleo ya arriba da 401 hasta reiniciarlo:
    `docker compose -f despliegue/compose.yaml restart nucleo`. Si repartiste tokens a
@@ -280,7 +288,11 @@ conector responde, porque no muestra cliente, alcances ni personaje.
 ## Paso 9. La ingesta de Twitch
 
 Con la aplicación y la cuenta del bot del paso 0, el manager escribe
-`$VTSHOW_DATOS_HOST/secretos/twitch.yaml` (0600) con el `client_id` y el `client_secret` de la aplicación,
+`$VTSHOW_DATOS_HOST/secretos/twitch.yaml` (0600) con el `client_id` y el `client_secret` de la aplicación
+y, como con los demás secretos escritos desde el host (paso 7), enseguida le deja el dueño
+de la imagen: `chown 1000:1000 $VTSHOW_DATOS_HOST/secretos/twitch.yaml && chmod 600 $VTSHOW_DATOS_HOST/secretos/twitch.yaml`
+(sin eso el archivo queda de root y la ingesta no puede leerlo ni reescribirlo al refrescar
+el token),
 el `access_token` y el `refresh_token` del OAuth del bot (scopes `user:read:chat`,
 `user:write:chat` y `channel:bot`) y los ids numéricos del canal y del bot; el formato exacto y
 cómo se refresca el token solo están en [`ingesta-twitch.md`](ingesta-twitch.md). El token del
