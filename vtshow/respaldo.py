@@ -75,7 +75,16 @@ def respaldar(origen: Path | str, destino_dir: Path | str, reloj: Reloj, conserv
 
 
 def _destino_bloqueado(destino: Path) -> bool:
-    """True si otra conexión (p. ej. el Núcleo) tiene la base destino abierta."""
+    """True solo si otra conexión (p. ej. el Núcleo) tiene la base destino abierta.
+
+    Un destino dañado no está bloqueado: abrirlo truena con DatabaseError
+    («file is not a database», «database disk image is malformed»), y
+    restaurar sobre una base dañada es justo para lo que existe el comando,
+    así que ese error no debe frenar ni disfrazarse de bloqueo. Solo un
+    error de ocupado/bloqueado (BUSY/LOCKED, o «locked» en el mensaje)
+    cuenta como bloqueo; cualquier otro DatabaseError regresa False y la
+    instalación atómica de `restaurar` sigue su curso.
+    """
     try:
         con = sqlite3.connect(destino, timeout=0)
         try:
@@ -83,8 +92,9 @@ def _destino_bloqueado(destino: Path) -> bool:
             con.execute("ROLLBACK")
         finally:
             con.close()
-    except sqlite3.OperationalError:
-        return True
+    except sqlite3.DatabaseError as e:
+        codigo = getattr(e, "sqlite_errorcode", None)
+        return codigo in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) or "locked" in str(e).lower()
     return False
 
 

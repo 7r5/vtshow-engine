@@ -155,6 +155,46 @@ def test_restaurar_se_niega_si_el_destino_tiene_wal_al_lado(tmp_path, reloj):
     assert destino.with_name(destino.name + "-wal").read_bytes() == b"wal vivo"
 
 
+def _copia_valida(tmp_path, reloj):
+    origen = tmp_path / "origen.db"
+    con = sqlite3.connect(origen)
+    con.execute("CREATE TABLE t (x)")
+    con.executemany("INSERT INTO t VALUES (?)", [(i,) for i in range(500)])
+    con.commit()
+    con.close()
+    return respaldar(origen, tmp_path / "respaldos", reloj)
+
+
+def test_restaurar_con_forzar_sobre_un_destino_basura(tmp_path, reloj):
+    """Restaurar existe justo para cuando la base destino se dañó: un destino
+    que ni siquiera es una base («file is not a database») no está bloqueado
+    y no debe frenar la restauración ni tronarla con un DatabaseError."""
+    copia = _copia_valida(tmp_path, reloj)
+    destino = tmp_path / "destino.db"
+    destino.write_bytes(b"esto no es una base de datos" * 100)
+    restaurar(copia, destino, forzar=True)
+    con = sqlite3.connect(destino)
+    try:
+        assert con.execute("SELECT COUNT(*) FROM t").fetchone()[0] == 500
+    finally:
+        con.close()
+
+
+def test_restaurar_con_forzar_sobre_una_base_truncada(tmp_path, reloj):
+    """Igual con una base real cortada a la mitad («database disk image is
+    malformed»): está dañada, no bloqueada, y restaurar la reemplaza."""
+    copia = _copia_valida(tmp_path, reloj)
+    destino = tmp_path / "destino.db"
+    datos = (tmp_path / "origen.db").read_bytes()
+    destino.write_bytes(datos[: len(datos) // 2])
+    restaurar(copia, destino, forzar=True)
+    con = sqlite3.connect(destino)
+    try:
+        assert con.execute("SELECT COUNT(*) FROM t").fetchone()[0] == 500
+    finally:
+        con.close()
+
+
 def test_un_respaldo_corrupto_no_se_restaura(tmp_path):
     malo = tmp_path / "malo.db"
     malo.write_bytes(b"esto no es una base de datos" * 100)
