@@ -7,6 +7,7 @@
     vtshow migrar
     vtshow servir --puerto 8770
     vtshow mcp --api http://127.0.0.1:8770 --puerto 8771
+    vtshow setup [--arreglar] [--cocina-config cocina-pc.yaml]
     vtshow cocina servir --config cocina-pc.yaml       (en la PC de la cocina)
     vtshow cocina revisar --config cocina-pc.yaml
     vtshow cocina probar --config cocina-pc.yaml --titulo "…" --artista "…" [--link …]
@@ -21,6 +22,7 @@
     vtshow escenas verificar --personaje <slug>
     vtshow escenas ir "<ESCENA>" [--url http://127.0.0.1:8773]        (cambia la escena del show que ya está sirviendo)
     vtshow memoria importar <MEMORIA-STREAMS.md> --personaje <slug> [--revisar]
+    vtshow conductor --api <URL del Núcleo> --personaje <slug> --token-archivo <archivo>
     vtshow cerebro --api http://nucleo:8770 --personaje <slug>
     vtshow cerebro llave [--proveedor meta]
     vtshow cerebro probar --personaje <slug> [--completo] [--perfil <nombre> | --todos]
@@ -399,6 +401,39 @@ def cmd_cocina_revisar(args) -> int:
     return 0 if all(ok for ok, _ in lineas) else 1
 
 
+def cmd_setup(args) -> int:
+    from .instalacion import arreglar, bloquea, entorno_efectivo, revisar
+    # La instalación del NAS se define en despliegue/.env (VTSHOW_DATOS_HOST,
+    # VTSHOW_PERSONAJES_HOST, los puertos): sin leerlo, setup revisaba ./datos y no veía la
+    # instalación real. El entorno de la terminal manda sobre el archivo, como en Compose.
+    entorno = entorno_efectivo(Path(args.env_file) if args.env_file else None)
+    datos = Path(args.datos) if args.datos else Path(entorno.get("VTSHOW_DATOS_HOST") or _datos(args))
+    cocina_config = Path(args.cocina_config) if args.cocina_config else None
+    lineas = revisar(datos, _personajes(args), entorno=entorno, cocina_config=cocina_config)
+    if args.arreglar:
+        if args.si:
+            confirmado = True
+        else:
+            try:
+                respuesta = input("¿Arreglo lo seguro (crear carpetas de datos y poner 0600 en los secretos)? [s/N] ")
+            except EOFError:
+                respuesta = ""   # sin terminal (un cron, un pipe): nadie confirmó, no se toca nada
+            confirmado = respuesta.strip().lower() in ("s", "sí", "si", "y")
+        if confirmado:
+            hechos = arreglar(datos)
+            for h in hechos:
+                print(f"✓ {h}")
+            if not hechos:
+                print("nada seguro que arreglar")
+            lineas = revisar(datos, _personajes(args), entorno=entorno, cocina_config=cocina_config)
+        else:
+            print("sin arreglos (no confirmado)")
+    marcas = {"bien": "✓ ", "mal": "✗ ", "aviso": "· "}
+    for estado, texto in lineas:
+        print(marcas[estado] + texto)
+    return 1 if bloquea(lineas) else 0
+
+
 def cmd_respaldar(args) -> int:
     from .reloj import RelojReal
     from .respaldo import respaldar_todo
@@ -430,28 +465,52 @@ def cmd_simular(args) -> int:
             n.cerrar()          # en Windows una base abierta no se puede borrar (WinError 32)
 
 
+def _voz_local(tmp: str, reloj, subcarpeta: str = "voz"):
+    """La capa de voz de verdad con un proveedor de pruebas, sin bocina (para `simular --voz local`)."""
+    from .adaptadores.voz import ReproductorFalso, VozReal
+    from .voz.proveedores import Murmullo
+    from .voz.servicio import ServicioVoz
+    return VozReal(ServicioVoz(Murmullo(), Path(tmp) / subcarpeta, reloj=reloj, motivo="simulación"),
+                   ReproductorFalso(reloj), reloj)
+
+
 def _simular(args, n, tmp: str, reloj) -> int:
     from .reloj import HORA
-    from .simulacion import Escenario, Simulacion
-    n.alta_personaje(args.slug)
-    voz = None
-    if args.voz == "local":     # cada línea pasa por la capa de voz (voz de pruebas, filtros y caché), sin bocina
-        from .adaptadores.voz import ReproductorFalso, VozReal
-        from .voz.proveedores import Murmullo
-        from .voz.servicio import ServicioVoz
-        voz = VozReal(ServicioVoz(Murmullo(), Path(tmp) / "voz", reloj=reloj, motivo="simulación"),
-                      ReproductorFalso(reloj), reloj)
+    from .simulacion import Escenario, Simulacion, correr_varias
+    slugs = list(dict.fromkeys(args.slug))
+    for slug in slugs:
+        n.alta_personaje(slug)
     inicio = time.time()
-    reporte = Simulacion(n, args.slug, Escenario(semilla=args.semilla, duracion_ms=int(args.horas * HORA),
-                                                 cerebro=args.cerebro,
-                                                 saludos_sonidero=2 if voz else 0), voz=voz).correr()
-    print(json.dumps(reporte.metricas, indent=2, ensure_ascii=False, default=str))
-    print(f"\n{args.horas} h simuladas en {time.time() - inicio:.1f} s")
-    if reporte.problemas:
-        print("✗ problemas:\n  - " + "\n  - ".join(reporte.problemas))
-        return 1
-    print("✓ sin problemas")
-    return 0
+    if len(slugs) == 1:
+        voz = _voz_local(tmp, reloj) if args.voz == "local" else None
+        reporte = Simulacion(n, slugs[0], Escenario(semilla=args.semilla, duracion_ms=int(args.horas * HORA),
+                                                    cerebro=args.cerebro,
+                                                    saludos_sonidero=2 if voz else 0),
+                             voz=voz).correr()
+        print(json.dumps(reporte.metricas, indent=2, ensure_ascii=False, default=str))
+        print(f"\n{args.horas} h simuladas en {time.time() - inicio:.1f} s")
+        if reporte.problemas:
+            print("✗ problemas:\n  - " + "\n  - ".join(reporte.problemas))
+            return 1
+        print("✓ sin problemas")
+        return 0
+    sims = []
+    for i, slug in enumerate(slugs):
+        voz = _voz_local(tmp, reloj, f"voz-{slug}") if args.voz == "local" else None
+        sims.append(Simulacion(n, slug, Escenario(semilla=args.semilla + i, duracion_ms=int(args.horas * HORA),
+                                                  cerebro=args.cerebro,
+                                                  saludos_sonidero=2 if voz else 0), voz=voz))
+    reportes = correr_varias(sims)
+    malo = False
+    for slug, reporte in zip(slugs, reportes):
+        print(f"── {slug} ──")
+        print(json.dumps(reporte.metricas, indent=2, ensure_ascii=False, default=str))
+        if reporte.problemas:
+            malo = True
+            print("✗ problemas:\n  - " + "\n  - ".join(reporte.problemas))
+    print(f"\n{args.horas} h simuladas por personaje, {len(slugs)} personajes en el mismo Núcleo, en {time.time() - inicio:.1f} s")
+    print("✗ hubo problemas" if malo else "✓ sin problemas")
+    return 1 if malo else 0
 
 
 _ENCABEZADO_MANIFIESTO = """\
@@ -540,6 +599,14 @@ def cmd_memoria_importar(args) -> int:
         print(f"  {r['con_termino_protegido_cambiado']} fragmento(s) traían un término protegido y quedó como «el manager».")
     print(f"  en la base: {memoria.total(p)} fragmentos. Los datos viven en {p.db.ruta}, fuera del repo.")
     return 0
+
+
+def cmd_conductor(args) -> int:
+    from .conductor import servicio
+    carpeta = Path(args.audio) if args.audio else _datos(args) / "personajes" / args.personaje
+    return servicio.servir(api=args.api, slug=args.personaje, carpeta_audio=carpeta,
+                           token_archivo=args.token_archivo, url_avatar=args.avatar_url,
+                           url_escenas=args.escenas_url, espera_canto_ms=args.espera_canto_ms)
 
 
 def cmd_cerebro(args) -> int:
@@ -651,6 +718,16 @@ def crear_parser() -> argparse.ArgumentParser:
     s.add_argument("--artista")
     s.set_defaults(f=cmd_cocina_revisar)
 
+    s = sub.add_parser("setup", help="revisa la instalación entera y dice qué falta (sin imprimir secretos)")
+    s.add_argument("--arreglar", action="store_true",
+                   help="arregla solo lo seguro (crear carpetas de datos, permisos 0600), con confirmación")
+    s.add_argument("--si", action="store_true", help="con --arreglar: no pedir confirmación")
+    s.add_argument("--cocina-config", help="también revisa que exista esta configuración de la cocina (cocina-pc.yaml)")
+    s.add_argument("--env-file", default="despliegue/.env",
+                   help="el .env de Compose (por defecto despliegue/.env): de ahí salen VTSHOW_DATOS_HOST, "
+                        "VTSHOW_PERSONAJES_HOST y los puertos; el entorno de la terminal manda sobre él")
+    s.set_defaults(f=cmd_setup)
+
     s = sub.add_parser("respaldar", help="respalda todas las bases")
     s.add_argument("--destino", required=True)
     s.add_argument("--conservar", type=int, default=72)
@@ -664,7 +741,8 @@ def crear_parser() -> argparse.ArgumentParser:
     s.set_defaults(f=cmd_restaurar)
 
     s = sub.add_parser("simular", help="simula un show completo con adaptadores falsos")
-    s.add_argument("--slug", default=None)
+    s.add_argument("--slug", action="append", default=None,
+                   help="personaje a simular; repetible: con dos o más, conviven en el mismo Núcleo, un show tras otro")
     s.add_argument("--horas", type=float, default=2.0)
     s.add_argument("--semilla", type=int, default=7)
     s.add_argument("--cerebro", choices=["falso", "openai-falso", "meta-falso"], default="falso",
@@ -690,6 +768,20 @@ def crear_parser() -> argparse.ArgumentParser:
     s.add_argument("--personaje", required=True)
     s.add_argument("--revisar", action="store_true", help="solo cuenta y revisa; no guarda nada")
     s.set_defaults(f=cmd_memoria_importar)
+
+    s = sub.add_parser("conductor", help="el Conductor contra la API del Núcleo: toma la fila, dice las líneas, "
+                                         "cambia de escena y canta (el proceso que supervisa el pod)")
+    s.add_argument("--api", default=os.environ.get("VTSHOW_API_URL") or os.environ.get("VTSHOW_API", "http://127.0.0.1:8770"),
+                   help="URL de la API del Núcleo, por la red privada (por defecto $VTSHOW_API_URL o $VTSHOW_API)")
+    s.add_argument("--personaje", required=True)
+    s.add_argument("--token-archivo", help="archivo con el token del cliente «conductor» (el secreto montado del pod; "
+                                           "si no, $VTSHOW_TOKEN_CONDUCTOR). Nunca un argumento con el token mismo")
+    s.add_argument("--audio", help="carpeta de audio que sirve la página del avatar (por defecto datos/personajes/<slug>)")
+    s.add_argument("--escenas-url", default="http://127.0.0.1:8773", help="el servidor de las escenas del pod")
+    s.add_argument("--avatar-url", default="http://127.0.0.1:8772", help="el servidor del avatar del pod")
+    s.add_argument("--espera-canto-ms", type=int, default=5000,
+                   help="cuánto se espera a que una canción arranque tras precargarla (la página baja la mezcla y verifica su SHA-256)")
+    s.set_defaults(f=cmd_conductor)
 
     cer = sub.add_parser("cerebro", help="el Cerebro (OpenAI o Meta): servicio, key y prueba")
     cer.add_argument("sub", nargs="?", choices=["servir", "llave", "probar"], default="servir")
@@ -719,12 +811,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "cerebro" and args.perfil and args.todos:
         print("--perfil y --todos no van juntos")
         return 2
-    if args.cmd == "simular" and args.slug is None:
+    if args.cmd == "simular" and not args.slug:
         candidatos = sorted(d.name for d in _personajes(args).iterdir() if d.is_dir() and not d.name.startswith("_"))
         if not candidatos:
             print("no hay paquetes de personaje")
             return 2
-        args.slug = candidatos[0]
+        args.slug = [candidatos[0]]
     return args.f(args)
 
 
