@@ -183,6 +183,8 @@ class Simulacion:
         self.reloj.cada(1 * SEGUNDO, self._mientras_mi_show(self._chat_saliente))
         self.reloj.cada(2 * SEGUNDO, self._mientras_mi_show(self._cocina))
         self.reloj.cada(30 * SEGUNDO, self._mientras_mi_show(self._latido_ingesta))
+        self.reloj.cada(30 * SEGUNDO, self._mientras_mi_show(self._reporte_pod))
+        self._reporte_pod()
         if self.e.ingesta_cae_en_ms is not None:
             self.reloj.en(self.inicio + self.e.ingesta_cae_en_ms, self._tumbar_ingesta)
         if self.e.memoria:
@@ -289,6 +291,12 @@ class Simulacion:
         if not self._ingesta_viva:
             return False
         self.p.salud.latido("ingesta", "conexión viva")
+
+    def _reporte_pod(self):
+        """El pod de mentira de la simulación, para el preflight (#28): sano y en la escena
+        en la que de verdad está su página falsa."""
+        self.p.salud.reportar_pod({"pagina_ms": 120, "escena": self.escena.actual(),
+                                   "audio_db": -18.0, "mediamtx": True, "ffmpeg": True})
 
     def _tumbar_ingesta(self) -> None:
         self._ingesta_viva = False

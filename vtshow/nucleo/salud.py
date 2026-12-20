@@ -10,7 +10,7 @@ from __future__ import annotations
 import threading
 from typing import Protocol
 
-from ..db import Base
+from ..db import Base, a_json, de_json
 from ..reloj import Reloj, SEGUNDO
 
 
@@ -81,6 +81,31 @@ class Salud:
 
     def ultimo(self, componente: str) -> int | None:
         return self.db.valor("SELECT ultimo_trabajo_en FROM latidos WHERE componente = ?", (componente,))
+
+    # ── el reporte del pod ────────────────────────────────────────
+
+    def reportar_pod(self, reporte: dict) -> None:
+        """El Conductor del pod reporta su estado (página, escena, audio, salida) junto a su latido.
+
+        Vive como el detalle (JSON) del latido «pod»: es otro componente en la misma tabla, así que
+        el sondeo de la fila del Conductor no lo pisa. Sin throttle de escritura: reporta cada ~30 s.
+        """
+        ahora = self.reloj.ahora()
+        self.db.ejecutar(
+            "INSERT INTO latidos (componente, ultimo_trabajo_en, detalle) VALUES ('pod', ?, ?) "
+            "ON CONFLICT (componente) DO UPDATE SET ultimo_trabajo_en = excluded.ultimo_trabajo_en, "
+            "detalle = excluded.detalle",
+            (ahora, a_json(reporte)))
+
+    def reporte_pod(self) -> tuple[dict | None, int | None]:
+        """(el último reporte del pod, hace cuánto llegó en ms). (None, None) si nunca reportó."""
+        fila = self.db.uno("SELECT ultimo_trabajo_en, detalle FROM latidos WHERE componente = 'pod'")
+        if fila is None or not fila["detalle"]:
+            return None, None
+        datos = de_json(fila["detalle"], None)
+        if not isinstance(datos, dict):
+            return None, None
+        return datos, self.reloj.ahora() - fila["ultimo_trabajo_en"]
 
     def alarma(self, fuente: str, severidad: str, mensaje: str, clave: str | None = None) -> int | None:
         """Levanta una alarma. Con clave, una falla abierta no se duplica."""

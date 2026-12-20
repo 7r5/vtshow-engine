@@ -53,7 +53,94 @@ def chequeo_frenos_viejos(p: "NucleoPersonaje") -> str | None:
     return None
 
 
-CHEQUEOS_POR_DEFECTO: list[Chequeo] = [chequeo_frenos_viejos, chequeo_conductor_vivo]
+POD_REPORTE_MAX_MS = 2 * MINUTO     # el mismo margen que «el Conductor sondea la fila»
+PAGINA_VIVA_MS = 3000               # el mismo umbral que la salud de la página de escenas (su /v1/salud)
+SILENCIO_DB = -60.0                 # a este nivel o menos, lo que sale es silencio digital, no audio
+
+
+def _reporte_pod(p: "NucleoPersonaje") -> dict | None:
+    """El reporte del pod, solo si llegó y no venció; si no hay, los chequeos del pod no juzgan
+    (de eso ya avisa `chequeo_pod_reporta`, para no repetir el mismo motivo cinco veces)."""
+    reporte, edad = p.salud.reporte_pod()
+    if reporte is None or edad is None or edad > POD_REPORTE_MAX_MS:
+        return None
+    return reporte
+
+
+def chequeo_pod_reporta(p: "NucleoPersonaje") -> str | None:
+    """Un pod caído no reporta: sin reporte fresco no hay nada que el preflight pueda creer."""
+    if _reporte_pod(p) is None:
+        return "el pod no reportó su estado (sin reporte o vencido)"
+    return None
+
+
+def chequeo_pod_pagina(p: "NucleoPersonaje") -> str | None:
+    r = _reporte_pod(p)
+    if r is None:
+        return None
+    edad = r.get("pagina_ms")
+    if edad is None:
+        return "la página del pod no reporta su estado"
+    if edad >= PAGINA_VIVA_MS:
+        return f"la página del pod está muda (su último reporte es de hace {edad} ms)"
+    return None
+
+
+def _escena_inicial(p: "NucleoPersonaje") -> str | None:
+    """La escena con la que abre la página del personaje; None si no tiene escenas web o no se pudo leer."""
+    from ..escenas import config as escenas_cfg
+    if not escenas_cfg.hay(p.paquete.ruta):
+        return None
+    try:
+        return escenas_cfg.cargar(p.paquete.ruta).escenario.inicial
+    except escenas_cfg.EscenasIncompletas:
+        return None
+
+
+def chequeo_pod_escena_inicial(p: "NucleoPersonaje") -> str | None:
+    r = _reporte_pod(p)
+    if r is None:
+        return None
+    esperada = _escena_inicial(p)
+    if esperada is None:
+        return None
+    actual = r.get("escena")
+    if actual is None:
+        return "el pod no dice en qué escena está la página"
+    if actual != esperada:
+        return f"la página está en la escena «{actual}» y la inicial del personaje es «{esperada}»"
+    return None
+
+
+def chequeo_pod_audio(p: "NucleoPersonaje") -> str | None:
+    """Que el audio de verdad llegue al stream: el pod mide el nivel de lo que sale (dB)."""
+    r = _reporte_pod(p)
+    if r is None:
+        return None
+    nivel = r.get("audio_db")
+    if nivel is None:
+        return "el pod no midió el audio del stream"
+    if nivel <= SILENCIO_DB:
+        return f"el stream va en silencio (el audio medido es {nivel} dB)"
+    return None
+
+
+def chequeo_pod_salida(p: "NucleoPersonaje") -> str | None:
+    """MediaMTX y FFmpeg listos: sin receptor o sin codificador no hay stream que abrir."""
+    r = _reporte_pod(p)
+    if r is None:
+        return None
+    problemas = []
+    if r.get("mediamtx") is not True:
+        problemas.append("MediaMTX no está listo")
+    if r.get("ffmpeg") is not True:
+        problemas.append("FFmpeg no está transmitiendo")
+    return "; ".join(problemas) or None
+
+
+CHEQUEOS_POR_DEFECTO: list[Chequeo] = [chequeo_frenos_viejos, chequeo_conductor_vivo, chequeo_pod_reporta,
+                                       chequeo_pod_pagina, chequeo_pod_escena_inicial, chequeo_pod_audio,
+                                       chequeo_pod_salida]
 
 
 class Programador:

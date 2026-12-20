@@ -15,7 +15,7 @@ API y hitos 1–2», y por qué.
 | Cierre | Al llegar la hora: se cancelan líneas del chat y canciones normales pendientes; entran las canciones «al cierre», los encargos y la despedida | Una canción normal después de la despedida rompería el cierre; las no cantadas quedan en el resumen |
 | Clave de canción | `cancion-<sesion>-<cancion>` | Una canción que no alcanzó el tiempo se puede encolar en la siguiente sesión |
 | Frenos viejos | El preflight revoca solo los frenos puestos antes del stream y deja aviso | Evita el incidente del `stop.txt` del mediodía sin bloquear la apertura |
-| Preflight | Hoy revisa frenos viejos y que el pod sondee la fila | Ruteo de audio, escena inicial y OBS se agregan como chequeos en los hitos 2–3 |
+| Preflight | Frenos viejos, que el pod sondee la fila y el reporte del pod: página viva (`edad_ms` < 3000), escena inicial del personaje, audio del stream sobre el silencio (≤ −60 dB es silencio) y MediaMTX/FFmpeg listos (#28) | El Conductor del pod mide y reporta su estado cada ~30 s con su latido (`POST /latido`, campo `pod`; el reporte vive en el latido «pod» de la salud, para que el sondeo de la fila no lo pise). Sin reporte fresco el turno no abre: un pod que transmite silencio o la escena equivocada no pasa por «sin problemas» |
 | Manager en canciones | Una canción pedida por el manager se presenta «para todos» | Su alias público no se usa como destinatario |
 | `reprogramar_inicio` | `modo` se registra y regresa en el resultado; quien lo ejecuta es el pod (hito 2+) | El Núcleo solo mueve el turno y la sesión |
 | Respaldos | Servicio aparte en Compose que lee las bases con la API de respaldo de SQLite | Es la única excepción a «solo el Núcleo abre las bases», y solo lee |

@@ -171,5 +171,29 @@ def servir(*, api: str, slug: str, carpeta_audio: Path | str, token_archivo: str
         except ValueError:                                    # fuera del hilo principal (pruebas): sin señales
             pass
     log.info("Conductor de %s contra %s; el show en %s y el avatar en %s", slug, api, url_escenas, url_avatar)
+    threading.Thread(target=_bucle_reporte_pod, args=(conductor, parar, url_escenas), daemon=True).start()
     conductor.correr(seguir=lambda: not parar.is_set())
     return 0
+
+
+def _bucle_reporte_pod(conductor: Conductor, parar: threading.Event, url_escenas: str,
+                       intervalo_s: float = 30.0) -> None:
+    """El estado del pod al Núcleo cada ~30 s, para el preflight del Programador (#28).
+
+    Sin la configuración del pod no hay reporte (y el preflight lo dirá, no se inventa uno):
+    este servicio es el del pod, así que su ausencia es un problema real, no un modo válido.
+    Un reporte que falla no tumba al Conductor: el siguiente intento va 30 s después.
+    """
+    try:
+        from ..pod.config import Config as ConfigPod
+        cfg = ConfigPod.desde_entorno()
+    except Exception as e:  # la config del pod no cargó: sin reporte, y que se sepa por qué
+        log.warning("sin reporte del pod: no se pudo leer su configuración (%s)", e)
+        return
+    from ..pod import reporte as reporte_pod
+    while not parar.is_set():
+        try:
+            conductor.nucleo.reportar_pod(reporte_pod.armar_reporte(cfg, url_escenas=url_escenas))
+        except Exception as e:  # un reporte perdido no es un Conductor caído
+            log.warning("el reporte del pod no llegó: %s", e)
+        parar.wait(intervalo_s)

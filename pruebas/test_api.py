@@ -184,3 +184,17 @@ def test_long_poll_toma_en_menos_de_2_segundos(datos, personajes_dir):
     hilo.join(10)
     assert resultado["r"]["clave_idempotencia"] == "sub-1"
     assert resultado["s"] < 2
+
+
+def test_el_conductor_reporta_el_estado_del_pod_y_nadie_mas(api, p):
+    """El reporte del pod (#28) llega con el latido del Conductor y queda en la salud del personaje."""
+    cliente, t = api
+    reporte = {"pagina_ms": 100, "escena": "YA COMENZAMOS", "audio_db": -18.0, "mediamtx": True, "ffmpeg": True}
+    r = cliente.post("/v1/personajes/pixela/latido", json={"componente": "conductor", "pod": reporte},
+                     headers=h(t["conductor"]))
+    assert r.status_code == 200
+    guardado, edad = p.salud.reporte_pod()
+    assert guardado == reporte and edad is not None and edad < 1000
+    r = cliente.post("/v1/personajes/pixela/latido", json={"componente": "ingesta", "pod": reporte},
+                     headers=h(t["ingesta"]))
+    assert r.status_code == 403, "el estado del pod solo lo reporta el Conductor"

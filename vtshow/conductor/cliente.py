@@ -19,6 +19,7 @@ class ClienteNucleo(Protocol):
     def terminar(self, tarea_id: int, dueno: str) -> dict: ...
     def fallar(self, tarea_id: int, dueno: str, error: str) -> dict: ...
     def reportar(self, severidad: str, mensaje: str) -> None: ...
+    def reportar_pod(self, reporte: dict) -> None: ...
 
 
 class ClienteLocal:
@@ -58,6 +59,9 @@ class ClienteLocal:
 
     def reportar(self, severidad, mensaje):
         self.p.salud.alarma("conductor", severidad, mensaje)
+
+    def reportar_pod(self, reporte):
+        self.p.salud.reportar_pod(reporte)
 
 
 _ERRORES = {401: NoAutenticado, 403: SinPermiso, 404: NoEncontrado, 409: InvarianteRota, 422: Rechazado}
@@ -118,3 +122,6 @@ class ClienteHttp:
 
     def reportar(self, severidad, mensaje):
         self._post("/alarmas", {"severidad": severidad, "mensaje": mensaje})
+
+    def reportar_pod(self, reporte):
+        self._post("/latido", {"componente": "conductor", "pod": reporte})
