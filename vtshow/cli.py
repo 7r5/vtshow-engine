@@ -22,6 +22,7 @@
     vtshow escenas verificar --personaje <slug>
     vtshow escenas ir "<ESCENA>" [--url http://127.0.0.1:8773]        (cambia la escena del show que ya está sirviendo)
     vtshow memoria importar <MEMORIA-STREAMS.md> --personaje <slug> [--revisar]
+    vtshow comunidad importar <fans.json> --personaje <slug> [--revisar] [--mapeo-roles JSON]
     vtshow conductor --api <URL del Núcleo> --personaje <slug> --token-archivo <archivo>
     vtshow cerebro --api http://nucleo:8770 --personaje <slug>
     vtshow cerebro llave [--proveedor meta]
@@ -601,6 +602,48 @@ def cmd_memoria_importar(args) -> int:
     return 0
 
 
+def cmd_comunidad_importar(args) -> int:
+    import hashlib
+    from .nucleo import importar_fans
+    archivo = Path(args.archivo)
+    if not archivo.is_file():
+        print(f"no existe {archivo}")
+        return 2
+    mapeo_roles = None
+    if getattr(args, "mapeo_roles", None):
+        try:
+            mapeo_roles = json.loads(args.mapeo_roles)
+            if not isinstance(mapeo_roles, dict) or any(
+                    not isinstance(k, str) or not isinstance(v, str) for k, v in mapeo_roles.items()):
+                raise ValueError("mapeo_roles no es un objeto texto->texto")
+        except Exception as e:  # solo el tipo: jamás el contenido
+            print(f"✗ no se pudo importar ({type(e).__name__})")
+            return 2
+    try:
+        crudo = archivo.read_bytes()
+        datos = json.loads(crudo.decode("utf-8-sig"))   # utf-8-sig: acepta el BOM de Windows
+        p = _nucleo(args).personaje(args.personaje)
+        r = importar_fans.importar(p, datos, fuente=archivo.name, guardar=not args.revisar,
+                                   mapeo_roles=mapeo_roles)
+    except importar_fans.ErrorImportar as e:
+        # Su detalle es seguro por construcción: solo tipo de problema y posición.
+        print(f"✗ {e.codigo}: {e.detalle}")
+        return 2
+    except (ErrorVtshow, UnicodeDecodeError, json.JSONDecodeError, OSError) as e:
+        # Solo el tipo (y el código de dominio si lo hay): jamás contenido del archivo.
+        codigo = getattr(e, "codigo", None)
+        print(f"✗ no se pudo importar ({type(e).__name__}" + (f": {codigo})" if codigo else ")"))
+        return 2
+    except Exception as e:
+        # #97: CUALQUIER otro error (NaN/Infinity, RecursionError, OverflowError…)
+        # se imprime sin traceback y solo con su tipo, nunca con contenido.
+        print(f"✗ no se pudo importar ({type(e).__name__})")
+        return 2
+    print(("Revisión (no se guardó nada)" if args.revisar else "Importado") + f": {archivo.name} "
+          f"({hashlib.sha256(crudo).hexdigest()[:12]})")
+    print(json.dumps(r, indent=2, ensure_ascii=False))
+    print(f"  los datos viven en {p.db.ruta}, fuera del repo.")
+    return 0
 def cmd_conductor(args) -> int:
     from .conductor import servicio
     carpeta = Path(args.audio) if args.audio else _datos(args) / "personajes" / args.personaje
@@ -770,6 +813,14 @@ def crear_parser() -> argparse.ArgumentParser:
     s.add_argument("--revisar", action="store_true", help="solo cuenta y revisa; no guarda nada")
     s.set_defaults(f=cmd_memoria_importar)
 
+    com = sub.add_parser("comunidad", help="comunidad del personaje (fans)").add_subparsers(dest="sub", required=True)
+    s = com.add_parser("importar", help="importa el archivo de comunidad del sistema actual (vive fuera del repo)")
+    s.add_argument("archivo")
+    s.add_argument("--personaje", required=True)
+    s.add_argument("--revisar", action="store_true", help="solo cuenta y valida; no guarda nada")
+    s.add_argument("--mapeo-roles", metavar="JSON",
+                   help='mapeo de roles propios a genéricos, como JSON: {"staff_interno": "equipo"}')
+    s.set_defaults(f=cmd_comunidad_importar)
     s = sub.add_parser("conductor", help="el Conductor contra la API del Núcleo: toma la fila, dice las líneas, "
                                          "cambia de escena y canta (el proceso que supervisa el pod)")
     s.add_argument("--api", default=os.environ.get("VTSHOW_API_URL") or os.environ.get("VTSHOW_API", "http://127.0.0.1:8770"),
