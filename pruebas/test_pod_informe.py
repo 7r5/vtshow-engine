@@ -202,6 +202,24 @@ def test_las_lecturas_de_salud_con_error_se_cuentan_y_se_dicen(tmp_path):
     assert v.resultado == APROBADO, v.razones   # informativo: el veredicto no cambia (eso lo fija el manager)
 
 
+def test_el_informe_muestra_los_descriptores_del_renderer_y_su_crecimiento(tmp_path):
+    """El registro del #115: a ~250/min durante 2 h el renderer pasa de 100 a ~30 100 descriptores, y el informe lo dice."""
+    r, v = evaluar(tmp_path, descriptores_renderer=lambda t: 100 + int(250 * t / 60))
+    d = r["descriptores"]
+    assert d["inicio"] == 100 and d["fin"] == pytest.approx(30100, abs=300) and d["max"] == d["fin"], d
+    assert d["pendiente_por_h"] == pytest.approx(15000, abs=200), d
+    assert d["por_tipo_fin"]["memfd_shm"] == d["fin"] // 2, d
+    md = (tmp_path / "informe.md").read_text()
+    assert "## Descriptores del renderer de Chromium" in md and "mitiga la fuga" in md and "~70 h" in md
+    assert v.resultado == APROBADO, v.razones          # informativo: el veredicto no cambia
+
+
+def test_una_medicion_vieja_sin_descriptores_se_dice_en_el_informe(tmp_path):
+    r, _ = evaluar(tmp_path)                                              # sin descriptores en las muestras
+    assert r["descriptores"] is None
+    assert "no trae los descriptores del renderer" in (tmp_path / "informe.md").read_text()
+
+
 def test_el_informe_dice_que_sigue_en_cada_caso(tmp_path):
     _, v = evaluar(tmp_path / "ok")
     assert "hito 3" in (tmp_path / "ok" / "informe.md").read_text()
