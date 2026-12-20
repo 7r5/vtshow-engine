@@ -49,6 +49,7 @@ FRASES_REQUERIDAS: dict[str, set[str]] = {
     "saludo_generico": set(),
     "saludo_cumpleanos": {"nombre"},
     "sub": {"nombre", "cantidad"},
+    "sub_regalo": {"nombre", "cantidad"},
     "donacion": {"nombre"},
     "bits": {"nombre", "cantidad"},
     "follow": {"nombre"},
@@ -62,6 +63,15 @@ FRASES_REQUERIDAS: dict[str, set[str]] = {
     "apertura": set(),
     "despedida": {"proximo"},
     "respuesta_dm": set(),
+}
+
+# Frases opcionales: no se exigen (un personaje sin ellas registra el evento
+# sin alerta hablada), pero si existen sus variables SÍ se validan. Sin esto,
+# una variable mal escrita (p. ej. `{viewers}` en `raid`) pasaba `validar` y
+# reventaba con KeyError al formatear la frase en vivo, en plena raid.
+FRASES_OPCIONALES: dict[str, set[str]] = {
+    "raid": {"nombre", "cantidad"},
+    "canje": {"nombre"},
 }
 
 _SLUG = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
@@ -727,6 +737,15 @@ def validar(ruta: Path) -> list[str]:
             problemas.append(f"frases.yaml: falta «{clave}»")
             continue
         for frase in opciones:
+            if not isinstance(frase, str):
+                problemas.append(f"frases.yaml: «{clave}» tiene una opción que no es texto")
+                continue
+            sobran = variables_de(frase) - permitidas
+            if sobran:
+                problemas.append(f"frases.yaml: «{clave}» usa variables no permitidas {sorted(sobran)}")
+
+    for clave, permitidas in FRASES_OPCIONALES.items():
+        for frase in paquete.frases.get(clave) or []:
             if not isinstance(frase, str):
                 problemas.append(f"frases.yaml: «{clave}» tiene una opción que no es texto")
                 continue
