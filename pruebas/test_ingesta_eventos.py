@@ -86,7 +86,7 @@ def test_mensaje_retenido_por_automod_se_convierte():
         "broadcaster_user_id": "111", "user_id": "999", "user_login": "ana",
         "message_id": "retenido-1", "message": {"text": "texto retenido", "fragments": []},
         "category": "harassment", "held_at": "2026-12-18T14:00:00.000Z"}, meta_id="meta-9")
-    assert ev["tipo"] == "automod_retenido" and ev["mensaje_id"] == "retenido-1"
+    assert ev["tipo"] == "automod_retenido" and ev["mensaje_id"] == "automod:retenido-1"
     assert ev["texto"] == "texto retenido" and ev["datos"]["categoria"] == "harassment"
 
 
@@ -109,10 +109,10 @@ def test_la_sesion_se_suscribe_a_todos_los_tipos(tmp_path):
     por_tipo = {s["type"]: s for s in falso.suscripciones}
     assert por_tipo["channel.follow"]["version"] == "2"
     assert por_tipo["channel.follow"]["condition"] == {
-        "broadcaster_user_id": "111", "moderator_user_id": "111"}
+        "broadcaster_user_id": "111", "moderator_user_id": "222"}   # el bot, que es el moderador
     assert por_tipo["channel.raid"]["condition"] == {"to_broadcaster_user_id": "111"}
     assert por_tipo["automod.message.hold"]["condition"] == {
-        "broadcaster_user_id": "111", "moderator_user_id": "111"}
+        "broadcaster_user_id": "111", "moderator_user_id": "222"}
     assert set(por_tipo) == {
         "channel.chat.message", "channel.follow", "channel.subscribe",
         "channel.subscription.gift", "channel.subscription.message", "channel.cheer",
@@ -179,6 +179,93 @@ def test_el_retenido_por_automod_queda_restringido_y_no_suena(p, reloj, tmp_path
     filas = p.db.todos("SELECT restringida FROM interacciones")
     assert len(filas) == 1 and filas[0]["restringida"] == 1
     assert p.db.todos("SELECT id FROM tareas WHERE tipo = 'alerta'") == []
+
+
+def test_una_sub_regalada_no_se_convierte_por_receptor():
+    """Twitch manda channel.subscribe con is_gift=true por cada receptor del
+    regalo: convertirlos daría una alerta por persona. Se descartan; el
+    agradecimiento es el de channel.subscription.gift, con su cantidad."""
+    assert convertir("channel.subscribe", {
+        "user_id": "999", "user_login": "ana", "user_name": "Ana",
+        "broadcaster_user_id": "111", "tier": "1000", "is_gift": True}) is None
+
+
+def test_cheer_anonimo_se_mapea_a_la_identidad_fija():
+    ev = convertir("channel.cheer", {
+        "is_anonymous": True, "user_id": None, "user_login": None, "user_name": None,
+        "broadcaster_user_id": "111", "message": "Cheer100", "bits": 100})
+    assert ev["usuario_id"] == "anonimo" and ev["usuario"] == "anonimo" and ev["nombre"] == "Anónimo"
+    assert ev["datos"]["cantidad"] == 100
+
+
+def test_regalo_anonimo_se_mapea_a_la_identidad_fija_y_lleva_cantidad():
+    ev = convertir("channel.subscription.gift", {
+        "user_id": None, "user_login": None, "user_name": None,
+        "broadcaster_user_id": "111", "total": 3, "tier": "1000",
+        "cumulative_total": 3, "is_anonymous": True})
+    assert ev["nombre"] == "Anónimo" and ev["usuario"] == "anonimo"
+    assert ev["datos"]["cantidad"] == 3 and ev["datos"]["anonimo"] is True
+
+
+def test_cheer_anonimo_no_truena_el_nucleo(p, reloj, tmp_path):
+    en_vivo(p, reloj)
+    cruda = _notificacion_cruda("channel.cheer", {
+        "is_anonymous": True, "user_id": None, "user_login": None, "user_name": None,
+        "broadcaster_user_id": "111", "message": "Cheer100", "bits": 100}, "meta-bits-anon")
+    ad = _adaptador_con(p, tmp_path, [cruda])
+    ad.bucle_entrada(max_mensajes=2)
+    textos = [f["texto"] for f in p.db.todos("SELECT texto FROM tareas WHERE tipo = 'alerta'")]
+    assert any("Anónimo" in (x or "") for x in textos), textos
+
+
+def test_cada_tipo_usa_el_token_que_twitch_exige(tmp_path):
+    """Subs/bits/canjes van con el token DEL CANAL; chat, follow y AutoMod, con el del bot."""
+    falso = t.HelixFalso()
+    cred, ruta = t.credenciales(tmp_path)
+    helix = falso.helix(cred, ruta)
+    assert helix.suscribir_todo("sesion-1") == []
+    por_tipo = {}
+    for peticion, sub in zip(falso.peticiones, falso.suscripciones):
+        por_tipo[sub["type"]] = peticion.headers["Authorization"]
+    for tipo in ("channel.subscribe", "channel.subscription.gift", "channel.subscription.message",
+                 "channel.cheer", "channel.channel_points_custom_reward_redemption.add"):
+        assert por_tipo[tipo] == "Bearer token-del-canal", tipo
+    for tipo in ("channel.chat.message", "channel.follow", "automod.message.hold", "channel.raid"):
+        assert por_tipo[tipo] == "Bearer token-de-acceso-viejo", tipo
+
+
+def test_sin_oauth_del_canal_los_demas_tipos_si_se_suscriben(tmp_path):
+    """Sin el OAuth del canal (pendiente del manager) la sesión no se tumba:
+    fallan solo los tipos del canal y chat/follow/AutoMod quedan suscritos."""
+    falso = t.HelixFalso()
+    cred, ruta = t.credenciales(tmp_path, canal_access_token="", canal_refresh_token="")
+    # credenciales() exige el par; se simula la ausencia quitándolo del objeto ya cargado.
+    cred.canal_access_token = cred.canal_refresh_token = None
+    helix = falso.helix(cred, ruta)
+    fallos = helix.suscribir_todo("sesion-1")
+    assert {f["tipo"] for f in fallos} == {
+        "channel.subscribe", "channel.subscription.gift", "channel.subscription.message",
+        "channel.cheer", "channel.channel_points_custom_reward_redemption.add"}
+    assert {s["type"] for s in falso.suscripciones} == {
+        "channel.chat.message", "channel.follow", "channel.raid", "automod.message.hold"}
+
+
+def test_una_suscripcion_fallida_no_tumba_las_demas(tmp_path):
+    """Un 403 en un tipo se registra como fallo y el resto, chat incluido, se suscribe."""
+    import httpx as _httpx
+    from vtshow.ingesta.twitch import Helix
+
+    def manejar(request):
+        import json as _json
+        cuerpo = _json.loads(request.content or b"{}")
+        if cuerpo.get("type") == "channel.follow":
+            return _httpx.Response(403, json={"message": "missing scope"})
+        return _httpx.Response(202, json={"data": [{"id": "sub-1", "status": "enabled"}]})
+
+    cred, ruta = t.credenciales(tmp_path)
+    helix = Helix(cred, ruta, cliente=_httpx.Client(transport=_httpx.MockTransport(manejar)))
+    fallos = helix.suscribir_todo("sesion-1")
+    assert [f["tipo"] for f in fallos] == ["channel.follow"]
 
 
 def test_mensaje_retenido_v2_lee_la_categoria_de_automod():

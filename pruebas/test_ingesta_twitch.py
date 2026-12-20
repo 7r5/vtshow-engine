@@ -31,7 +31,8 @@ REFRESCO = "token-de-refresco-viejo"
 
 def credenciales(tmp_path, **cambios):
     datos = {"client_id": CLIENT_ID, "client_secret": SECRETO, "access_token": ACCESO,
-             "refresh_token": REFRESCO, "broadcaster_id": "111", "bot_id": "222"}
+             "refresh_token": REFRESCO, "broadcaster_id": "111", "bot_id": "222",
+             "canal_access_token": "token-del-canal", "canal_refresh_token": "refresco-del-canal"}
     datos.update(cambios)
     ruta = tmp_path / "secretos" / "twitch.yaml"
     ruta.parent.mkdir(parents=True, exist_ok=True)

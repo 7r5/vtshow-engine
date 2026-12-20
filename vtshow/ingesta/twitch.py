@@ -99,6 +99,13 @@ def es_solo_emotes(evento_twitch: dict) -> bool:
 
 def _base(ev: dict, *, tipo_nucleo: str, mensaje_id: str, prefijo_usuario: str = "user",
           texto: str | None = None, ocurrio: str | None = None, datos: dict | None = None) -> dict:
+    if ev.get("is_anonymous"):
+        # Un cheer o regalo anónimo trae los campos de usuario en null: sin esto
+        # el Núcleo revienta (CHECK de nombre_publico) y el evento se pierde.
+        # Todos los anónimos comparten UNA identidad fija, «Anónimo».
+        return {"red": RED, "tipo": tipo_nucleo, "mensaje_id": str(mensaje_id),
+                "usuario_id": "anonimo", "usuario": "anonimo", "nombre": "Anónimo",
+                "texto": texto, "ocurrio_en": _ms_de_iso(ocurrio), "datos": datos or {}}
     return {"red": RED, "tipo": tipo_nucleo, "mensaje_id": str(mensaje_id),
             "usuario_id": str(ev.get(f"{prefijo_usuario}_id") or ""),
             "usuario": ev.get(f"{prefijo_usuario}_login") or "",
@@ -144,7 +151,9 @@ def evento_desde_notificacion(notificacion: dict, mensaje_id_meta: str | None = 
         # En la v2 la categoría vive dentro de `automod` y el motivo en `reason`;
         # en la v1 la categoría va suelta. Se leen las dos formas.
         automod = ev.get("automod") or {}
-        return _base(ev, tipo_nucleo="automod_retenido", mensaje_id=mensaje_id,
+        # Prefijo `automod:`: si un mod aprueba el retenido, el chat aprobado puede
+        # traer el MISMO message_id; sin prefijo se descartaría como duplicado.
+        return _base(ev, tipo_nucleo="automod_retenido", mensaje_id=f"automod:{mensaje_id}",
                      texto=mensaje.get("text") or "", ocurrio=ev.get("held_at"),
                      datos={"categoria": ev.get("category") or automod.get("category"),
                             "motivo": ev.get("reason"),
@@ -167,8 +176,13 @@ def evento_desde_notificacion(notificacion: dict, mensaje_id_meta: str | None = 
                      ocurrio=ev.get("followed_at"),
                      datos={"broadcaster_id": ev.get("broadcaster_user_id")})
     if tipo == TIPO_SUB:
+        if ev.get("is_gift"):
+            # Twitch manda un channel.subscribe con is_gift=true POR CADA receptor
+            # del regalo: convertirlos daría una alerta por receptor. El agradecimiento
+            # es el del evento de regalo (channel.subscription.gift), con su cantidad.
+            return None
         return _base(ev, tipo_nucleo="sub", mensaje_id=mensaje_id_meta,
-                     datos={"tier": ev.get("tier"), "es_regalo": bool(ev.get("is_gift")),
+                     datos={"tier": ev.get("tier"), "es_regalo": False,
                             "broadcaster_id": ev.get("broadcaster_user_id")})
     if tipo == TIPO_SUB_REGALO:
         return _base(ev, tipo_nucleo="sub", mensaje_id=mensaje_id_meta,
@@ -332,11 +346,14 @@ class Helix:
         self.base_url, self.url_token = base_url.rstrip("/"), url_token
         self._candado_refresco = threading.Lock()
 
-    def _pedir(self, metodo: str, ruta: str, **kw) -> httpx.Response:
+    def _pedir(self, metodo: str, ruta: str, *, canal: bool = False, **kw) -> httpx.Response:
+        """Una llamada a Helix con el token que le toca: el del bot por defecto, el
+        del canal con `canal=True` (subs, bits y canjes lo exigen; ver la tabla)."""
         for intento in (1, 2):
             cred_usada = self.cred
+            encabezados = cred_usada.encabezados_canal() if canal else cred_usada.encabezados()
             try:
-                r = self.http.request(metodo, self.base_url + ruta, headers=cred_usada.encabezados(), **kw)
+                r = self.http.request(metodo, self.base_url + ruta, headers=encabezados, **kw)
             except httpx.HTTPError as e:
                 raise EnvioInseguro(secretos.ocultar(
                     f"sin red hacia Twitch ({type(e).__name__})", self.cred)) from None
@@ -347,7 +364,7 @@ class Helix:
                 with self._candado_refresco:
                     if self.cred is cred_usada:
                         self.cred = secretos.refrescar(self.cred, self.ruta_secretos, cliente=self.http,
-                                                       url_token=self.url_token)
+                                                       url_token=self.url_token, para_canal=canal)
                 continue
             if r.status_code == 429:
                 raise ErrorTwitch("Twitch frenó el ritmo (HTTP 429); el mensaje no se mandó")
@@ -357,8 +374,9 @@ class Helix:
             return r
         raise ErrorTwitch("Twitch rechazó el token dos veces seguidas (HTTP 401)")
 
-    def _suscribir(self, session_id: str, tipo: str, version: str, condicion: dict) -> dict:
-        r = self._pedir("POST", "/eventsub/subscriptions", json={
+    def _suscribir(self, session_id: str, tipo: str, version: str, condicion: dict,
+                   *, canal: bool = False) -> dict:
+        r = self._pedir("POST", "/eventsub/subscriptions", canal=canal, json={
             "type": tipo, "version": version, "condition": condicion,
             "transport": {"method": "websocket", "session_id": session_id}})
         return r.json()
@@ -368,33 +386,51 @@ class Helix:
                                {"broadcaster_user_id": self.cred.broadcaster_id,
                                 "user_id": self.cred.bot_id})
 
-    def suscripciones_de_la_sesion(self) -> list[tuple[str, str, dict]]:
-        """Todas las suscripciones de la sesión, con su versión y condición.
+    def suscripciones_de_la_sesion(self) -> list[tuple[str, str, dict, bool]]:
+        """Todas las suscripciones de la sesión: (tipo, versión, condición, usa_token_del_canal).
 
         La tabla verificada contra la documentación oficial de EventSub
         (2026-12-20) vive en `docs/decisiones.md` («Ingesta de Twitch:
-        eventos del #33»). `channel.follow` es versión 2 y pide
-        `moderator_user_id` (el propio canal, que es su moderador);
-        `automod.message.hold` pide también `moderator_user_id`;
-        `channel.raid` se condiciona por el canal que RECIBE la raid.
+        eventos del #33»). El token importa (review del #106):
+        `channel.subscribe`, `subscription.gift`, `subscription.message`,
+        `cheer` y los canjes exigen el token **del canal**; `channel.follow`
+        y `automod.message.hold` exigen que el usuario del token sea el
+        `moderator_user_id`, y aquí ese es el **bot** (moderador del canal),
+        no el propio canal. `channel.raid` se condiciona por el canal que
+        RECIBE la raid y no pide scope: va con el token del bot.
         """
-        canal = self.cred.broadcaster_id
+        canal, bot = self.cred.broadcaster_id, self.cred.bot_id
         return [
-            (TIPO_CHAT, "1", {"broadcaster_user_id": canal, "user_id": self.cred.bot_id}),
-            (TIPO_FOLLOW, "2", {"broadcaster_user_id": canal, "moderator_user_id": canal}),
-            (TIPO_SUB, "1", {"broadcaster_user_id": canal}),
-            (TIPO_SUB_REGALO, "1", {"broadcaster_user_id": canal}),
-            (TIPO_SUB_MENSAJE, "1", {"broadcaster_user_id": canal}),
-            (TIPO_BITS, "1", {"broadcaster_user_id": canal}),
-            (TIPO_RAID, "1", {"to_broadcaster_user_id": canal}),
-            (TIPO_CANJE, "1", {"broadcaster_user_id": canal}),
-            (TIPO_AUTOMOD, "2", {"broadcaster_user_id": canal, "moderator_user_id": canal}),
+            (TIPO_CHAT, "1", {"broadcaster_user_id": canal, "user_id": bot}, False),
+            (TIPO_FOLLOW, "2", {"broadcaster_user_id": canal, "moderator_user_id": bot}, False),
+            (TIPO_SUB, "1", {"broadcaster_user_id": canal}, True),
+            (TIPO_SUB_REGALO, "1", {"broadcaster_user_id": canal}, True),
+            (TIPO_SUB_MENSAJE, "1", {"broadcaster_user_id": canal}, True),
+            (TIPO_BITS, "1", {"broadcaster_user_id": canal}, True),
+            (TIPO_RAID, "1", {"to_broadcaster_user_id": canal}, False),
+            (TIPO_CANJE, "1", {"broadcaster_user_id": canal}, True),
+            (TIPO_AUTOMOD, "2", {"broadcaster_user_id": canal, "moderator_user_id": bot}, False),
         ]
 
-    def suscribir_todo(self, session_id: str) -> None:
-        """Crea todas las suscripciones de la sesión sobre el mismo WebSocket."""
-        for tipo, version, condicion in self.suscripciones_de_la_sesion():
-            self._suscribir(session_id, tipo, version, condicion)
+    def suscribir_todo(self, session_id: str) -> list[dict]:
+        """Crea todas las suscripciones de la sesión sobre el mismo WebSocket, UNA POR UNA.
+
+        Un tipo que falla (403, scope faltante, 409, o el OAuth del canal aún
+        sin proveer) NO tumba la sesión: se registra, se devuelve en la lista
+        de fallos para alarmarlo y se sigue con el resto, chat incluido. Sin
+        esto, un solo 403 cerraba el socket y la reconexión repetía el bucle
+        con cero mensajes de chat.
+        """
+        fallos: list[dict] = []
+        for tipo, version, condicion, usa_canal in self.suscripciones_de_la_sesion():
+            try:
+                self._suscribir(session_id, tipo, version, condicion, canal=usa_canal)
+            except Exception as e:
+                motivo = secretos.ocultar(str(e), self.cred)
+                log.error("no se pudo suscribir %s: %s (la sesión sigue viva sin ese tipo)",
+                          tipo, motivo)
+                fallos.append({"tipo": tipo, "error": motivo})
+        return fallos
 
     def mandar_chat(self, texto: str) -> dict:
         r = self._pedir("POST", "/chat/messages", json={
@@ -467,6 +503,7 @@ class SesionEventSub:
         self.helix, self.entregar, self.vistos = helix, entregar, vistos
         self.session_id: str | None = None
         self.keepalive_s: int | None = None
+        self.fallos_suscripcion: list[dict] = []
         self._suscrito = False
         self.url_reconexion: str | None = None
 
@@ -493,7 +530,10 @@ class SesionEventSub:
             if not self._suscrito:
                 if not self.session_id:
                     raise ErrorTwitch("la sesión de EventSub llegó sin id; no puedo suscribir el chat")
-                self.helix.suscribir_todo(self.session_id)
+                self.fallos_suscripcion = self.helix.suscribir_todo(self.session_id)
+                if self.fallos_suscripcion:
+                    log.error("suscripciones de EventSub con fallo (la sesión sigue): %s",
+                              ", ".join(f["tipo"] for f in self.fallos_suscripcion))
                 self._suscrito = True
             return "welcome"
         if tipo == "session_keepalive":

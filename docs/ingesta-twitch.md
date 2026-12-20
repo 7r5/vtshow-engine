@@ -57,6 +57,13 @@ contesta.
 - **Los susurros no son chat.** Este adaptador no se suscribe a
   `user.whisper.message` y descarta cualquier notificación de ese tipo: un
   DM jamás llega al aire.
+- **Una suscripción fallida no tumba la sesión.** Cada tipo se suscribe por
+  separado; un 403, un scope faltante o un 409 se registra como fallo de ese
+  tipo y los demás (chat incluido) quedan suscritos.
+- **Un regalo se agradece una vez.** `channel.subscribe` con `is_gift=true`
+  (uno por receptor) se descarta; el agradecimiento es el evento de regalo,
+  con su `cantidad`. Y un cheer o regalo anónimo llega con la identidad fija
+  «Anónimo», no con campos vacíos que revienten el Núcleo.
 
 ## Credenciales (las pone el manager)
 
@@ -69,12 +76,19 @@ Dos secretos distintos, ninguno va al chat, a un issue ni al repo:
 2. **Las credenciales de Twitch**, en `datos/secretos/twitch.yaml` (modo
    0600). La aplicación y la cuenta del bot las crea el manager en
    [dev.twitch.tv](https://dev.twitch.tv/console/apps): una aplicación con su
-   `client_id` y `client_secret`, y un OAuth de la cuenta del bot con los
-   scopes `user:read:chat`, `user:write:chat` y `channel:bot` (o
-   `moderator:manage` según el canal), más los de los eventos del #33:
-   `moderator:read:followers`, `channel:read:subscriptions`, `bits:read`,
-   `channel:read:redemptions` y `moderator:manage:automod`, del que salen
-   `access_token` y `refresh_token`.
+   `client_id` y `client_secret`, y **dos OAuth** (corrección de la review
+   del #106: un solo token no alcanza):
+
+   - El del **bot**, con `user:read:chat`, `user:write:chat` y `channel:bot`
+     (o `moderator:manage` según el canal), más `moderator:read:followers` y
+     `moderator:manage:automod`: manda el chat y, como el bot es moderador
+     del canal, es el `moderator_user_id` de follows y AutoMod.
+   - El del **canal**, con `channel:read:subscriptions`, `bits:read` y
+     `channel:read:redemptions`: Twitch exige el token del canal para
+     suscribir subs, regalos, resubs, bits y canjes. **Sin este par el
+     servicio arranca igual**: esos tipos fallan por separado, quedan
+     registrados en el log y el resto de la sesión (chat incluido) sigue
+     viva. Proveerlo es tarea del manager; el código no inventa tokens.
 
    ```yaml
    client_id: <id de la aplicación>
@@ -83,6 +97,8 @@ Dos secretos distintos, ninguno va al chat, a un issue ni al repo:
    refresh_token: <token de refresco del bot>
    broadcaster_id: <id numérico del canal>
    bot_id: <id numérico de la cuenta del bot>
+   canal_access_token: <token OAuth del canal>
+   canal_refresh_token: <token de refresco del canal>
    ```
 
 Al vencer el `access_token`, el adaptador lo refresca solo contra
