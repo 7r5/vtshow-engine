@@ -414,9 +414,9 @@ def crear_app(nucleo: Nucleo, tokens: Tokens, *, programar_cada_s: float | None 
     @app.post(P + "/ingesta/alarmas")
     def alarma_ingesta(cuerpo: AlarmaCerebroIn, p: NucleoPersonaje = Depends(eventos_)):
         """Con clave, una falla abierta no se duplica. Las claves de la ingesta son suyas: no toca las de otros."""
-        mensaje = consumo.LLAVE.sub("«key»", cuerpo.mensaje)      # una key en un mensaje jamás llega a la base
+        mensaje_limpio = consumo.LLAVE.sub("«key»", cuerpo.mensaje)   # una key en un mensaje jamás llega a la base
         clave = f"ingesta-{cuerpo.clave}" if cuerpo.clave else None
-        return {"alarma_id": p.salud.alarma("ingesta", cuerpo.severidad, mensaje, clave=clave)}
+        return {"alarma_id": p.salud.alarma("ingesta", cuerpo.severidad, mensaje_limpio, clave=clave)}
 
     @app.post(P + "/ingesta/alarmas/resolver")
     def resolver_alarma_ingesta(cuerpo: ResolverAlarmaCerebroIn, p: NucleoPersonaje = Depends(eventos_)):
