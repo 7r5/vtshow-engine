@@ -17,7 +17,7 @@ API y hitos 1–2», y por qué.
 | Frenos viejos | El preflight revoca solo los frenos puestos antes del stream y deja aviso | Evita el incidente del `stop.txt` del mediodía sin bloquear la apertura |
 | Preflight | Hoy revisa frenos viejos y que el pod sondee la fila | Ruteo de audio, escena inicial y OBS se agregan como chequeos en los hitos 2–3 |
 | Manager en canciones | Una canción pedida por el manager se presenta «para todos» | Su alias público no se usa como destinatario |
-| `reprogramar_inicio` | `modo` se registra y regresa en el resultado; quien lo ejecuta es el pod (hito 2+) | El Núcleo solo mueve el turno y la sesión |
+| `reprogramar_inicio` | El `modo` se guarda en el turno y en la sesión (con `aire_desde`) y lo ejecuta el Programador: con `al_aire_en_espera` la sesión sale al aire en la escena ESPERA a la hora que el público ya esperaba y la apertura llega a la hora nueva; con `abrir_tarde` nada sale hasta la hora nueva (#27) | El resultado del comando se pierde al terminar la llamada: sin guardarlo nadie podría actuar a la hora, y el Conductor ejecuta lo que el Programador encola (la tarea «espera» con su paso de escena) |
 | Respaldos | Servicio aparte en Compose que lee las bases con la API de respaldo de SQLite | Es la única excepción a «solo el Núcleo abre las bases», y solo lee |
 | Ranking de fans | Tabla lista, cálculo pendiente | La fórmula y los niveles viven hoy en el sistema actual; se portan con `fans.json` en el hito 5 |
 

@@ -161,10 +161,12 @@ class NucleoPersonaje:
 
     # ── sesiones ──────────────────────────────────────────────────
 
-    def abrir_sesion(self, *, turno_ref: int | None, inicio: int, fin: int) -> int:
+    def abrir_sesion(self, *, turno_ref: int | None, inicio: int, fin: int,
+                     modo_inicio: str | None = None, aire_desde: int | None = None) -> int:
         cur = self.db.ejecutar(
-            "INSERT INTO sesiones (turno_ref, estado, inicio_programado, fin_programado, creada_en) "
-            "VALUES (?, 'preflight', ?, ?, ?)", (turno_ref, inicio, fin, self.reloj.ahora()))
+            "INSERT INTO sesiones (turno_ref, estado, inicio_programado, fin_programado, creada_en, "
+            "modo_inicio, aire_desde) VALUES (?, 'preflight', ?, ?, ?, ?, ?)",
+            (turno_ref, inicio, fin, self.reloj.ahora(), modo_inicio, aire_desde))
         return cur.lastrowid
 
     def sesion(self, sesion_id: int) -> dict:
