@@ -111,8 +111,40 @@ def adaptador(p, tmp_path, falso=None, **kw):
 def test_un_mensaje_de_texto_se_convierte_en_evento_del_nucleo():
     ev = evento_desde_mensaje(mensaje("yt-1", "¡hola a todos!"))
     assert ev["red"] == "youtube" and ev["tipo"] == "chat" and ev["mensaje_id"] == "yt-1"
-    assert ev["usuario_id"] == "UC-ana" and ev["usuario"] == "Ana" and ev["texto"] == "¡hola a todos!"
+    # `usuario` es el channelId (único), no el nombre visible: el nombre va en `nombre`.
+    assert ev["usuario_id"] == "UC-ana" and ev["usuario"] == "UC-ana" and ev["nombre"] == "Ana"
+    assert ev["texto"] == "¡hola a todos!"
     assert ev["ocurrio_en"] == 1797775200000
+
+
+_CORRIDAS_MANAGER = [0]
+
+
+def verificar_el_manager_se_reconoce_por_id_de_canal(p):
+    """El manager se reconoce por su channelId; un impostor con su nombre visible, no.
+
+    Canales únicos por corrida: la verificación se corre dos veces sobre el
+    mismo Núcleo en la prueba de mutación y los ids no deben reciclarse.
+    """
+    from vtshow.ingesta.cliente import ClienteLocal
+    _CORRIDAS_MANAGER[0] += 1
+    n = _CORRIDAS_MANAGER[0]
+    jefe, impostor = f"UC-jefe-{n}", f"UC-impostor-{n}"
+    p.paquete.manager.usuarios["youtube"] = jefe
+    cliente = ClienteLocal(p)
+    cliente.evento(evento_desde_mensaje(mensaje(f"yt-jefe-{n}", "hola", nombre="Nombre Cualquiera",
+                                                canal=jefe)))
+    cliente.evento(evento_desde_mensaje(mensaje(f"yt-impostor-{n}", "hola",
+                                                nombre="Nombre Cualquiera", canal=impostor)))
+    filas = p.db.todos("SELECT i.id_plataforma AS canal, pe.rol AS rol FROM identidades i "
+                       "JOIN personas pe ON pe.id = i.persona_id WHERE i.red = 'youtube'")
+    por_canal = {f["canal"]: f["rol"] for f in filas}
+    assert por_canal[jefe] == "manager"
+    assert por_canal[impostor] != "manager"
+
+
+def test_el_manager_se_reconoce_por_id_de_canal_no_por_nombre(p):
+    verificar_el_manager_se_reconoce_por_id_de_canal(p)
 
 
 def test_un_super_chat_no_es_chat_de_texto():
@@ -305,6 +337,184 @@ def test_los_secretos_no_salen_en_errores_ni_en_repr(tmp_path):
     assert ACCESO not in texto and SECRETO not in texto
     with pytest.raises(secretos.SinCredenciales):
         secretos.cargar(tmp_path / "secretos" / "no-existe.yaml")
+
+
+# ── lo propio no se oye ───────────────────────────────────────────
+
+def _api_con_paginas(cred, ruta, paginas):
+    """Una ApiYouTube cuyo `list` devuelve las páginas dadas (y cuyo insert sale bien)."""
+    def manejar(request):
+        if request.url.path.endswith("/liveChatMessages"):
+            if request.method == "GET":
+                token = request.url.params.get("pageToken")
+                return httpx.Response(200, json=paginas[token or ""])
+            return httpx.Response(200, json={"id": "saliente-1"})
+        return httpx.Response(404, json={})
+    return ApiYouTube(cred, ruta, cliente=httpx.Client(transport=httpx.MockTransport(manejar)))
+
+
+def verificar_los_mensajes_propios_se_descartan(p, tmp_path):
+    """Lo que el adaptador insertó vuelve por `list` como del canal dueño: no se entrega.
+
+    Un mensaje del dueño con un texto que NO se envió sí pasa: no es el eco.
+    """
+    cred, ruta = credenciales(tmp_path)                    # canal_id = "UC-mentira"
+    paginas = {"": {"nextPageToken": "p2", "pollingIntervalMillis": 1000,
+                    "items": [mensaje("yt-propio", "¡Ya estamos en vivo!", canal="UC-mentira",
+                                      nombre="Pixela"),
+                              mensaje("yt-manual", "esto lo escribí a mano", canal="UC-mentira",
+                                      nombre="Pixela"),
+                              mensaje("yt-ana", "hola", canal="UC-ana")]},
+               "p2": {"pollingIntervalMillis": 1000, "items": []}}
+    ad = AdaptadorYouTube(ClienteLocal(p), _api_con_paginas(cred, ruta, paginas), CHAT,
+                          dormir=lambda s: None)
+    ad._propios.append("¡Ya estamos en vivo!")             # como queda tras un insert del adaptador
+    assert ad.paso_entrada() == 2
+    textos = [f["texto"] for f in p.db.todos("SELECT texto FROM interacciones ORDER BY id")]
+    assert "¡Ya estamos en vivo!" not in textos            # el eco propio no se entregó…
+    assert "esto lo escribí a mano" in textos              # …pero el mensaje manual del dueño sí
+    assert "hola" in textos
+
+
+def test_los_mensajes_propios_no_se_contestan_a_si_mismos(p, tmp_path):
+    verificar_los_mensajes_propios_se_descartan(p, tmp_path)
+
+
+# ── el chat que termina: borrar el id y rebuscar ──────────────────
+
+def test_al_terminar_el_chat_se_borra_el_id_y_se_rebusca_despacio(p, tmp_path):
+    cred, ruta = credenciales(tmp_path)
+    reloj_m = [1000.0]
+    busquedas = []
+
+    def manejar(request):
+        if request.url.path.endswith("/liveChatMessages") and request.method == "GET":
+            return httpx.Response(403, json={"error": {"errors": [
+                {"reason": "liveChatEnded", "message": "se acabó"}]}})
+        return httpx.Response(404, json={})
+
+    api = ApiYouTube(cred, ruta, cliente=httpx.Client(transport=httpx.MockTransport(manejar)))
+
+    def buscar():
+        busquedas.append(1)
+        return "chat-del-siguiente-stream"
+
+    ad = AdaptadorYouTube(ClienteLocal(p), api, CHAT, dormir=lambda s: None,
+                          buscar_chat=buscar, reloj_mono=lambda: reloj_m[0])
+    assert ad.paso_entrada() == 0                          # Google dijo liveChatEnded…
+    assert ad.live_chat_id is None                         # …el id muerto se borró
+    assert ad.paso_entrada() == 0 and busquedas == []      # antes de la cadencia no se rebusca
+    reloj_m[0] += 301.0                                    # cadencia lenta cumplida (5 min)
+    assert ad.paso_entrada() == 0 and len(busquedas) == 1
+    assert ad.live_chat_id == "chat-del-siguiente-stream"  # el siguiente stream se toma solo
+
+
+def test_sin_transmision_al_arrancar_no_se_sale_se_rebusca(p, tmp_path):
+    cred, ruta = credenciales(tmp_path)
+    falso = YouTubeFalso()
+    ad = AdaptadorYouTube(ClienteLocal(p), falso.api(cred, ruta), None, dormir=lambda s: None)
+    assert ad.paso_salida() is False                       # sin chat no se toma nada de la bandeja
+    assert ad.paso_entrada() == 0
+    assert ad.live_chat_id == CHAT                         # apareció la transmisión: se engancha solo
+
+
+# ── cuota: espaciar desde el 80 %, cobrar fallos y resolver ──────
+
+def verificar_el_espaciado_desde_el_80(tmp_path):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    mediodia = datetime(2026, 12, 20, 12, 0, tzinfo=ZoneInfo("America/Los_Angeles"))
+    libro = PresupuestoCuota(tmp_path / "cuota.json", tope=1000, hoy=lambda: "2026-12-20",
+                             ahora=lambda: mediodia)
+    assert libro.intervalo_lectura_ms(2000) == 2000        # antes del 80 % manda la API
+    libro.registrar(800)                                   # 80 %: quedan (1000-800-100)/5 = 20 lecturas
+    # 12 h hasta el reinicio ÷ 20 lecturas = 2160 s por lectura.
+    assert libro.intervalo_lectura_ms(2000) == 2160_000
+    assert libro.sin_lecturas() is False                   # aún quedan lecturas: no se deja de leer
+    libro.registrar(100)                                   # 90 %: la reserva ya no deja lecturas
+    assert libro.sin_lecturas() is True
+
+
+def test_desde_el_80_las_lecturas_se_espacian_hasta_el_reinicio(tmp_path):
+    verificar_el_espaciado_desde_el_80(tmp_path)
+
+
+def test_al_80_el_adaptador_sigue_leyendo_aunque_espaciado(p, tmp_path):
+    libro = PresupuestoCuota(tmp_path / "cuota.json", tope=100, hoy=lambda: "2026-12-20")
+    libro.registrar(85)
+    ad, falso = adaptador(p, tmp_path, presupuesto=libro)
+    assert ad.paso_entrada() == 2                          # leyó (yt-1, yt-2; el Super Chat no)
+    assert len(falso.listados) == 1
+    assert ad.intervalo_ms >= 1000                         # y el siguiente sondeo quedó espaciado
+
+
+def test_la_cuota_se_cobra_tambien_en_los_fallos(p, tmp_path):
+    cred, ruta = credenciales(tmp_path)
+
+    def manejar(request):
+        return httpx.Response(500, json={})
+
+    api = ApiYouTube(cred, ruta, cliente=httpx.Client(transport=httpx.MockTransport(manejar)))
+    libro = PresupuestoCuota(tmp_path / "cuota.json", tope=10_000, hoy=lambda: "2026-12-20")
+    ad = AdaptadorYouTube(ClienteLocal(p), api, CHAT, presupuesto=libro, dormir=lambda s: None)
+    with pytest.raises(secretos.ErrorTwitch):
+        ad.paso_entrada()
+    assert libro.gastado == 5                              # el list falló, pero Google lo cobró
+
+
+def test_la_cuota_del_insert_se_cobra_aunque_la_respuesta_se_pierda(p, reloj, tmp_path):
+    mid = _encolar(p, reloj)
+
+    def manejar(request):
+        if request.url.path.endswith("/liveChatMessages") and request.method == "POST":
+            raise httpx.ConnectTimeout("se perdió la respuesta", request=request)
+        return httpx.Response(404, json={})
+
+    cred, ruta = credenciales(tmp_path)
+    api = ApiYouTube(cred, ruta, cliente=httpx.Client(transport=httpx.MockTransport(manejar)))
+    libro = PresupuestoCuota(tmp_path / "cuota.json", tope=10_000, hoy=lambda: "2026-12-20")
+    ad = AdaptadorYouTube(ClienteLocal(p), api, CHAT, presupuesto=libro,
+                          enviados=RegistroEnviados(tmp_path / "enviados-yt.json"),
+                          dormir=lambda s: None)
+    assert ad.paso_salida() is True
+    assert libro.gastado == 20                             # el insert pudo salir: la cuota se gastó
+
+
+def verificar_la_alarma_se_resuelve_al_rodar_el_dia(p, tmp_path):
+    dia = ["2026-12-20"]
+    libro = PresupuestoCuota(tmp_path / "cuota.json", tope=10, hoy=lambda: dia[0])
+    ad, _ = adaptador(p, tmp_path, presupuesto=libro)
+    ad.paso_entrada()                                      # 5 unidades
+    ad.paso_entrada()                                      # 10: aviso + tope abiertos
+    assert len(p.salud.alarmas_abiertas()) == 2
+    dia[0] = "2026-12-21"                                  # medianoche del Pacífico
+    ad.paso_entrada()                                      # el día nuevo resuelve las del viejo
+    assert p.salud.alarmas_abiertas() == []
+
+
+def test_al_rodar_el_dia_la_alarma_de_cuota_se_resuelve(p, tmp_path):
+    verificar_la_alarma_se_resuelve_al_rodar_el_dia(p, tmp_path)
+
+
+def test_buscar_la_transmision_tambien_cuesta_cuota(p, tmp_path):
+    cred, ruta = credenciales(tmp_path)
+    falso = YouTubeFalso()
+    libro = PresupuestoCuota(tmp_path / "cuota.json", tope=10_000, hoy=lambda: "2026-12-20")
+    ad = AdaptadorYouTube(ClienteLocal(p), falso.api(cred, ruta), None, presupuesto=libro,
+                          dormir=lambda s: None)
+    ad.paso_entrada()                                      # rebusca: liveBroadcasts.list = 1 unidad
+    assert libro.gastado == 1
+
+
+# ── secretos: escritura atómica 0600 ──────────────────────────────
+
+def test_guardar_los_secretos_es_atomico_y_0600(tmp_path):
+    cred, ruta = credenciales(tmp_path)
+    secretos.guardar(ruta, cred)
+    secretos.guardar(ruta, cred)                           # el temporal se reutiliza sin romperse
+    assert (os.stat(ruta).st_mode & 0o777) == 0o600
+    assert not (ruta.parent / (ruta.name + ".tmp")).exists()
+    assert secretos.cargar(ruta).canal_id == "UC-mentira"
 
 
 # ── la API del Núcleo: las alarmas de la ingesta ──────────────────

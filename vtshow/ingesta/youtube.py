@@ -18,15 +18,34 @@ enviado ANTES de avisar `enviado`.
 La cuota: la API cobra por llamada (tabla oficial de Google, verificada el
 2026-12-20: `list` 5 unidades, `insert` 20, `liveBroadcasts.list` 1; el
 tope por defecto del proyecto es 10 000 unidades/día y se reinicia a
-medianoche del Pacífico). El adaptador lleva su propio libro,
+medianoche del Pacífico) y cobra también las llamadas que fallan y los
+inserts cuya respuesta se pierde: el libro se anota ANTES de llamar, una
+vez por llamada lógica. El adaptador lleva su propio libro,
 `PresupuestoCuota` — separado del libro del Cerebro, que es de dinero, no
 de unidades — guardado en disco para que un reinicio no lo olvide. Al 80 %
-del día avisa al Núcleo con una alarma; al llegar al tope avisa crítico y
-la ingesta **sigue leyendo más lento** (multiplica el intervalo de sondeo)
-en vez de caerse: el chat se lee con retraso, pero no se pierde el servicio
-ni se quema cuota que no hay. Si Google responde `quotaExceeded` aunque el
-libro local no hubiera llegado, el libro se marca agotado igual: manda el
-número de Google, no el nuestro.
+del día avisa al Núcleo con una alarma y desde ahí **espacia las lecturas**
+para que la cuota que queda dure hasta el reinicio: el intervalo pasa a
+ser max(`pollingIntervalMillis`, segundos hasta medianoche del Pacífico ÷
+lecturas que quedan), dejando fuera del cálculo una reserva (el 10 % del
+tope) para los inserts y la búsqueda de transmisión. Al llegar al tope
+avisa crítico; cuando el día rueda, las alarmas del día anterior se
+resuelven. Si Google responde `quotaExceeded` aunque el libro local no
+hubiera llegado, el libro se marca agotado igual: manda el número de
+Google, no el nuestro.
+
+La identidad: el `usuario` de un evento es el `channelId` del autor
+(`authorDetails.channelId`), que es único; el nombre visible va solo en
+`nombre`. Un nombre se lo puede poner cualquiera: reconocer al manager o
+ignorar a alguien por el nombre dejaría pasar a un impostor.
+
+El chat que termina: si Google dice `liveChatEnded`, `liveChatNotFound` u
+`offlineAt`, el id guardado ya no sirve: se borra y la transmisión activa
+se vuelve a buscar con cadencia lenta (5 min), sin salir del servicio; el
+siguiente stream se toma solo cuando aparezca.
+
+Lo propio no se oye: los mensajes que el adaptador inserta regresan por
+`list` como del canal dueño (`cred.canal_id`); si el texto coincide con
+uno enviado, se descartan en vez de entregarse como chat por contestar.
 """
 from __future__ import annotations
 
@@ -34,7 +53,8 @@ import json
 import logging
 import threading
 import time
-from datetime import datetime
+from collections import deque
+from datetime import datetime, time as hora_del_dia, timedelta
 from pathlib import Path
 from typing import Callable
 from zoneinfo import ZoneInfo
@@ -56,14 +76,20 @@ COSTO_INSERTAR = 20
 COSTO_TRANSMISIONES = 1
 TOPE_DIARIO_DEFECTO = 10_000
 FRACCION_AVISO = 0.8
+FRACCION_RESERVA = 0.10                          # del tope: para inserts y buscar transmisión, no para leer
 ZONA_CUOTA = ZoneInfo("America/Los_Angeles")     # la cuota se reinicia a medianoche del Pacífico
 INTERVALO_MINIMO_MS = 1_000                      # ni aunque Google pida menos: no quemar cuota en vacío
-FACTOR_LENTO = 4                                 # sin cuota, el sondeo se multiplica por esto…
-INTERVALO_MAXIMO_MS = 60_000                     # …y nunca pasa de un minuto
+CADENCIA_REBUSQUEDA_S = 300.0                    # sin transmisión (o tras el fin del chat): rebuscar cada 5 min
+PROPIOS_MAX = 200                                # textos enviados que se recuerdan para no oírse a sí mismo
+RAZONES_CHAT_TERMINADO = ("liveChatEnded", "liveChatNotFound", "offlineAt")
 
 
 class ErrorCuota(ErrorTwitch):
     """Google dijo que la cuota del día se acabó (`quotaExceeded`): no es un fallo del mensaje."""
+
+
+class ErrorChatTerminado(ErrorTwitch):
+    """El chat ya no existe (`liveChatEnded`/`liveChatNotFound`/`offlineAt`): hay que rebuscar la transmisión."""
 
 
 def _razones_error(respuesta: httpx.Response) -> list[str]:
@@ -95,8 +121,10 @@ def evento_desde_mensaje(item: dict) -> dict | None:
         return None
     nombre = autor.get("displayName") or ""
     detalle = snippet.get("textMessageDetails") or {}
+    # `usuario` es el channelId, no el nombre visible: el nombre no es único y
+    # cualquiera se lo puede poner (impostor del manager); el nombre va en `nombre`.
     return {"red": RED, "tipo": "chat", "mensaje_id": str(mensaje_id),
-            "usuario_id": usuario_id, "usuario": nombre, "nombre": nombre or None,
+            "usuario_id": usuario_id, "usuario": usuario_id, "nombre": nombre or None,
             "texto": snippet.get("displayMessage") or detalle.get("messageText") or "",
             "ocurrio_en": _ms_de_iso(snippet.get("publishedAt")),
             "datos": {"es_emote": False, "es_dueno": bool(autor.get("isChatOwner")),
@@ -124,10 +152,12 @@ class PresupuestoCuota:
     """
 
     def __init__(self, ruta: Path, *, tope: int = TOPE_DIARIO_DEFECTO,
-                 hoy: Callable[[], str] = _dia_cuota):
+                 hoy: Callable[[], str] = _dia_cuota,
+                 ahora: Callable[[], datetime] | None = None):
         self.ruta = Path(ruta)
         self.tope = int(tope)
         self._hoy = hoy
+        self._ahora = ahora or (lambda: datetime.now(ZONA_CUOTA))
         self._candado = threading.RLock()     # `marcar_agotado` vuelve a entrar por `registrar`
         self.dia = self._hoy()
         self.gastado = 0
@@ -158,6 +188,50 @@ class PresupuestoCuota:
         if hoy != self.dia:
             self.dia, self.gastado = hoy, 0
             self._avisado_80 = self._avisado_tope = False
+
+    def dia_actual(self) -> str:
+        return self._hoy()
+
+    def reserva(self) -> int:
+        """Lo que las lecturas no se gastan: queda para inserts y para buscar la transmisión."""
+        return int(self.tope * FRACCION_RESERVA)
+
+    def segundos_hasta_reinicio(self) -> float:
+        ahora = self._ahora().astimezone(ZONA_CUOTA)
+        medianoche = datetime.combine(ahora.date() + timedelta(days=1), hora_del_dia.min,
+                                      tzinfo=ZONA_CUOTA)
+        return max((medianoche - ahora).total_seconds(), 0.0)
+
+    def lecturas_restantes(self) -> int:
+        """Las lecturas que caben hoy sin tocar la reserva de salida."""
+        with self._candado:
+            self._rolar_dia()
+            return max((self.tope - self.gastado - self.reserva()) // COSTO_LISTAR, 0)
+
+    def sin_lecturas(self) -> bool:
+        """Desde el 80 %, si ya no quedan lecturas fuera de la reserva, no se lee: se espera al reinicio."""
+        with self._candado:
+            self._rolar_dia()
+            return (self.gastado >= self.tope * FRACCION_AVISO
+                    and self.lecturas_restantes() <= 0)
+
+    def intervalo_lectura_ms(self, intervalo_api_ms: int) -> int:
+        """El intervalo de sondeo: el de Google, pero desde el 80 % se estira para llegar al reinicio.
+
+        intervalo = max(el que pide la API, segundos hasta el reinicio ÷ lecturas
+        que quedan). Sin lecturas fuera de la reserva, el intervalo es lo que
+        falta para el reinicio: el bucle duerme y al despertar el día ya rodó.
+        """
+        base = max(int(intervalo_api_ms or 0), INTERVALO_MINIMO_MS)
+        with self._candado:
+            self._rolar_dia()
+            if self.gastado < self.tope * FRACCION_AVISO:
+                return base
+            segundos = self.segundos_hasta_reinicio()
+            quedan = self.lecturas_restantes()
+            if quedan <= 0:
+                return max(base, int(segundos * 1000))
+            return max(base, int(segundos / quedan * 1000))
 
     def permite(self, costo: int) -> bool:
         with self._candado:
@@ -200,14 +274,21 @@ class ApiYouTube:
 
     def __init__(self, cred: secretos.CredencialesYT, ruta_secretos: Path, *,
                  cliente: httpx.Client | None = None, base_url: str = URL_API,
-                 url_token: str = secretos.URL_TOKEN):
+                 url_token: str = secretos.URL_TOKEN,
+                 cobrar: Callable[[int], None] | None = None):
         self.cred = cred
         self.ruta_secretos = Path(ruta_secretos)
         self.http = cliente or httpx.Client(timeout=30.0)
         self.base_url, self.url_token = base_url.rstrip("/"), url_token
+        # Quién anota la cuota de cada llamada (el libro del adaptador). Se cobra
+        # ANTES de llamar, una vez por llamada lógica: Google cobra también los
+        # fallos y los inserts cuya respuesta se pierde.
+        self.cobrar = cobrar
         self._candado_refresco = threading.Lock()
 
-    def _pedir(self, metodo: str, ruta: str, **kw) -> httpx.Response:
+    def _pedir(self, metodo: str, ruta: str, *, costo: int = 0, **kw) -> httpx.Response:
+        if costo and self.cobrar is not None:
+            self.cobrar(costo)
         for intento in (1, 2):
             cred_usada = self.cred
             try:
@@ -225,6 +306,9 @@ class ApiYouTube:
                 continue
             if r.status_code == 403 and any(x in _razones_error(r) for x in ("quotaExceeded", "dailyLimitExceeded")):
                 raise ErrorCuota("YouTube dijo que la cuota del día se acabó (quotaExceeded)")
+            if r.status_code >= 400 and any(x in _razones_error(r) for x in RAZONES_CHAT_TERMINADO):
+                raise ErrorChatTerminado(secretos.ocultar(
+                    f"el chat en vivo terminó o ya no existe ({r.status_code} en {ruta})", self.cred))
             if r.status_code >= 400:
                 raise ErrorTwitch(secretos.ocultar(
                     f"YouTube respondió HTTP {r.status_code} en {ruta}", self.cred))
@@ -235,17 +319,17 @@ class ApiYouTube:
         params = {"liveChatId": live_chat_id, "part": "snippet,authorDetails"}
         if page_token:
             params["pageToken"] = page_token
-        return self._pedir("GET", "/liveChatMessages", params=params).json()
+        return self._pedir("GET", "/liveChatMessages", params=params, costo=COSTO_LISTAR).json()
 
     def insertar(self, live_chat_id: str, texto: str) -> dict:
-        r = self._pedir("POST", "/liveChatMessages", params={"part": "snippet"}, json={
+        r = self._pedir("POST", "/liveChatMessages", params={"part": "snippet"}, costo=COSTO_INSERTAR, json={
             "snippet": {"liveChatId": live_chat_id, "type": "textMessageEvent",
                         "textMessageDetails": {"messageText": texto}}})
         return r.json()
 
     def chat_en_vivo(self) -> str | None:
         """El `liveChatId` de la transmisión activa del canal, o None si no hay ninguna al aire."""
-        r = self._pedir("GET", "/liveBroadcasts",
+        r = self._pedir("GET", "/liveBroadcasts", costo=COSTO_TRANSMISIONES,
                         params={"part": "snippet", "broadcastStatus": "active", "broadcastType": "all"})
         items = r.json().get("items") or []
         if not items:
@@ -258,11 +342,14 @@ class ApiYouTube:
 class AdaptadorYouTube:
     """Lee el chat de YouTube hacia el Núcleo y publica lo que el Núcleo entrega, en dos bucles."""
 
-    def __init__(self, cliente: ClienteIngesta, api: ApiYouTube, live_chat_id: str, *,
+    def __init__(self, cliente: ClienteIngesta, api: ApiYouTube, live_chat_id: str | None, *,
                  dueno: str = "ingesta-youtube", vistos: RegistroVistos | None = None,
                  enviados: RegistroEnviados | None = None, presupuesto: PresupuestoCuota | None = None,
                  espera_salida_ms: int = 20_000, entrega_intentos: int = 4,
-                 entrega_espera_s: float = 0.5, dormir: Callable[[float], None] = time.sleep):
+                 entrega_espera_s: float = 0.5, dormir: Callable[[float], None] = time.sleep,
+                 buscar_chat: Callable[[], str | None] | None = None,
+                 cadencia_rebusqueda_s: float = CADENCIA_REBUSQUEDA_S,
+                 reloj_mono: Callable[[], float] = time.monotonic):
         self.cliente, self.api, self.live_chat_id = cliente, api, live_chat_id
         self.dueno = dueno
         self.vistos = vistos or RegistroVistos()
@@ -273,13 +360,44 @@ class AdaptadorYouTube:
         self.parar = threading.Event()
         self._page_token: str | None = None
         self.intervalo_ms = INTERVALO_MINIMO_MS
+        # Sin transmisión al arrancar (o cuando el chat termina) no se sale: se
+        # rebusca con cadencia lenta hasta que aparezca la siguiente.
+        self.buscar_chat = buscar_chat or api.chat_en_vivo
+        self.cadencia_rebusqueda_s = cadencia_rebusqueda_s
+        self._reloj_mono = reloj_mono
+        self._proxima_busqueda = 0.0
+        self._propios: deque[str] = deque(maxlen=PROPIOS_MAX)
+        self._dia_cuota_visto = presupuesto.dia if presupuesto is not None else None
+        if presupuesto is not None:
+            api.cobrar = self._anotar_cuota     # la API cobra cada llamada al libro, falle o no
 
     # cuota ────────────────────────────────────────────────────────
 
     def _anotar_cuota(self, costo: int) -> None:
         if self.presupuesto is None:
             return
+        self._revisar_cambio_de_dia()
         self._avisar(self.presupuesto.registrar(costo))
+
+    def _revisar_cambio_de_dia(self) -> None:
+        """Al rodar el día de cuota, las alarmas del día anterior se resuelven: ya no aplican."""
+        if self.presupuesto is None:
+            return
+        hoy = self.presupuesto.dia_actual()
+        if self._dia_cuota_visto is None:
+            self._dia_cuota_visto = hoy
+            return
+        if hoy == self._dia_cuota_visto:
+            return
+        viejo, self._dia_cuota_visto = self._dia_cuota_visto, hoy
+        resolver = getattr(self.cliente, "resolver_alarma", None)
+        if resolver is None:
+            return
+        for clave in (f"youtube-cuota-aviso-{viejo}", f"youtube-cuota-tope-{viejo}"):
+            try:
+                resolver(clave)
+            except Exception:
+                log.warning("no pude resolver la alarma de cuota de %s; sigo", viejo, exc_info=True)
 
     def _avisar(self, avisos: list[str]) -> None:
         if not avisos or self.presupuesto is None:
@@ -289,13 +407,14 @@ class AdaptadorYouTube:
             dia = self.presupuesto.dia
             if aviso == "aviso":
                 texto = (f"la ingesta de YouTube lleva {self.presupuesto.gastado} de "
-                         f"{self.presupuesto.tope} unidades de cuota del día ({dia}); al llegar "
-                         "al tope seguirá leyendo más lento hasta medianoche del Pacífico")
+                         f"{self.presupuesto.tope} unidades de cuota del día ({dia}); desde aquí "
+                         "las lecturas se espacian para que la cuota dure hasta medianoche del "
+                         "Pacífico, con reserva para publicar")
                 severidad, clave = "aviso", f"youtube-cuota-aviso-{dia}"
             else:
                 texto = (f"la ingesta de YouTube llegó al tope de cuota del día ({dia}): "
-                         f"{self.presupuesto.tope} unidades; sigue leyendo más lento, sin caerse, "
-                         "hasta que la cuota se reinicie a medianoche del Pacífico")
+                         f"{self.presupuesto.tope} unidades; las lecturas se espacian hasta "
+                         "que la cuota se reinicie a medianoche del Pacífico")
                 severidad, clave = "critica", f"youtube-cuota-tope-{dia}"
             log.warning("%s", texto)
             if alarma is not None:
@@ -331,27 +450,89 @@ class AdaptadorYouTube:
                 self.dormir(espera)
                 espera *= 2
 
+    def _es_propio(self, evento: dict) -> bool:
+        """¿Es un mensaje que este adaptador insertó? Vuelve por `list` como del canal dueño.
+
+        Solo se descarta si el autor es `cred.canal_id` Y el texto coincide con
+        uno enviado: un mensaje manual del dueño con otro texto sí es chat.
+        Al descartarlo se consume una copia registrada (si el dueño repite el
+        mismo texto a mano después, ese sí pasa).
+        """
+        canal = getattr(self.api.cred, "canal_id", "")
+        if not canal or evento.get("usuario_id") != canal:
+            return False
+        texto = evento.get("texto") or ""
+        if texto not in self._propios:
+            return False
+        self._propios.remove(texto)
+        return True
+
+    def _chat_terminado(self) -> None:
+        log.warning("el chat en vivo de YouTube terminó o ya no existe; rebusco la "
+                    "transmisión activa cada %.0f s", self.cadencia_rebusqueda_s)
+        self.live_chat_id = None
+        self._page_token = None
+        self._proxima_busqueda = self._reloj_mono() + self.cadencia_rebusqueda_s
+        self.intervalo_ms = int(self.cadencia_rebusqueda_s * 1000)
+
+    def _rebuscar_chat(self) -> int:
+        """Sin chat conocido: busca la transmisión activa con cadencia lenta, sin salir."""
+        ahora_m = self._reloj_mono()
+        if ahora_m < self._proxima_busqueda:
+            self.intervalo_ms = max(int((self._proxima_busqueda - ahora_m) * 1000),
+                                    INTERVALO_MINIMO_MS)
+            return 0
+        self._proxima_busqueda = ahora_m + self.cadencia_rebusqueda_s
+        self.intervalo_ms = int(self.cadencia_rebusqueda_s * 1000)
+        try:
+            nuevo = self.buscar_chat()
+        except ErrorChatTerminado:
+            return 0
+        except ErrorCuota:
+            self._cuota_agotada_por_google()
+            return 0
+        except ErrorTwitch:
+            log.warning("no pude buscar la transmisión activa de YouTube; reintento en %.0f s",
+                        self.cadencia_rebusqueda_s, exc_info=True)
+            return 0
+        if nuevo:
+            log.info("transmisión activa de YouTube encontrada: chat nuevo en marcha")
+            self.live_chat_id = nuevo
+            self._page_token = None
+            self.intervalo_ms = INTERVALO_MINIMO_MS
+        return 0
+
     def paso_entrada(self) -> int:
         """Una página de `liveChatMessages.list`. Regresa cuántos eventos nuevos entregó.
 
-        Sin cuota, no llama: deja el intervalo en modo lento y regresa 0. El
-        bucle duerme ese intervalo y vuelve a mirar; cuando el día de cuota
-        rueda (medianoche del Pacífico), el libro se reinicia solo.
+        Desde el 80 % de la cuota el intervalo se estira (ver
+        `PresupuestoCuota.intervalo_lectura_ms`) para que las lecturas duren
+        hasta el reinicio sin comerse la reserva de salida; solo cuando ya no
+        quedan lecturas fuera de la reserva se espera al reinicio. Sin chat
+        conocido (arranque sin transmisión o chat terminado) se rebusca la
+        transmisión activa con cadencia lenta en vez de salir.
         """
-        if self.presupuesto is not None and not self.presupuesto.permite(COSTO_LISTAR):
-            self.intervalo_ms = min(max(self.intervalo_ms, INTERVALO_MINIMO_MS) * FACTOR_LENTO,
-                                    INTERVALO_MAXIMO_MS)
+        self._revisar_cambio_de_dia()
+        if self.live_chat_id is None:
+            return self._rebuscar_chat()
+        if self.presupuesto is not None and self.presupuesto.sin_lecturas():
+            self.intervalo_ms = self.presupuesto.intervalo_lectura_ms(self.intervalo_ms)
             return 0
         try:
             pagina = self.api.listar(self.live_chat_id, self._page_token)
+        except ErrorChatTerminado:
+            self._chat_terminado()
+            return 0
         except ErrorCuota:
             self._cuota_agotada_por_google()
-            self.intervalo_ms = INTERVALO_MAXIMO_MS
+            self.intervalo_ms = (self.presupuesto.intervalo_lectura_ms(self.intervalo_ms)
+                                 if self.presupuesto is not None else INTERVALO_MINIMO_MS)
             return 0
-        self._anotar_cuota(COSTO_LISTAR)
         self._page_token = pagina.get("nextPageToken") or self._page_token
         intervalo = pagina.get("pollingIntervalMillis") or INTERVALO_MINIMO_MS
-        self.intervalo_ms = max(int(intervalo), INTERVALO_MINIMO_MS)
+        self.intervalo_ms = (self.presupuesto.intervalo_lectura_ms(intervalo)
+                             if self.presupuesto is not None
+                             else max(int(intervalo), INTERVALO_MINIMO_MS))
         entregados = 0
         for item in pagina.get("items") or []:
             evento = evento_desde_mensaje(item)
@@ -359,6 +540,10 @@ class AdaptadorYouTube:
                 continue
             if not self.vistos.registrar(evento["mensaje_id"]):
                 log.debug("mensaje reentregado por YouTube (%s): no se duplica", evento["mensaje_id"])
+                continue
+            if self._es_propio(evento):
+                log.debug("mensaje propio (%s) devuelto por YouTube: no se contesta a sí mismo",
+                          evento["mensaje_id"])
                 continue
             try:
                 self._entregar(evento)
@@ -381,6 +566,9 @@ class AdaptadorYouTube:
 
     def paso_salida(self) -> bool:
         """Toma un mensaje del Núcleo (long-poll), lo publica a lo más una vez y avisa. True si tomó uno."""
+        self._revisar_cambio_de_dia()
+        if self.live_chat_id is None:
+            return False        # sin chat no se toma nada: el mensaje espera en la bandeja del Núcleo
         mensaje = self.cliente.chat_tomar(self.dueno, RED, self.espera_salida_ms)
         if not mensaje:
             return False
@@ -399,6 +587,7 @@ class AdaptadorYouTube:
             return True
         if self.enviados is not None:
             self.enviados.marcar_en_vuelo(mid)              # ANTES de Google: si la respuesta se pierde, consta
+        self._propios.append(mensaje["texto"])              # si vuelve por `list`, es él mismo: no contestarse
         try:
             self.api.insertar(self.live_chat_id, mensaje["texto"])
         except ErrorIrreparable:
@@ -410,6 +599,13 @@ class AdaptadorYouTube:
             self.cliente.chat_fallido(mid, self.dueno,
                                       "YouTube dijo que la cuota del día se acabó: el mensaje no se mandó")
             return True
+        except ErrorChatTerminado:
+            self._chat_terminado()                          # el chat murió: la entrada lo rebuscará lento
+            if self.enviados is not None:
+                self.enviados.olvidar_en_vuelo(mid)         # Google lo rechazó con respuesta: no salió
+            self.cliente.chat_fallido(mid, self.dueno,
+                                      "el chat en vivo de YouTube terminó: el mensaje no se mandó")
+            return True
         except EnvioInseguro as e:
             # Sin respuesta: pudo salir. Queda en vuelo y el siguiente tomar lo avisa enviado.
             self.cliente.chat_fallido(mid, self.dueno, secretos.ocultar(str(e), self.api.cred))
@@ -419,7 +615,6 @@ class AdaptadorYouTube:
                 self.enviados.olvidar_en_vuelo(mid)         # Google lo rechazó con respuesta: no salió
             self.cliente.chat_fallido(mid, self.dueno, secretos.ocultar(str(e), self.api.cred))
             return True
-        self._anotar_cuota(COSTO_INSERTAR)
         if self.enviados is not None:
             self.enviados.marcar(mid)                       # ANTES de avisar: si caemos aquí, no se republica
         self.cliente.chat_enviado(mid, self.dueno)
