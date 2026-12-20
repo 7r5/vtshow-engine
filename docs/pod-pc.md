@@ -172,6 +172,42 @@ AAC); y la letra del karaoke con la tipografía de verdad del personaje (`fuente
 está probado en Chromium con una fuente generada por la prueba; falta verla dentro del pod con el arte real). Tampoco está nada que mande órdenes al show
 desde fuera: las canciones ya entran al pod por su carpeta, pero quien las manda a cantar es el Conductor (ver la sección siguiente).
 
+## Salida a Twitch (issue #96)
+
+Por defecto el pod solo transmite al MediaMTX local. Con `VTSHOW_POD_TWITCH=1` la salida va a Twitch,
+pero **FFmpeg nunca ve la clave de transmisión**: transmite a un relé local del propio pod
+(`vtshow.pod.twitch`, la pieza `rele-twitch` del supervisor, antes de FFmpeg) y el relé hace el resto.
+
+```text
+VTSHOW_POD_TWITCH=1
+VTSHOW_POD_TWITCH_DESTINO=rtmps://live.twitch.tv:443/app        (sin la clave)
+VTSHOW_POD_TWITCH_CLAVE_ARCHIVO=/run/secrets/clave_twitch       (solo la ruta: el secreto montado)
+VTSHOW_POD_TWITCH_PERSONAJE=<slug>                              (vacío: el del Conductor)
+VTSHOW_POD_TWITCH_RELE_PUERTO=1936
+VTSHOW_POD_TWITCH_TOKEN_ARCHIVO=/run/secrets/token_conductor    (vacío: el del Conductor)
+VTSHOW_API_URL=http://<nucleo-en-la-red-privada>:<puerto>
+```
+
+- **El marcador.** FFmpeg transmite a `rtmp://127.0.0.1:<puerto>/app/PON-AQUI-LA-CLAVE`. El relé
+  sustituye el marcador por la clave una sola vez, en la ventana inicial del flujo, reteniendo solo
+  la cola que de verdad puede ser el principio del marcador — y soltándola si no llega nada nuevo en
+  0,5 s, para no trabar el handshake RTMP, que es pregunta-respuesta. En el sentido contrario
+  (Twitch→FFmpeg) sustituye clave→marcador, para que ni un error de Twitch deje la clave en
+  `ffmpeg.log`. La clave se lee **una sola vez**, de su archivo, al arrancar el relé: no va en
+  argumentos (`ps`), ni en el entorno, ni en registros ni errores.
+- **El socket no hereda timeout.** Conectar tiene su timeout (15 s), pero la sesión ya abierta queda
+  sin timeout de lectura y con keepalive TCP: un Twitch callado no corta la transmisión.
+- **La autorización manda.** El relé pregunta a la API del Núcleo
+  (`GET /v1/personajes/<slug>/autonomia`, con el token de su archivo) si hay una autorización de
+  autonomía vigente **para ese personaje** — la que escriben `autorizar_autonomia` /
+  `revocar_autonomia`. Sin ella el relé ni arranca; durante la transmisión un hilo vigilante la
+  vuelve a preguntar cada 30 s y, si se revoca o vence, corta las conexiones y registra el motivo.
+  Ante cualquier fallo de la consulta responde «no vigente»: sin autorización demostrada, no se sale.
+- **Arranque limpio.** Puerto local ocupado, puerto del destino fuera de 1–65535 o clave ilegible son
+  un «no arrancó» del pod (código 2), nunca un traceback.
+
+La prueba real contra Twitch no va aquí: va en el ensayo (#50) y el primer stream (#52).
+
 ## El Conductor dentro del pod (issue 26)
 
 El pod transmite el show, pero quien lo **conduce** — toma la fila, dice las líneas, cambia de escena y canta —
