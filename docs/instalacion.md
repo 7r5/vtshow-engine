@@ -74,7 +74,7 @@ Todos los secretos de datos viven en `datos/secretos/`, con permisos 0600 (la ca
 | Token del Cerebro | `despliegue/.env`, como `VTSHOW_TOKEN_CEREBRO` | se copia del `token nuevo`, una sola vez |
 | Token de la ingesta | `despliegue/.env`, como `VTSHOW_TOKEN_INGESTA` | igual |
 | Token del túnel propio | `despliegue/.env`, como `CLOUDFLARE_TUNNEL_TOKEN` | solo si se usa el perfil `tunel` (paso 8) |
-| Token de la cocina | la variable `VTSHOW_TOKEN_COCINA` de la PC | `setx` en la PC; **nunca en un archivo** |
+| Token de la cocina | la variable `VTSHOW_TOKEN_COCINA` de la PC | `setx` en la PC; vive en el entorno de la PC, **nunca en el repo ni en un .yaml** (ojo: `setx` lo escribe en el registro de Windows y el comando queda en el historial de PowerShell; borra ese historial tras repartirlo) |
 | Token del Conductor | un archivo suelto en la PC, montado en el pod como secreto | se copia del `token nuevo` (paso 12) |
 | Token de Muse | el gestor de secretos del manager | con él se registra el conector (paso 8) |
 
@@ -99,8 +99,8 @@ pip install -e ".[dev]"         # en la PC de la cocina: pip install -e ".[pc]"
 vtshow setup --arreglar         # crea datos/ y datos/secretos/ (pide confirmación)
 ```
 
-La carpeta de datos es `./datos` junto al clon; se mueve con `--datos <ruta>` o la variable
-`VTSHOW_DATOS`. En el NAS la fija `VTSHOW_DATOS_HOST` de `despliegue/.env` y en la PC de la
+La carpeta de datos es `./datos`, relativa a la carpeta desde donde se corre el comando (no
+necesariamente junto al clon); se mueve con `--datos <ruta>` o la variable `VTSHOW_DATOS`. En el NAS la fija `VTSHOW_DATOS_HOST` de `despliegue/.env` y en la PC de la
 cocina cada quien usa la suya: no se comparte por red.
 
 **Comprobar:** `vtshow --help` responde, y `vtshow setup` marca ✗ solo en lo que aún no existe
@@ -150,7 +150,9 @@ vtshow token nuevo --cliente ingesta --personaje <slug>     # la ingesta de Twit
 
 Cada valor se guarda donde dice la tabla del paso 2, en el momento: el de la cocina va a la PC
 como variable, los de cerebro e ingesta a `despliegue/.env`, el del Conductor a su archivo, el
-de muse al gestor de secretos.
+de muse al gestor de secretos. Esto es la prueba en local: en el NAS los tokens se crean dentro
+del contenedor (paso 7), para que sus huellas queden en el `tokens.yaml` de los datos del NAS
+y no en un `./datos` local que el Núcleo del NAS nunca lee.
 
 La voz real necesita dos cosas, y ffmpeg instalado en la máquina que corre el Núcleo (la imagen
 de Docker ya lo trae): la key en `datos/secretos/elevenlabs.yaml`…
@@ -160,7 +162,8 @@ api_key: <la key de ElevenLabs>
 ```
 
 …y el id de la voz en `datos/secretos/<slug>.yaml`, bajo la clave que nombra `voz.secreto_voz_id`
-de `personaje.yaml` (por defecto `elevenlabs_voz_id`):
+de `personaje.yaml` (la plantilla trae `elevenlabs_voz_id` como valor de esa clave; no es un
+valor por defecto del motor: si el paquete del personaje nombra otra clave, manda esa):
 
 ```yaml
 elevenlabs_voz_id: <el id de la voz>
@@ -188,6 +191,19 @@ El token del cliente `cerebro` (paso 5) va en `despliegue/.env` como `VTSHOW_TOK
 junto con `VTSHOW_PERSONAJE=<slug>`. Cuál de los dos LLM trabaja lo dice `perfil:` en
 `personajes/<slug>/cerebro.yaml`, no el compose.
 
+**Arrancarlo (en el NAS, tras el paso 7):** el Cerebro no arranca con el `up` normal; es un
+servicio más detrás de un perfil, y cada perfil monta **solo** la llave de su proveedor:
+
+```bash
+docker compose -f despliegue/compose.yaml --env-file despliegue/.env --profile cerebro up -d       # perfil: gpt (OpenAI)
+docker compose -f despliegue/compose.yaml --env-file despliegue/.env --profile cerebro-meta up -d  # perfil: ember (Meta)
+```
+
+El perfil que levantes tiene que coincidir con `perfil:` de `personajes/<slug>/cerebro.yaml`
+(`gpt` → `--profile cerebro`, `ember` → `--profile cerebro-meta`): si arrancas el que no
+coincide, el servicio sale con un mensaje que dice qué llave falta y no llama a nadie. Arranca
+solo uno de los dos.
+
 **Comprobar:** `vtshow setup` dice la key «con la forma de OpenAI (`sk-...`)» o «de Meta
 (`LLM_...`)», y `vtshow cerebro probar --personaje <slug>` hace una llamada de verdad (cuesta
 centavos) y deja su fila en el libro del gasto. Sin key el Cerebro no arranca y el show sigue
@@ -198,21 +214,52 @@ con las frases de respaldo: nada más de la instalación depende de este paso.
 El detalle completo (puertos, salud de cada servicio, rotación de tokens, respaldos y cómo
 restaurar) está en [`despliegue-nas.md`](despliegue-nas.md); el resumen:
 
+El paso 1 no instala vtshow en el host del NAS: ahí el motor solo existe dentro de la imagen
+de Docker. Por eso el alta, los tokens, la llave del Cerebro y `setup` **no** se corren en el
+host ni se copian desde una instalación local: se corren dentro del contenedor, con
+`docker compose -f despliegue/compose.yaml exec nucleo vtshow …` (o `run --rm -it nucleo
+vtshow …` para lo interactivo, como `cerebro llave`). Así las huellas de los tokens quedan en
+el `tokens.yaml` que el Núcleo del NAS sí lee — el de `$VTSHOW_DATOS_HOST/secretos/` — y no en
+un `./datos` local: copiar solo los valores de los tokens a `.env` no basta, porque sin sus
+huellas en ese `tokens.yaml` todos los clientes dan 401.
+
 1. Datasets nuevos y propios: `<pool>/vtshow-v2/datos` y `<pool>/vtshow-v2/respaldos`.
 2. Clona este repo en el NAS y el del personaje junto a él.
-3. `cp despliegue/.env.ejemplo despliegue/.env` y rellena: `VTSHOW_DATOS_HOST`,
-   `VTSHOW_RESPALDOS_HOST`, `VTSHOW_PERSONAJES_HOST` (la carpeta `personajes/` del repo del
-   personaje) y los tokens de los pasos 5 y 6 si ya los tienes — si no, créalos dentro del
-   contenedor tras levantar (el mismo paso 4 y 5 con
-   `docker compose -f despliegue/compose.yaml exec nucleo vtshow …`).
+3. `cp despliegue/.env.ejemplo despliegue/.env` y rellena las rutas: `VTSHOW_DATOS_HOST`,
+   `VTSHOW_RESPALDOS_HOST` y `VTSHOW_PERSONAJES_HOST` (la carpeta `personajes/` del repo del
+   personaje). Los tokens van después, en el punto 6.
 4. Antes de levantar: `ss -ltn | grep -E ':(8770|8781)\b'` debe salir vacío.
 5. Levanta: `docker compose -f despliegue/compose.yaml --env-file despliegue/.env up -d --build`
    (sin perfiles: quedan `nucleo`, `mcp` y `respaldo`).
+6. Dentro del contenedor, los pasos 4 a 6 contra los datos del NAS:
+
+   ```bash
+   docker compose -f despliegue/compose.yaml exec nucleo vtshow setup --arreglar
+   docker compose -f despliegue/compose.yaml exec nucleo vtshow personaje alta <slug>
+   docker compose -f despliegue/compose.yaml exec nucleo vtshow token nuevo --cliente muse --personaje <slug>
+   docker compose -f despliegue/compose.yaml exec nucleo vtshow token nuevo --cliente cocina --personaje <slug>
+   docker compose -f despliegue/compose.yaml exec nucleo vtshow token nuevo --cliente cerebro --personaje <slug>   # solo si habrá Cerebro
+   docker compose -f despliegue/compose.yaml exec nucleo vtshow token nuevo --cliente conductor --personaje <slug>
+   docker compose -f despliegue/compose.yaml exec nucleo vtshow token nuevo --cliente ingesta --personaje <slug>
+   docker compose -f despliegue/compose.yaml run --rm -it nucleo vtshow cerebro llave   # solo si habrá Cerebro; --proveedor meta si es Meta
+   ```
+
+   Cada valor que se muestra se reparte en el momento, como dice el paso 5 (cocina a la PC,
+   cerebro e ingesta a `despliegue/.env` como `VTSHOW_TOKEN_CEREBRO` / `VTSHOW_TOKEN_INGESTA`,
+   junto con `VTSHOW_PERSONAJE=<slug>`; Conductor a su archivo en la PC; muse al gestor de
+   secretos). Los YAML de la voz del paso 5 (`elevenlabs.yaml` y `<slug>.yaml`) y el de Twitch
+   del paso 9 (`twitch.yaml`) se escriben directamente en `$VTSHOW_DATOS_HOST/secretos/`, que
+   es la carpeta `datos/secretos/` que el contenedor ve montada.
+7. **Reinicia el Núcleo tras crear los tokens:** el Núcleo lee `tokens.yaml` al arrancar, y un
+   token creado con el Núcleo ya arriba da 401 hasta reiniciarlo:
+   `docker compose -f despliegue/compose.yaml restart nucleo`. Si repartiste tokens a
+   `despliegue/.env`, recrea después los servicios que los leen (el Cerebro del paso 6 y la
+   ingesta del paso 9) con su `up -d`.
 
 **Comprobar:** `docker compose ps` muestra los tres servicios en `healthy`;
-`curl http://127.0.0.1:8781/salud` responde `{"ok": true…}`; y `vtshow setup` (que por defecto
-lee `despliegue/.env`) no marca ningún ✗. El servicio `respaldo` ya está copiando las bases
-cada hora desde este momento.
+`curl http://127.0.0.1:8781/salud` responde `{"ok": true…}`; y
+`docker compose -f despliegue/compose.yaml exec nucleo vtshow setup` no marca ningún ✗. El
+servicio `respaldo` ya está copiando las bases cada hora desde este momento.
 
 ## Paso 8. Publicar el MCP y conectar a Muse
 
@@ -226,23 +273,33 @@ la red del host; la IP del NAS si llega por ella): el detalle está en
 
 **Comprobar:** `curl -i https://<host del túnel>/mcp` sin token responde **401** (no 404 ni
 502). Después registra el conector en Muse con `https://<host del túnel>/mcp` y el token de
-`muse` del paso 5: la primera llamada (`ver_fila` o `GET /v1/yo` contra la API) dice cliente
-`muse`, sus alcances y su personaje.
+`muse` del paso 5: la comprobación de identidad es `GET /v1/yo` contra la API, que es la que
+dice cliente `muse`, sus alcances y su personaje; `ver_fila` sirve solo para ver que el
+conector responde, porque no muestra cliente, alcances ni personaje.
 
 ## Paso 9. La ingesta de Twitch
 
 Con la aplicación y la cuenta del bot del paso 0, el manager escribe
-`datos/secretos/twitch.yaml` (0600) con el `client_id` y el `client_secret` de la aplicación,
+`$VTSHOW_DATOS_HOST/secretos/twitch.yaml` (0600) con el `client_id` y el `client_secret` de la aplicación,
 el `access_token` y el `refresh_token` del OAuth del bot (scopes `user:read:chat`,
 `user:write:chat` y `channel:bot`) y los ids numéricos del canal y del bot; el formato exacto y
 cómo se refresca el token solo están en [`ingesta-twitch.md`](ingesta-twitch.md). El token del
-cliente `ingesta` (paso 5) va en `despliegue/.env` como `VTSHOW_TOKEN_INGESTA`.
+cliente `ingesta` (paso 5) va en `despliegue/.env` como `VTSHOW_TOKEN_INGESTA`, junto con
+`VTSHOW_PERSONAJE=<slug>`: el comando del servicio en el compose es
+`--personaje "${VTSHOW_PERSONAJE:-}"`, así que sin esa variable la ingesta arranca con el
+personaje vacío (no basta con haberla puesto solo para el Cerebro del paso 6).
 
 En el NAS es el servicio `ingesta-twitch`, en su propio perfil. Antes del primer arranque hay
-que crear su subdirectorio de datos en el host con el dueño de la imagen (uid 1000): su bind
-lleva `create_host_path: false` y, si la carpeta no existe, el servicio no arranca en vez de
-que Docker la cree como root (el porqué, en el mismo documento). Se levanta con
-`docker compose -f despliegue/compose.yaml --profile ingesta up -d`.
+que crear su subdirectorio de datos, la carpeta `ingesta`, en el host con el dueño de la
+imagen (uid 1000), donde `<datos>` es el valor de `VTSHOW_DATOS_HOST`:
+
+```bash
+mkdir -p <datos>/ingesta && chown 1000:1000 <datos>/ingesta
+```
+
+Su bind lleva `create_host_path: false` y, si la carpeta no existe, el servicio no arranca en
+vez de que Docker la cree como root (el porqué, en el mismo documento). Se levanta con
+`docker compose -f despliegue/compose.yaml --env-file despliegue/.env --profile ingesta up -d`.
 
 **Comprobar:** el servicio queda arriba, el Núcleo registra su latido de ingesta y un mensaje
 escrito en el chat del canal llega a la fila (se ve con `ver_fila` desde Muse). Si el chat se
@@ -257,7 +314,7 @@ la PC (no la reemplaza). El detalle completo está en [`cocina-pc.md`](cocina-pc
 ```powershell
 git clone https://github.com/7r5/vtshow-engine ; cd vtshow-engine
 pip install -e ".[pc]"
-setx VTSHOW_TOKEN_COCINA "vts_…"            # el token del paso 5; abre una terminal nueva
+setx VTSHOW_TOKEN_COCINA "vts_…"            # el token del paso 5; abre una terminal nueva (queda en el entorno de la PC, nunca en el repo ni en un .yaml; `setx` lo escribe en el registro y el comando queda en el historial de PowerShell: bórralo después)
 copy despliegue\cocina-pc.ejemplo.yaml <carpeta de la cocina>\vtshow\cocina-pc.yaml   # y ajusta las rutas
 ```
 
@@ -306,7 +363,7 @@ desfase de audio y medición en [`pod-pc.md`](pod-pc.md); el resumen:
 2. En `despliegue/pod/.env`: `VTSHOW_POD_HILOS_MAQUINA=<tus hilos lógicos>` si tu CPU no tiene
    16. Para el show de un personaje, además: `VTSHOW_PERSONAJE=<slug>`,
    `VTSHOW_PERSONAJES_HOST`, `VTSHOW_ARTE_HOST` (la `datos/arte` del paso 11) y
-   `VTSHOW_CANCIONES_HOST` (la carpeta de canciones del personaje); las dos rutas tienen que
+   `VTSHOW_CANCIONES_HOST` (la carpeta de canciones del personaje); las rutas tienen que
    existir, o Docker no arranca el pod.
 3. Levanta el pod de prueba:
    `docker compose -f despliegue/pod/compose.yaml up -d --build`. Para el show, suma el segundo
@@ -314,9 +371,13 @@ desfase de audio y medición en [`pod-pc.md`](pod-pc.md); el resumen:
    `docker compose -f despliegue/pod/compose.yaml -f despliegue/pod/compose.escenas.yaml up -d --build`.
 4. Para que el pod además **conduzca** el show (tome la fila y cante), suma
    `VTSHOW_POD_CONDUCTOR=1` y `VTSHOW_API_URL=http://<el NAS en la red privada>:8770` al mismo
-   `.env`, y monta el token del cliente `conductor` (paso 5) como un archivo secreto del pod
-   (`compose.token.yaml` propio, fuera del repo: el ejemplo está en el documento del pod). El
-   token nunca va en una variable ni en la imagen.
+   `.env`, y monta el token del cliente `conductor` (paso 5) como un archivo secreto del pod:
+   en el mismo `.env` pon `VTSHOW_CONDUCTOR_TOKEN_HOST=<ruta del archivo con el token>` (esa
+   variable solo lleva la ruta; el token nunca va en una variable ni en la imagen) y crea tu
+   `despliegue/pod/compose.token.yaml` propio, fuera del repo (el ejemplo está en el documento
+   del pod). Desde ahí, **cada** comando del pod lleva los tres `-f`:
+
+   `docker compose -f despliegue/pod/compose.yaml -f despliegue/pod/compose.escenas.yaml -f despliegue/pod/compose.token.yaml up -d --build`
 5. Calibra el desfase de audio (5 min, una vez por PC) como dice el documento, y deja el número
    en `VTSHOW_POD_AUDIO_RETARDO_MS`.
 
