@@ -214,13 +214,51 @@ sincronía). Todo se probó con un modelo sintético de 40 estados (`pruebas/mod
 
 ### Pendiente de calibrar (con el modelo real y a oído)
 
-1. **Ajuste fino de la boca (`boca_adelanto_ms`, 0):** con la envolvente de la cocina ya no hay un −0.63 s que acertar; queda solo el retardo del códec y de la salida, que se calibra escuchando. El 630 ms (`guia_adelanto_ms`) solo vale para canciones sin envolvente: ahí el motor lee la guía en `cursor + 630` y, si «la guía va 630 ms antes» quiere decir lo contrario, es un signo en `avatar.js`.
-2. **Amplitud del balanceo:** hoy es el pico a cada lado (± `amplitud_px`); si en el canto en vivo era pico a pico, se divide a la mitad en `canto.yaml`.
+1. **Ajuste fino de la boca (`boca_adelanto_ms`, 0):** con la envolvente de la cocina ya no hay un −0.63 s que acertar; queda solo el retardo del códec y de la salida, que se calibra escuchando. El 630 ms (`guia_adelanto_ms`) solo vale para canciones sin envolvente: ahí el motor lee la guía en `cursor + 630`. (El signo quedó confirmado el 2026-12-20 contra el sistema en vivo: no se invierte; ver «Confirmado con el modelo real».)
+2. **Amplitud del balanceo:** hoy es el pico a cada lado (± `amplitud_px`); si en el canto en vivo era pico a pico, se divide a la mitad en `canto.yaml`. (Confirmado el 2026-12-20: en vivo también era «px a cada lado»; no se divide nada. Ver «Confirmado con el modelo real».)
 3. **«Wobble» del Remix:** la fórmula (seno por eje, Hz) es nuestra lectura; hay que compararla con el modelo real, y qué hacen los tipos que no sean Wobble.
 4. **Umbrales de la boca:** el absoluto (0.08) salió del canto en vivo sobre otra normalización de la señal, y el de la envolvente (0.12 / 0.04 de la voz más fuerte) es una primera estimación: probar con una canción real.
 5. **Sincronía de imagen y sonido:** `sincronia.ajuste_ms` (0 por defecto) compensa la latencia del pod; se mide en el hito 2 con el video real.
-6. **Memoria con las 133 capas reales:** el presupuesto de 256 MB es una suposición; medir el consumo del Chromium del pod.
-7. **`/audio` y la cocina:** el avatar lee el audio de `datos/personajes/<slug>/` (`canciones/…`); hay que confirmar que la cocina de la PC lo deja ahí.
+6. **Memoria con las capas reales:** el presupuesto de 256 MB era una suposición. Medido el 2026-12-20 (ver «Confirmado con el modelo real»): alcanza con ~2× de holgura para lo fijado; queda solo la foto de RSS por proceso, que sale del informe por programa de la medición del issue #19.
+7. **`/audio` y la cocina:** el avatar lee el audio de `datos/personajes/<slug>/` (`canciones/…`). La raíz está confirmada en código y en el compose del pod; la carpeta de canciones aún no existe en la PC (ver «Confirmado con el modelo real»).
+
+### Confirmado con el modelo real (2026-12-20, issue #21)
+
+Medido sobre el paquete real servido en la PC (40 estados), sin levantar el pod: la medición del issue #19
+estaba por arrancar en la misma máquina y esta foto no la necesitaba.
+
+- **Memoria:** el modelo real trae 105 capas únicas (109 referencias desde los 40 estados, 178 cuadros).
+  Decodificadas a tamaño natural suman 753.9 MB: no caben todas a la vez en el presupuesto de 256 MB, ni
+  hace falta — la caché es LRU y lo fijado no se suelta. Lo fijado es la base, la cara actual, la pedida y
+  las dos que siguen del plan: el estado más pesado suma 26.3 MB decodificado y ni los cinco más pesados
+  juntos (122.4 MB) pasan el presupuesto, así que el aviso de `excedido` no se dispara con este modelo y
+  sobra ~2×. El calentamiento llena hasta el 60 % (153.6 MB) y para, por diseño. El paquete real no
+  redefine `memoria.presupuesto_mb`: queda el default de 256, sin cambios. El pod entero con este modelo
+  en la escena EN VIVO ya se midió el 2026-12-17 (3 h): 1810 → 1829 MB, máximo 1865.
+- **Amplitud del balanceo:** la convención es la misma que en el canto en vivo, cuyo propio código la
+  documenta: «amp = px a cada lado». El motor aplica ±`amplitud_px`: es pico en los dos sistemas y no se
+  divide nada en `canto.yaml`. Lo que sí cambió al portar es la frecuencia: el sistema viejo contaba
+  tiempos por lado (`bps`: un vaivén completo cada 2·bps tiempos) y el motor cuenta vaivenes completos
+  por tiempo (`golpes_por_tiempo`); los valores portados (`golpes = 1/bps`) hacen el vaivén al doble de
+  frecuencia que en vivo. Si al mirar se ve rápido, la conversión fiel es `golpes_por_tiempo = 1/(2·bps)`.
+- **Signo de la guía:** no se invierte. El sistema en vivo arrancaba la guía adelantada en contenido
+  0.63 s (valor fijado a oído por el manager el 2026-12-02: retraso −0.63, «la guía arranca 0.63 s
+  adelantada»). La web no toca la guía: lee su RMS en `cursor + guia_adelanto_ms`, que adelanta la boca
+  los mismos 630 ms sobre la mezcla. Invertir el signo la atrasaría 630 ms, lo contrario de lo afinado.
+  Queda la mirada final con una canción sin envolvente.
+- **«Wobble» y el único «Float»:** los 40 estados traen movimiento propio; 79 de las 80 fases son
+  «Wobble» y una sola es «Float» (en callada, amplitud vertical de 80.7 px a 10 Hz). La web la dibuja
+  como Wobble con esos mismos números y deja el aviso, como está decidido. Es el estado a comparar
+  contra el Remix cuando el manager mire.
+- **Sincronía:** el paquete real no redefine `sincronia.ajuste_ms` (default 0). Con la página real el
+  pod midió un desfase final de −25 ms el 2026-12-17 (umbral < 100 ms): no hay corrección que meter por
+  ahora; la calibración fina sigue en el issue #20 y la remedición en el #19.
+- **Raíz de audio:** confirmada en código (`vtshow/avatar/servidor.py`: `/audio/<ref>` sale de
+  `datos/personajes/<slug>`) y en el pod (`compose.escenas.yaml` monta ahí, en solo lectura, la carpeta
+  de canciones de la cocina: `VTSHOW_CANCIONES_HOST`, obligatoria y sin crearla si falta). Pero hoy esa
+  carpeta no existe todavía en la PC ni hay `.env` del pod con escenas: nace con la primera entrega real
+  de la cocina del sistema nuevo o al armar el pod del primer stream. En el NAS, el `datos/personajes/`
+  del Núcleo v2 solo trae la base: tampoco hay `canciones/` aún.
 
 ## Cocina: una a la vez, y una atorada no se reintenta sola (2026-12-16)
 
