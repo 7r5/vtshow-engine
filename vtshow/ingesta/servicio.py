@@ -13,20 +13,64 @@ deduplicación del Núcleo) evita duplicados. Si las credenciales no están o
 Twitch las rechaza de plano, el servicio sale con el motivo, sin secretos.
 Un paro fatal (la API rechaza el token, o el par de tokens nuevo no se pudo
 guardar tras un refresco) sale con código distinto de 0.
+
+Vigilancia (#35): el latido solo sale si el adaptador tuvo actividad real
+hace poco (conexión o mensaje de EventSub); si la entrada muere y no
+reconecta, el latido se detiene y el Núcleo alarma en menos de 2 min (y
+Uptime Kuma deja de recibir el push que el propio Núcleo reenvía). La
+reconexión espera con retroceso exponencial y jitter, para no golpear a
+Twitch todas a la vez tras una caída general. Y cada minuto, si el canal
+está en vivo, se reporta la audiencia de Twitch al Núcleo (`POST
+/audiencia`), que alimenta el ritmo del chat.
 """
 from __future__ import annotations
 
 import logging
 import os
+import random
 import threading
 from pathlib import Path
 
 from ..errores import NoAutenticado, SinPermiso
 from . import secretos
 from .cliente import ClienteHttp
-from .twitch import AdaptadorTwitch, Helix, RegistroEnviados
+from .twitch import RED, AdaptadorTwitch, Helix, RegistroEnviados
 
 log = logging.getLogger("vtshow.ingesta")
+
+# El latido cuenta como actividad si la entrada trabajó hace menos de esto:
+# con keepalives de EventSub cada ~10 s, 60 s deja margen de sobra sin
+# esconder una muerte real (el umbral del Núcleo para la ingesta es 90 s).
+VENTANA_ACTIVIDAD_S = 60.0
+
+
+def espera_con_jitter(espera: float, aleatorio: float) -> float:
+    """La espera de reconexión con jitter: entre la mitad y la espera entera.
+
+    `aleatorio` es un número en [0, 1) ya sorteado (inyectable en pruebas).
+    """
+    return espera / 2 + aleatorio * espera / 2
+
+
+def pulso_latido(cliente, adaptador) -> bool:
+    """Late solo si el adaptador tuvo actividad real dentro de la ventana.
+
+    Regresa True si se latió. Si la entrada está muerta o reconectando sin
+    éxito, no se late: esa ausencia ES la señal de alarma.
+    """
+    if not adaptador.actividad_reciente(VENTANA_ACTIVIDAD_S):
+        return False
+    cliente.latido("twitch")
+    return True
+
+
+def pulso_audiencia(cliente, helix) -> int | None:
+    """Reporta la audiencia de Twitch si el canal está en vivo; si no, nada."""
+    conteo = helix.espectadores()
+    if conteo is None:
+        return None
+    cliente.audiencia(RED, conteo)
+    return conteo
 
 
 def _token(args_token_archivo: str | None) -> str:
@@ -66,12 +110,22 @@ def servir(*, datos: Path, api: str, slug: str, token_archivo: str | None = None
     def latir() -> None:
         while not adaptador.parar.wait(30):
             try:
-                cliente.latido("twitch")
+                pulso_latido(cliente, adaptador)
             except (NoAutenticado, SinPermiso):
                 log.error("la API rechazó el token de la ingesta; el manager decide")
                 return
             except Exception:
                 log.warning("sin red para latir; sigo", exc_info=True)
+
+    def audiencia() -> None:
+        while not adaptador.parar.wait(60):
+            try:
+                pulso_audiencia(cliente, helix)
+            except (NoAutenticado, SinPermiso):
+                log.error("la API rechazó el token de la ingesta; el manager decide")
+                return
+            except Exception:
+                log.warning("no se pudo reportar la audiencia; sigo", exc_info=True)
 
     motivo_fatal: list[str] = []
 
@@ -92,13 +146,16 @@ def servir(*, datos: Path, api: str, slug: str, token_archivo: str | None = None
                 adaptador.parar.set()
                 return
             except Exception:
-                log.exception("la entrada de Twitch se cayó; reconecto en %.0f s", espera)
-                adaptador.parar.wait(espera)
+                real = espera_con_jitter(espera, random.random())
+                log.exception("la entrada de Twitch se cayó; reconecto en %.1f s", real)
+                adaptador.parar.wait(real)
                 espera = min(espera * 2, 60.0)
 
     hilo_latido = threading.Thread(target=latir, daemon=True, name="ingesta-latido")
+    hilo_audiencia = threading.Thread(target=audiencia, daemon=True, name="ingesta-audiencia")
     hilo_entrada = threading.Thread(target=entrada, daemon=True, name="ingesta-entrada")
     hilo_latido.start()
+    hilo_audiencia.start()
     hilo_entrada.start()
     log.info("ingesta de Twitch en marcha para %s (canal %s)", slug, cred.broadcaster_id)
     try:
