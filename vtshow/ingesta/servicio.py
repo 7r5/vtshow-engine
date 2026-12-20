@@ -141,6 +141,7 @@ def servir(*, datos: Path, api: str, slug: str, token_archivo: str | None = None
     def entrada() -> None:
         espera = 1.0
         while not adaptador.parar.is_set():
+            actividad_previa = getattr(adaptador, "ultima_actividad", None)
             try:
                 adaptador.bucle_entrada()
             except (NoAutenticado, SinPermiso) as e:
@@ -154,10 +155,18 @@ def servir(*, datos: Path, api: str, slug: str, token_archivo: str | None = None
                 adaptador.parar.set()
                 return
             except Exception:
-                # Esta espera casi no se alcanza: bucle_entrada solo regresa
-                # al apagar, y las reconexiones de verdad viven dentro del
-                # adaptador, con su propio backoff que se reinicia tras un
-                # welcome. Queda como red si el bucle entero se cae.
+                # Esta espera SÍ se alcanza: por aquí salen una conexión que
+                # no se pudo abrir (red o DNS caídos), una suscripción que
+                # falla (403/429/5xx de Helix) y una entrega al Núcleo que
+                # agotó sus reintentos en el adaptador. Si desde la última
+                # caída el adaptador tuvo un welcome bueno (su
+                # ultima_actividad avanzó), la espera vuelve a la inicial:
+                # sin este reinicio, unos cuantos incidentes viejos dejarían
+                # cada caída nueva esperando 30-60 s aunque la entrada
+                # llevara horas sana.
+                actividad = getattr(adaptador, "ultima_actividad", None)
+                if actividad is not None and actividad != actividad_previa:
+                    espera = 1.0
                 real = espera_con_jitter(espera, aleatorio())
                 log.exception("la entrada de Twitch se cayó; reconecto en %.1f s", real)
                 adaptador.parar.wait(real)

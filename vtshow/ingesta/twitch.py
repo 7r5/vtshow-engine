@@ -586,7 +586,11 @@ class AdaptadorTwitch:
                             vieja.cerrar()
                             vieja = None
                     elif resultado in ("keepalive", "evento"):
-                        self._actividad()
+                        # Solo con la suscripción viva: tras una revocación el
+                        # socket sigue abierto y los keepalives llegan igual,
+                        # pero el chat está muerto y no deben fingir actividad.
+                        if self.sesion.suscripcion_activa:
+                            self._actividad()
                     elif resultado == "revocacion":
                         self.borrar_actividad()
                     if resultado == "reconectar":
