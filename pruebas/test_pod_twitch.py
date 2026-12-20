@@ -143,6 +143,7 @@ class ParserRtmp:
         self.estados: dict[int, dict] = {}
         self.tam = 128
         self.mensajes: list[tuple[int, bytes, int, int]] = []   # (tipo, payload, csid, flujo)
+        self.marcas: list[int] = []                             # la marca de tiempo de cada mensaje, en orden
 
     def alimentar(self, datos: bytes) -> None:
         self.buf += datos
@@ -163,33 +164,56 @@ class ParserRtmp:
             if len(buf) < 3:
                 return False
             csid, pos = 64 + buf[1] + 256 * buf[2], 3
-        e = self.estados.setdefault(csid, {"longitud": 0, "tipo": 0, "flujo": 0,
-                                           "parcial": bytearray(), "restante": 0})
+        e = self.estados.setdefault(csid, {"longitud": 0, "tipo": 0, "flujo": 0, "marca": 0, "delta": 0,
+                                           "iniciado": False, "parcial": bytearray(), "restante": 0})
         mh = {0: 11, 1: 7, 2: 3, 3: 0}[fmt]
         if len(buf) < pos + mh:
             return False
+        # Como el relé tras la re-review del #103: el estado solo se toca con el chunk entero en
+        # el búfer. Este parser tenía el mismo bug (sumaba el delta al parsear la cabecera) y un
+        # chunk partido entre dos `recv` del ingest corrompía las marcas de la corrida DIRECTA.
         if fmt == 0:
-            e["longitud"] = int.from_bytes(buf[pos + 3:pos + 6], "big")
-            e["tipo"] = buf[pos + 6]
-            e["flujo"] = int.from_bytes(buf[pos + 7:pos + 11], "little")
-            e["parcial"], e["restante"] = bytearray(), e["longitud"]
+            marca = int.from_bytes(buf[pos:pos + 3], "big")
+            delta = (marca - e["marca"]) if e["iniciado"] else e["delta"]
+            longitud = int.from_bytes(buf[pos + 3:pos + 6], "big")
+            tipo = buf[pos + 6]
+            flujo = int.from_bytes(buf[pos + 7:pos + 11], "little")
+            abre = True
         elif fmt == 1:
-            e["longitud"] = int.from_bytes(buf[pos + 3:pos + 6], "big")
-            e["tipo"] = buf[pos + 6]
-            e["parcial"], e["restante"] = bytearray(), e["longitud"]
+            delta = int.from_bytes(buf[pos:pos + 3], "big")
+            marca = e["marca"] + delta
+            longitud = int.from_bytes(buf[pos + 3:pos + 6], "big")
+            tipo = buf[pos + 6]
+            flujo = e["flujo"]
+            abre = True
         elif fmt == 2:
-            e["parcial"], e["restante"] = bytearray(), e["longitud"]
+            delta = int.from_bytes(buf[pos:pos + 3], "big")
+            marca = e["marca"] + delta
+            longitud, tipo, flujo = e["longitud"], e["tipo"], e["flujo"]
+            abre = True
         elif e["restante"] == 0:
-            e["parcial"], e["restante"] = bytearray(), e["longitud"]
-        tomar = min(self.tam, e["restante"])
+            delta = e["delta"]                      # fmt 3 que abre mensaje: repite el último delta
+            marca = e["marca"] + delta
+            longitud, tipo, flujo = e["longitud"], e["tipo"], e["flujo"]
+            abre = True
+        else:
+            delta, marca = e["delta"], e["marca"]
+            longitud, tipo, flujo = e["longitud"], e["tipo"], e["flujo"]
+            abre = False
+        restante = longitud if abre else e["restante"]
+        tomar = min(self.tam, restante)
         if len(buf) < pos + mh + tomar:
             return False
+        if abre:
+            e.update(marca=marca, delta=delta, longitud=longitud, tipo=tipo, flujo=flujo,
+                     iniciado=True, parcial=bytearray(), restante=longitud)
         e["parcial"] += buf[pos + mh:pos + mh + tomar]
         e["restante"] -= tomar
         del buf[:pos + mh + tomar]
         if e["restante"] == 0:
             payload = bytes(e["parcial"])
             self.mensajes.append((e["tipo"], payload, csid, e["flujo"]))
+            self.marcas.append(e["marca"])
             if e["tipo"] == 1 and len(payload) >= 4:
                 self.tam = int.from_bytes(payload[:4], "big") & 0x7FFFFFFF or self.tam
         return True
@@ -422,6 +446,79 @@ def test_reescribir_amf0_recalcula_largos_y_no_toca_lo_demas():
     assert reescribir_amf0(b"\xff\xff\xff", MARCADOR.encode(), CLAVE_LARGA.encode()) is None
 
 
+def _chunk_fmt0(csid: int, tipo: int, flujo: int, marca: int, payload: bytes) -> bytes:
+    return (bytes([csid]) + marca.to_bytes(3, "big") + len(payload).to_bytes(3, "big")
+            + bytes([tipo]) + flujo.to_bytes(4, "little") + payload)
+
+
+def _chunk_fmt1(csid: int, tipo: int, delta: int, payload: bytes) -> bytes:
+    return (bytes([0x40 | csid]) + delta.to_bytes(3, "big") + len(payload).to_bytes(3, "big")
+            + bytes([tipo]) + payload)
+
+
+def _reescritor_con_handshake() -> ReescritorRtmp:
+    r = ReescritorRtmp(MARCADOR.encode(), CLAVE.encode())
+    handshake = b"\x03" + bytes(1536) + bytes(1536)        # C0+C1 y el C2, crudos
+    assert r.alimentar(handshake) == handshake
+    return r
+
+
+def test_un_chunk_fmt1_partido_no_suma_el_delta_dos_veces():
+    """La alta de la re-review del #103: en fmt 1/2 la marca se sumaba ANTES de saber si el chunk
+    llegó entero; partido en dos `recv`, la cabecera se reparseaba y el delta contaba dos veces
+    (un delta 23 salía como 46 y el audio se separaba del video)."""
+    r = _reescritor_con_handshake()
+    parser = ParserRtmp()
+    parser.alimentar(r.alimentar(_chunk_fmt0(8, 8, 1, 100, b"aaaa")))
+    chunk = _chunk_fmt1(8, 8, 23, b"bbbb")
+    assert r.alimentar(chunk[:5]) == b""                    # partido: no sale nada…
+    parser.alimentar(r.alimentar(chunk[5:]))
+    assert parser.marcas == [100, 123]                      # …y el delta se sumó UNA vez: 100+23, no 146
+    assert [m[1] for m in parser.mensajes] == [b"aaaa", b"bbbb"]
+
+
+def test_un_chunk_fmt2_partido_no_suma_el_delta_dos_veces():
+    r = _reescritor_con_handshake()
+    parser = ParserRtmp()
+    parser.alimentar(r.alimentar(_chunk_fmt0(8, 8, 1, 100, b"aaaa")))
+    chunk = bytes([0x80 | 8]) + (40).to_bytes(3, "big") + b"cccc"   # fmt 2: solo el delta
+    assert r.alimentar(chunk[:3]) == b""
+    parser.alimentar(r.alimentar(chunk[3:]))
+    assert parser.marcas == [100, 140]
+
+
+def test_un_fmt3_que_abre_mensaje_suma_el_ultimo_delta():
+    """La media de la re-review del #103: un fmt 3 que abre mensaje nuevo repite tipo, tamaño y
+    DELTA del anterior (así los manda ffmpeg); repetir la marca anterior dejaba dos mensajes con
+    el mismo timestamp."""
+    r = _reescritor_con_handshake()
+    parser = ParserRtmp()
+    parser.alimentar(r.alimentar(_chunk_fmt0(8, 8, 1, 100, b"aaaa")))
+    parser.alimentar(r.alimentar(_chunk_fmt1(8, 8, 23, b"bbbb")))
+    parser.alimentar(r.alimentar(bytes([0xC0 | 8]) + b"cccc"))      # fmt 3 que abre mensaje nuevo
+    assert parser.marcas == [100, 123, 146]
+    # Y si el mensaje anterior fue fmt 0 (marca absoluta), el delta sale de las dos marcas:
+    r2 = _reescritor_con_handshake()
+    parser2 = ParserRtmp()
+    parser2.alimentar(r2.alimentar(_chunk_fmt0(8, 8, 1, 100, b"aaaa")))
+    parser2.alimentar(r2.alimentar(_chunk_fmt0(8, 8, 1, 200, b"bbbb")))
+    parser2.alimentar(r2.alimentar(bytes([0xC0 | 8]) + b"cccc"))
+    assert parser2.marcas == [100, 200, 300]
+
+
+def test_el_set_chunk_size_del_cliente_se_reescribe_al_de_salida():
+    """La baja de la re-review del #103: el relé siempre vuelve a trocear a 128, así que el
+    «Set Chunk Size» del cliente no puede pasar tal cual (el otro lado parsearía todo lo que
+    sigue con otro tamaño). El valor del cliente sí manda al parsear lo que ENTRA."""
+    r = _reescritor_con_handshake()
+    parser = ParserRtmp()
+    parser.alimentar(r.alimentar(_chunk_fmt0(2, 1, 0, 0, (4096).to_bytes(4, "big"))))
+    assert parser.mensajes[0][1] == (128).to_bytes(4, "big")        # hacia Twitch sale 128, no 4096
+    grande = bytes(range(256)) + bytes(44)                          # 300 bytes en UN solo chunk…
+    parser.alimentar(r.alimentar(_chunk_fmt0(9, 9, 1, 7, grande)))
+    assert parser.mensajes[-1][1] == grande                         # …y entra entero: el 4096 sí se aplicó al parsear
+
+
 def test_el_ingest_callado_no_corta_la_sesion(ingest, rele):
     cliente = cliente_del_rele(rele)
     handshake_y_comandos(cliente)
@@ -429,8 +526,9 @@ def test_el_ingest_callado_no_corta_la_sesion(ingest, rele):
     assert rele.conexiones[0].timeout_remoto_al_conectar is None   # sin timeout heredado: la falla de #89
     vaciar(cliente)                                         # las respuestas del ingest a sus comandos
     time.sleep(1.5)                                         # el ingest se queda callado…
-    ingest.enviar(b"sigues-ahi")                            # …y al hablar, la sesión sigue viva
-    assert leer_n(cliente, len(b"sigues-ahi")) == b"sigues-ahi"
+    aviso = trocear(3, 20, 0, comando_amf("onStatus", amf_cadena("sigues-ahi")))
+    ingest.enviar(aviso)                                    # …y al hablar (RTMP de verdad), la sesión sigue viva
+    assert leer_n(cliente, len(aviso)) == aviso
     cliente.close()
 
 
@@ -466,13 +564,28 @@ def test_la_congestion_del_destino_no_tumba_la_sesion(ingest, rele):
 
 
 def test_la_respuesta_con_la_clave_no_la_devuelve_a_ffmpeg(ingest, rele):
+    """La media condicional de la re-review del #103: el sentido de vuelta también reescribe a nivel
+    de mensaje. Un `onStatus` de Twitch que repite la clave (de otro largo que el marcador)
+    llega a FFmpeg con el marcador y los largos AMF recalculados, parseable; con bytes crudos el
+    mensaje salía mal formado."""
     cliente = cliente_del_rele(rele)
     handshake_y_comandos(cliente)
     assert esperar(lambda: bool(ingest.conexiones))
     vaciar(cliente)                                         # las respuestas del ingest a sus comandos
-    ingest.enviar(f"error: la clave {CLAVE} no vale".encode())
-    esperado = f"error: la clave {MARCADOR} no vale".encode()
-    assert leer_n(cliente, len(esperado)) == esperado       # a FFmpeg le llega con el marcador, no la clave
+    ingest.enviar(trocear(3, 20, 0, comando_amf(
+        "onStatus", amf_cadena(f"error: la clave {CLAVE} no vale"))))
+    parser = ParserRtmp()
+    crudo = bytearray()
+    cliente.settimeout(5)
+    while not parser.mensajes:
+        trozo = cliente.recv(65536)
+        assert trozo, "el relé cerró sin devolver el mensaje de vuelta"
+        crudo += trozo
+        parser.alimentar(trozo)
+    tipo, payload, _csid, _flujo = parser.mensajes[0]
+    assert tipo == 20
+    assert CLAVE.encode() not in bytes(crudo)               # la clave no vuelve a FFmpeg…
+    assert cadenas_amf(payload) == ["onStatus", f"error: la clave {MARCADOR} no vale"]  # …y parsea con el largo nuevo
     cliente.close()
 
 
@@ -802,6 +915,70 @@ def test_ffmpeg_real_contra_un_ingest_que_parsea_rtmp(ingest):
         rele.detener()
 
 
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="sin ffmpeg en esta máquina")
+def test_ffmpeg_real_los_timestamps_y_el_payload_coinciden_con_la_corrida_directa(ingest, tmp_path):
+    """La prueba que la re-review del #103 pidió: ya no basta con que «haya medio». La corrida por
+    el relé tiene que entregar los mensajes de audio (8) y video (9) con los MISMOS timestamps y
+    el MISMO payload que una corrida directa de ffmpeg al mismo ingest, sin relé de por medio.
+    Con el delta sumado dos veces, el audio por el relé terminaba en 7852 ms contra 6014 ms en
+    directo. El medio se codifica UNA vez a un archivo y ambas corridas lo mandan con `-c copy`:
+    codificar dos veces en vivo no es determinista entre corridas (comprobado: dos corridas
+    directas seguidas ya difieren en marcas y payload), y la comparación no mediría al relé.
+    Ojo: el parser del ingest tenía el MISMO bug del delta sumado antes de tiempo; con él, la
+    corrida directa salía con las marcas corrompidas al azar (audio hasta 4065 ms en un medio de
+    3 s) y la comparación fallaba sin que el relé tuviera la culpa."""
+    archivo = tmp_path / "medio.flv"
+    subprocess.run(
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+         "-f", "lavfi", "-i", "testsrc=duration=3:size=320x240:rate=15",
+         "-f", "lavfi", "-i", "sine=duration=3:frequency=440",
+         "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+         "-c:a", "aac", "-f", "flv", str(archivo)],
+        check=True, timeout=60)
+    directo = IngestFalso().iniciar()
+    rele = hacer_rele(ingest, clave=CLAVE_LARGA)
+    rele.iniciar()
+
+    def correr(destino: str, ing: IngestFalso) -> None:
+        proc = subprocess.Popen(
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", str(archivo),
+             "-c", "copy", "-f", "flv", destino],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            proc.wait(timeout=60)
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                proc.wait(timeout=10)
+        # ffmpeg ya salió, pero el ingest parsea en su hilo: se espera a que el conteo se asiente
+        vistos = -1
+        limite = time.time() + 10
+        while time.time() < limite:
+            if len(ing.parser.mensajes) == vistos:
+                return
+            vistos = len(ing.parser.mensajes)
+            time.sleep(0.3)
+
+    def medio(parser: ParserRtmp) -> list[tuple[int, int, bytes]]:
+        return [(tipo, marca, payload)
+                for (tipo, payload, _c, _f), marca in zip(parser.mensajes, parser.marcas)
+                if tipo in (8, 9)]
+
+    try:
+        correr(f"rtmp://127.0.0.1:{directo.puerto}/app/{CLAVE_LARGA}", directo)   # sin relé: la referencia
+        correr(f"rtmp://127.0.0.1:{rele.puerto}/app/{MARCADOR}", ingest)          # por el relé
+        assert any(n == "publish" for n, _ in ingest.comandos())
+        referencia, por_rele = medio(directo.parser), medio(ingest.parser)
+        assert len(referencia) > 20, f"la corrida directa trajo poco medio: {len(referencia)} mensajes"
+        assert por_rele == referencia, (
+            f"el medio por el relé difiere del directo: {len(por_rele)} contra {len(referencia)} mensajes; "
+            f"primeras marcas directo {[m for _, m, _ in referencia[:6]]}, "
+            f"por el relé {[m for _, m, _ in por_rele[:6]]}")
+    finally:
+        rele.detener()
+        directo.detener()
+
+
 # ── verificaciones para las mutaciones (sin fixtures: las usa test_pod_mutaciones) ──
 
 def verificar_handshake():
@@ -835,6 +1012,20 @@ def verificar_sin_timeout_heredado():
     finally:
         rele.detener()
         ingest.detener()
+
+
+def verificar_retencion_y_soltar_del_filtro():
+    """La retención y el `soltar` de `ReemplazoEnFlujo` (la casilla del #96 que la re-review del
+    #103 echó en falta): retiene SOLO el principio de lo buscado, lo suelta tal cual al vencer la
+    espera, y un reemplazo partido entre dos trozos se completa al llegar el resto."""
+    f = ReemplazoEnFlujo(CLAVE.encode(), MARCADOR.encode())
+    assert f.alimentar(b"principio " + CLAVE[:5].encode()) == b"principio "
+    assert f.retenido == CLAVE[:5].encode()                 # se retuvo solo el principio de la clave
+    assert f.soltar() == CLAVE[:5].encode()                 # y se suelta tal cual, sin perder ni un byte
+    assert f.retenido == b""
+    g = ReemplazoEnFlujo(CLAVE.encode(), MARCADOR.encode())
+    salida = g.alimentar(b"x" + CLAVE[:7].encode()) + g.alimentar(CLAVE[7:].encode() + b"y")
+    assert salida == b"x" + MARCADOR.encode() + b"y"        # partido en dos trozos, se reemplaza igual
 
 
 def verificar_sin_autorizacion_no_sale():

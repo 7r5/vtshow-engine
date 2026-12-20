@@ -905,3 +905,19 @@ def _sin_revisar_autorizacion(mp):
 
 def test_se_nota_si_el_rele_no_revisa_la_autorizacion():
     detecta(_sin_revisar_autorizacion, tw.verificar_sin_autorizacion_no_sale)
+
+
+def test_se_nota_que_el_filtro_de_vuelta_no_suelte_lo_retenido():
+    """La casilla del #96 que la re-review del #103 echó en falta: si `soltar` pierde lo retenido,
+    el principio de la clave que quedó a medias nunca llega a su destino."""
+    detecta(lambda mp: mp.setattr(twitch_mod.ReemplazoEnFlujo, "soltar", lambda self: b""),
+            tw.verificar_retencion_y_soltar_del_filtro)
+
+
+def test_se_nota_que_el_filtro_de_vuelta_no_retenga_el_principio():
+    """Y si `alimentar` no retiene el principio de lo buscado, una clave partida entre dos trozos
+    pasa sin reemplazarse: la mitad sale tal cual en el primer trozo."""
+    def sin_retencion(self, datos):
+        return datos.replace(self.buscar, self.reemplazar)
+    detecta(lambda mp: mp.setattr(twitch_mod.ReemplazoEnFlujo, "alimentar", sin_retencion),
+            tw.verificar_retencion_y_soltar_del_filtro)
