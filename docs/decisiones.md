@@ -292,7 +292,7 @@ guía de uso y de medición: `docs/pod-pc.md`; imagen y compose: `despliegue/pod
 usaron las mediciones aprobadas del 2026-12-17, sin cambios, así que `vtshow/pod/criterio.py` no se tocó). El
 documento dice «CPU sostenida del pod ≤ 25 %» y «memoria estable, sin crecer hora tras hora»: sostenida = la
 **peor ventana de 5 min**, no el promedio (un promedio de 2 h esconde un tramo de una hora a 44 %); estable =
-pendiente de mínimos cuadrados ≤ 5 % por hora sobre la ventana evaluada, tras el calentamiento. Las dos son
+pendiente de mínimos cuadrados ≤ 5 % por hora sobre la ventana evaluada, tras el calentamiento (10 min, o el declarado si es más largo). Las dos son
 ajustables (`--cpu-max`, `--memoria-max-pct-h`, `Umbrales`).
 **El calentamiento se declara antes de medir** y no se ajusta después de ver los datos (en las corridas aprobadas:
 3 h totales, 1 h de calentamiento, se evalúan las últimas 2 h). El escalón único de FFmpeg (+~135 MB a los ~50 min,
@@ -397,8 +397,7 @@ del documento de diseño, con estas cifras:
   `thp_collapse_alloc`, `fallos` = `thp_fault_alloc`), y en `meta.json` el modo de THP y el ritmo de `khugepaged`; el informe
   trae la sección «Páginas enormes (THP) y el escalón de FFmpeg», que dice el mayor salto de FFmpeg y qué parte de él son
   páginas enormes. Es informativa: no cambia el veredicto, ni la regla de memoria ni el pod. Falta una corrida con esta versión
-  (puede ser la de la página real, issue 19) y, si se confirma, decidir entre evitar el escalón (`PR_SET_THP_DISABLE` en FFmpeg,
-  medido antes y después) o que `memoria_estable` distinga escalón único de fuga (el manager ya decidió en el issue 16, 2026-12-18: no se afloja la regla; si el escalón cae en la ventana evaluada cuenta contra la pendiente).
+  (puede ser la de la página real, issue 19) y, si se confirma, solo queda evitar el escalón.
 - **El desfase final fue la peor lectura de la serie** (−48 ms; 6 de 7 pares, con 69 ms de dispersión): pasa, pero
   conviene medir más pares al final en la próxima. **Hecho (issue 17):** la lectura final dura 26 s (~12 pares) y va marcada
   `final` en `desfases.jsonl`; el informe muestra mediana, rango y dispersión. Una lectura final con más de 40 ms de
