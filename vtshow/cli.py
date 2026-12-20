@@ -25,6 +25,7 @@
     vtshow comunidad importar <fans.json> --personaje <slug> [--revisar] [--mapeo-roles JSON]
     vtshow conductor --api <URL del Núcleo> --personaje <slug> --token-archivo <archivo>
     vtshow cerebro --api http://nucleo:8770 --personaje <slug>
+    vtshow ingesta twitch --api http://nucleo:8770 --personaje <slug>
     vtshow cerebro llave [--proveedor meta]
     vtshow cerebro probar --personaje <slug> [--completo] [--perfil <nombre> | --todos]
     vtshow voz estado | decir "<texto>" | probar
@@ -665,6 +666,12 @@ def cmd_cerebro(args) -> int:
     return servicio.servir(datos=_datos(args), api=args.api, slug=args.personaje, token_archivo=args.token_archivo)
 
 
+def cmd_ingesta_twitch(args) -> int:
+    from .ingesta import servicio
+    return servicio.servir(datos=_datos(args), api=args.api, slug=args.personaje,
+                           token_archivo=args.token_archivo)
+
+
 def crear_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="vtshow", description="Motor de shows en vivo para VTubers de IA")
     ap.add_argument("--datos", help="carpeta de datos (por defecto $VTSHOW_DATOS o ./datos)")
@@ -846,6 +853,15 @@ def crear_parser() -> argparse.ArgumentParser:
     cer.add_argument("--todos", action="store_true", help="con `probar`: cada perfil de cerebro.yaml, uno tras otro; el que no tenga key se salta")
     cer.add_argument("--proveedor", choices=["openai", "meta"], default="openai", help="con `llave`: de cuál proveedor es la key")
     cer.set_defaults(f=cmd_cerebro)
+
+    ing = sub.add_parser("ingesta", help="la ingesta de las redes (Twitch, YouTube)").add_subparsers(
+        dest="sub", required=True)
+    s = ing.add_parser("twitch", help="lee el chat de Twitch y publica los mensajes del personaje")
+    s.add_argument("--api", default=os.environ.get("VTSHOW_API", "http://127.0.0.1:8770"),
+                   help="URL de la API del Núcleo (privada)")
+    s.add_argument("--personaje", required=True)
+    s.add_argument("--token-archivo", help="archivo con el token del cliente «ingesta» (si no, VTSHOW_TOKEN_INGESTA)")
+    s.set_defaults(f=cmd_ingesta_twitch)
 
     from .voz.cli import registrar as registrar_voz
     registrar_voz(sub, _datos, _personajes)
