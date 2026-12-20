@@ -657,8 +657,9 @@ def crear_parser() -> argparse.ArgumentParser:
     s.add_argument("--cada-min", type=int, default=0, help="repetir cada N minutos (0 = una vez)")
     s.set_defaults(f=cmd_respaldar)
 
-    s = sub.add_parser("restaurar", help="restaura una base desde un respaldo")
-    s.add_argument("respaldo")
+    s = sub.add_parser("restaurar", help="restaura una base desde un respaldo (el origen debe ser un archivo "
+                                         "de respaldo, sin un -wal al lado; no una base viva)")
+    s.add_argument("respaldo", help="archivo de respaldo de origen (sin -wal al lado)")
     s.add_argument("destino")
     s.add_argument("--forzar", action="store_true")
     s.set_defaults(f=cmd_restaurar)

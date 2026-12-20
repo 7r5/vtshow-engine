@@ -134,7 +134,13 @@ docker compose -f despliegue/compose.yaml run --rm \
   -v /tmp/restaurado:/restaurado nucleo vtshow --datos /restaurado migrar
 ```
 
-`restaurar` verifica `integrity_check` leyendo la fuente tal cual (`immutable=1`, sin escribir nada en su carpeta), así que el montaje `:ro` de los respaldos funciona tal cual: con la apertura normal, SQLite no puede abrir un respaldo en un sistema de archivos de solo lectura. Después se arranca un Núcleo aparte con la copia (`vtshow --datos /restaurado servir --puerto 8799 --sin-programador`, en un contenedor temporal con la carpeta de personajes montada) y se comprueba que `GET /v1/salud` responde y que los conteos de filas de cada tabla coinciden con los del respaldo de origen.
+`restaurar` verifica `integrity_check` leyendo la fuente tal cual (`immutable=1`, sin escribir nada en su carpeta), así que el montaje `:ro` de los respaldos funciona tal cual: con la apertura normal, SQLite no puede abrir un respaldo en un sistema de archivos de solo lectura. El porqué es que los respaldos están en WAL: las bases vivas corren en modo WAL y sus respaldos llevan esa marca en la cabecera, y abrir un archivo WAL —aun en solo lectura— exige crear el `-shm` junto a él, imposible en un montaje `:ro`. Por eso el origen de `restaurar` debe ser un archivo de respaldo (sin un `-wal` al lado): si lo tiene, `restaurar` se niega, porque ese `-wal` podría guardar datos que la copia perdería.
+
+Ojo con `/tmp/restaurado`: debe poder escribirlo el uid 1000, porque la imagen corre como `USER vtshow` (uid 1000); si lo crea root en el NAS, créalo con ese dueño o el contenedor no podrá escribir la copia restaurada.
+
+**Restaurar sobre el `/datos` real** (no sobre una copia): primero detén los servicios que tienen las bases abiertas —`docker compose -f despliegue/compose.yaml stop nucleo respaldo`— y recién entonces restaura con `--forzar` sobre cada base de `/datos` (`vtshow restaurar <respaldo> /datos/anfitrion.db --forzar`, y lo mismo con cada `personajes/<slug>/nucleo.db`). `restaurar` se niega si el destino tiene un `-wal` al lado o está bloqueado, así que si el Núcleo sigue corriendo el comando falla en vez de pisar una base viva. Al terminar, levanta los servicios otra vez con el `up -d` del paso 3.
+
+Después se arranca un Núcleo aparte con la copia (`vtshow --datos /restaurado servir --puerto 8799 --sin-programador`, en un contenedor temporal con la carpeta de personajes montada) y se comprueba que `GET /v1/salud` responde y que los conteos de filas de cada tabla coinciden con los del respaldo de origen.
 
 En la prueba del 2026-12-19 (respaldo de las 18:05 UTC de ese día): las dos bases restauraron con integridad ok, `migrar` las dejó al día y los conteos de las 38 tablas del personaje y las 8 del anfitrión coincidieron fila por fila con el respaldo; el Núcleo temporal respondió `{"ok": true}` en `/v1/salud` y se apagó y borró al terminar, junto con la copia restaurada.
 
