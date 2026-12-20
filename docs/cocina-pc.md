@@ -47,7 +47,11 @@ API (NAS)  ──tomar──▶  adaptador  ──▶  cocina_completa.py  (yt-d
      (ver «La boca y el reloj» abajo);
    - letra: de **segundos a milisegundos**, ordenada y recortada a la duración de la canción (máx. 400 líneas de
      200 caracteres);
-   - BPM (40–250), duración, y el **género** (ver «El género» abajo).
+   - BPM (40–250), duración, y el **género** (ver «El género» abajo). La octava del BPM se revisa contra la
+     envolvente de la voz antes de entregarlo: si la envolvente apoya la otra octava se corrige con aviso
+     solo cuando el medido está fuera de 70–140 BPM y la corrección cae dentro de ese rango, y si nada lo
+     confirma queda «BPM dudoso» con aviso siempre, y el balanceo usa el valor conservador (el medido
+     plegado a 70–140 BPM). Ver `docs/decisiones.md`, «Octava del BPM».
    Lo que falte se entrega con **avisos** (sin guía, sin BPM, sin letra, sin envolvente…) que llegan al manager
    como alarma.
 7. **Si el adaptador se reinicia** con una cocina viva, la retoma (diario + pid y hora de inicio); si ya
