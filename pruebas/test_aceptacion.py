@@ -242,3 +242,96 @@ def test_un_personaje_nuevo_desde_plantilla_hace_un_show(datos, personajes_dir):
     reporte = Simulacion(n, "prueba", Escenario(duracion_ms=HORA, personas=10, mensajes=60, canciones=2,
                                                 pedido_sin_encontrar=False)).correr()
     assert reporte.ok, reporte.problemas
+
+
+def _voz_local(n, tmp_path):
+    from vtshow.adaptadores.voz import ReproductorFalso, VozReal
+    from vtshow.voz.proveedores import Murmullo
+    from vtshow.voz.servicio import ServicioVoz
+    return VozReal(ServicioVoz(Murmullo(), tmp_path / "voz", reloj=n.reloj, motivo="simulación"),
+                   ReproductorFalso(n.reloj), n.reloj)
+
+
+def test_un_personaje_desde_plantilla_simula_con_voz_local(datos, personajes_dir, tmp_path):
+    """La plantilla no define sonidero: con --voz local la simulación no lo agenda ni lo espera (#99)."""
+    from vtshow.cli import main as cli
+    assert cli(["--personajes", str(personajes_dir), "personaje", "nuevo", "prueba", "--nombre", "Prueba"]) == 0
+    n = Nucleo(datos=datos, personajes_dir=personajes_dir, reloj=RelojFalso())
+    n.alta_personaje("prueba")
+    sim = Simulacion(n, "prueba", Escenario(duracion_ms=HORA, personas=10, mensajes=60, canciones=2,
+                                            pedido_sin_encontrar=False, saludos_sonidero=2),
+                     voz=_voz_local(n, tmp_path))
+    assert sim.filtro_sonidero() is None
+    reporte = sim.correr()
+    assert reporte.ok, reporte.problemas
+    assert reporte.metricas["voz"]["tramos_de_sonidero"] == 0
+    # Ni recibido ni rechazado: ningún comando sonidero llegó al Núcleo. Sin esto, agendar
+    # siempre pasaba en verde porque el rechazo «sin_receta» dejaba 0 == 0 (review del #102).
+    assert sim.p.db.valor("SELECT COUNT(*) FROM comandos WHERE comando = 'saludo_sonidero'") == 0
+    assert not reporte.metricas["comandos_sonidero"]
+
+
+def test_pixela_con_voz_local_sigue_exigiendo_sus_tramos_de_sonidero(nucleo_sim, tmp_path):
+    """Si el paquete sí define el sonidero, la revisión sigue contando sus tramos con su filtro."""
+    sim = Simulacion(nucleo_sim, "pixela", Escenario(duracion_ms=HORA, personas=10, mensajes=60, canciones=2,
+                                                     pedido_sin_encontrar=False, saludos_sonidero=1),
+                     voz=_voz_local(nucleo_sim, tmp_path))
+    assert sim.filtro_sonidero() == "grave_eco"
+    reporte = sim.correr()
+    assert reporte.ok, reporte.problemas
+    assert reporte.metricas["voz"]["tramos_de_sonidero"] == 2
+
+
+def test_pixela_con_receta_sonidero_sin_filtro_igual_simula_sus_tramos(datos, personajes_dir, tmp_path):
+    """Receta «sonidero» cuyos tramos se dicen con voz normal (sin filtro): la simulación
+    igual la agenda y cuenta los tramos por su texto, no la salta (review del #102)."""
+    receta = personajes_dir / "pixela" / "recetas" / "sonidero.md"
+    receta.write_text(receta.read_text(encoding="utf-8").replace(" [voz: sonidera]", ""), encoding="utf-8")
+    n = Nucleo(datos=datos, personajes_dir=personajes_dir, reloj=RelojFalso())
+    n.alta_personaje("pixela")
+    sim = Simulacion(n, "pixela", Escenario(duracion_ms=HORA, personas=10, mensajes=60, canciones=2,
+                                            pedido_sin_encontrar=False, saludos_sonidero=1),
+                     voz=_voz_local(n, tmp_path))
+    assert sim.tiene_receta_sonidero() and sim.filtro_sonidero() is None
+    reporte = sim.correr()
+    assert reporte.ok, reporte.problemas
+    assert reporte.metricas["voz"]["tramos_de_sonidero"] == 2
+    assert reporte.metricas["comandos_sonidero"] == {"hecho": 1}
+
+
+def test_forzar_el_sonidero_a_un_personaje_que_no_lo_define_falla(datos, personajes_dir, tmp_path, monkeypatch):
+    """Mutación del #99: si la simulación volviera a suponer el filtro, la prueba de la plantilla fallaría."""
+    from vtshow.cli import main as cli
+    assert cli(["--personajes", str(personajes_dir), "personaje", "nuevo", "prueba", "--nombre", "Prueba"]) == 0
+    n = Nucleo(datos=datos, personajes_dir=personajes_dir, reloj=RelojFalso())
+    n.alta_personaje("prueba")
+    monkeypatch.setattr(Simulacion, "filtro_sonidero", lambda self: "grave_eco")
+    sim = Simulacion(n, "prueba", Escenario(duracion_ms=HORA, personas=10, mensajes=60, canciones=2,
+                                            pedido_sin_encontrar=False, saludos_sonidero=2),
+                     voz=_voz_local(n, tmp_path))
+    reporte = sim.correr()
+    assert not reporte.ok and any("tramos de sonidero" in x for x in reporte.problemas), reporte.problemas
+
+
+def test_la_cli_simula_el_sonidero_aunque_el_filtro_no_se_llame_grave_eco(personajes_dir, capsys):
+    """Por la CLI (las demás pruebas del sonidero construyen Simulacion directo y no ven esta ruta):
+    si la voz sonidera de pixela usa otro filtro (`aguda`), `simular --voz local` igual agenda
+    los saludos y cuenta sus 4 tramos. La regla que entró con #86 en la CLI solo agendaba si
+    existía un filtro llamado literalmente `grave_eco`, y el sonidero dejaba de probarse en
+    silencio («✓ sin problemas» con 0 tramos); la única regla válida es la de
+    Simulacion._sonidero_activo() (review de seguimiento del #102)."""
+    import json
+
+    from vtshow.cli import main as cli
+    emociones = personajes_dir / "pixela" / "biblia" / "emociones.yaml"
+    texto = emociones.read_text(encoding="utf-8")
+    bloque = "filtro: grave_eco\n    parametros: {tono: 0.40, eco: [0.08, 0.03], ganancia: 1.9}"
+    assert bloque in texto
+    emociones.write_text(texto.replace(bloque, "filtro: aguda\n    parametros: {tono: 1.16, ganancia: 1.0}"),
+                         encoding="utf-8")
+    assert cli(["--personajes", str(personajes_dir), "simular", "--slug", "pixela",
+                "--horas", "1", "--voz", "local"]) == 0
+    salida = capsys.readouterr().out
+    metricas, _ = json.JSONDecoder().raw_decode(salida)
+    assert metricas["voz"]["tramos_de_sonidero"] == 4
+    assert "✓ sin problemas" in salida

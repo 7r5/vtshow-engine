@@ -474,17 +474,6 @@ def _voz_local(tmp: str, reloj, subcarpeta: str = "voz"):
                    ReproductorFalso(reloj), reloj)
 
 
-def _saludos_sonidero(n, slug: str, voz) -> int:
-    """Los saludos sonidero solo se agendan si el paquete define el filtro de voz sonidero
-    (`grave_eco` en sus emociones): un personaje sin ese filtro — el de la plantilla, sin ir más
-    lejos — no puede producir los tramos que el informe espera, y la simulación con `--voz local`
-    fallaba por eso («hubo 0 tramos de sonidero… se esperaban 4»)."""
-    if not voz:
-        return 0
-    filtros = {f.filtro for f in n.personaje(slug).paquete.biblia.emociones.filtros_de_voz.values()}
-    return 2 if "grave_eco" in filtros else 0
-
-
 def _simular(args, n, tmp: str, reloj) -> int:
     from .reloj import HORA
     from .simulacion import Escenario, Simulacion, correr_varias
@@ -496,7 +485,7 @@ def _simular(args, n, tmp: str, reloj) -> int:
         voz = _voz_local(tmp, reloj) if args.voz == "local" else None
         reporte = Simulacion(n, slugs[0], Escenario(semilla=args.semilla, duracion_ms=int(args.horas * HORA),
                                                     cerebro=args.cerebro,
-                                                    saludos_sonidero=_saludos_sonidero(n, slugs[0], voz)),
+                                                    saludos_sonidero=2 if voz else 0),
                              voz=voz).correr()
         print(json.dumps(reporte.metricas, indent=2, ensure_ascii=False, default=str))
         print(f"\n{args.horas} h simuladas en {time.time() - inicio:.1f} s")
@@ -510,7 +499,7 @@ def _simular(args, n, tmp: str, reloj) -> int:
         voz = _voz_local(tmp, reloj, f"voz-{slug}") if args.voz == "local" else None
         sims.append(Simulacion(n, slug, Escenario(semilla=args.semilla + i, duracion_ms=int(args.horas * HORA),
                                                   cerebro=args.cerebro,
-                                                  saludos_sonidero=_saludos_sonidero(n, slug, voz)), voz=voz))
+                                                  saludos_sonidero=2 if voz else 0), voz=voz))
     reportes = correr_varias(sims)
     malo = False
     for slug, reporte in zip(slugs, reportes):
