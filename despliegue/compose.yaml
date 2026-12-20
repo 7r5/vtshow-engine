@@ -39,11 +39,18 @@ services:
   respaldo:
     image: vtshow-nucleo:2.0.0a1
     restart: unless-stopped
-    depends_on: [nucleo]
+    # Espera a que el Núcleo esté healthy (su healthcheck es el de la imagen), no solo
+    # arrancado: si respaldo corre antes de que el Núcleo cree sus .db, respalda 0
+    # archivos y duerme su primera hora entera.
+    depends_on:
+      nucleo:
+        condition: service_healthy
     command: ["vtshow", "respaldar", "--destino", "/respaldos", "--cada-min", "60", "--conservar", "72"]
     # Healthcheck propio: el de la imagen mira el 8770 y aquí no hay nada en ese
     # puerto (siempre salía unhealthy). Lo que dice si el respaldo vive es la edad
-    # del último respaldo: con --cada-min 60, más de 2 h sin uno nuevo es fallo.
+    # del último respaldo. El tope de 120 min es EL DOBLE de --cada-min 60 (un ciclo
+    # perdido se tolera; dos, no): si cambias --cada-min, cambia también el -mmin —
+    # la prueba de despliegue exige que sea al menos el doble.
     healthcheck:
       test: ["CMD-SHELL", "find /respaldos -type f -name '*.db' -mmin -120 -print -quit | grep -q ."]
       interval: 60s
@@ -112,13 +119,18 @@ services:
     depends_on: [nucleo]
     command: ["vtshow", "cerebro", "--api", "http://nucleo:8770", "--personaje", "${VTSHOW_PERSONAJE:-}"]
     # Healthcheck propio: el de la imagen mira el 8770 y el Cerebro no escucha en
-    # ningún puerto. Lo único que se puede mirar es que su proceso (el PID 1 del
-    # contenedor) siga siendo el Cerebro.
+    # ningún puerto. Su bucle toca /tmp/vtshow-cerebro-latido al completar cada ciclo
+    # y aquí se mira la edad de ese latido: un Cerebro colgado a media llamada o que
+    # perdió el Núcleo deja de tocarlo. (El chequeo anterior miraba que el PID 1
+    # siguiera siendo «cerebro»: con el comando en forma exec eso no puede fallar
+    # nunca — si el proceso muere, el contenedor se detiene, no sale unhealthy.)
+    # 5 min cubre de sobra la espera máxima entre ciclos cuando el Núcleo no
+    # responde (el backoff del bucle topa en 60 s).
     healthcheck:
-      test: ["CMD", "python", "-c", "import sys; partes = open('/proc/1/cmdline', 'rb').read().split(b'\\0'); sys.exit(0 if b'cerebro' in partes else 1)"]
+      test: ["CMD-SHELL", "find /tmp -maxdepth 1 -name 'vtshow-cerebro-latido' -mmin -5 -print -quit | grep -q ."]
       interval: 30s
       timeout: 5s
-      start_period: 20s
+      start_period: 60s
     environment:
       TZ: America/Mexico_City
       VTSHOW_TOKEN_CEREBRO: ${VTSHOW_TOKEN_CEREBRO:-}
@@ -140,12 +152,12 @@ services:
     restart: unless-stopped
     depends_on: [nucleo]
     command: ["vtshow", "cerebro", "--api", "http://nucleo:8770", "--personaje", "${VTSHOW_PERSONAJE:-}"]
-    # El mismo healthcheck propio que `cerebro`: su proceso, no el puerto 8770.
+    # El mismo healthcheck propio que `cerebro`: la edad de su latido, no el puerto 8770.
     healthcheck:
-      test: ["CMD", "python", "-c", "import sys; partes = open('/proc/1/cmdline', 'rb').read().split(b'\\0'); sys.exit(0 if b'cerebro' in partes else 1)"]
+      test: ["CMD-SHELL", "find /tmp -maxdepth 1 -name 'vtshow-cerebro-latido' -mmin -5 -print -quit | grep -q ."]
       interval: 30s
       timeout: 5s
-      start_period: 20s
+      start_period: 60s
     environment:
       TZ: America/Mexico_City
       VTSHOW_TOKEN_CEREBRO: ${VTSHOW_TOKEN_CEREBRO:-}

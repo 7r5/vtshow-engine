@@ -61,16 +61,36 @@ def test_el_nucleo_es_el_unico_que_puede_heredar_el_healthcheck_de_la_imagen():
 
 
 def test_el_respaldo_se_vigila_por_la_edad_de_su_ultimo_respaldo():
-    texto = _texto_del_test(COMPOSE["services"]["respaldo"])
+    import re
+    respaldo = COMPOSE["services"]["respaldo"]
+    texto = _texto_del_test(respaldo)
     assert "/respaldos" in texto and ".db" in texto, "su salud es que haya respaldos"
-    assert "120" in texto, "con --cada-min 60, el tope es ~2 h sin un respaldo nuevo"
+    comando = [str(p) for p in respaldo["command"]]
+    cada_min = int(comando[comando.index("--cada-min") + 1])
+    tope = int(re.search(r"-mmin -(\d+)", texto).group(1))
+    assert tope >= 2 * cada_min, (
+        f"el tope del healthcheck ({tope} min) tiene que ser al menos el doble de --cada-min "
+        f"({cada_min}): un ciclo perdido se tolera, dos no; si cambias uno, cambia el otro"
+    )
 
 
-def test_el_cerebro_se_vigila_por_su_proceso_no_por_un_puerto():
+def test_el_respaldo_espera_a_que_el_nucleo_este_healthy():
+    depende = COMPOSE["services"]["respaldo"]["depends_on"]
+    assert depende["nucleo"]["condition"] == "service_healthy", (
+        "si respaldo arranca antes de que el Núcleo cree sus .db, respalda 0 archivos "
+        "y duerme su primera hora entera"
+    )
+
+
+def test_el_cerebro_se_vigila_por_el_latido_de_su_bucle_no_por_su_proceso():
     for nombre in ("cerebro", "cerebro-meta"):
         texto = _texto_del_test(COMPOSE["services"][nombre])
-        assert "/proc/1/cmdline" in texto and "cerebro" in texto, (
-            f"{nombre} no escucha en ningún puerto: se vigila que su proceso siga vivo"
+        assert "vtshow-cerebro-latido" in texto and "-mmin" in texto, (
+            f"{nombre} no escucha en ningún puerto: se vigila la edad del latido que su bucle toca"
+        )
+        assert "/proc/1/cmdline" not in texto, (
+            "mirar el cmdline del PID 1 no puede fallar nunca con el comando en forma exec: "
+            "si el proceso muere, el contenedor se detiene, no sale unhealthy"
         )
 
 
@@ -95,13 +115,30 @@ def test_el_comando_del_respaldo_distigue_respaldo_fresco_viejo_y_ausente(tmp_pa
     assert _correr(comando, reemplazos) == 1, "el último respaldo tiene 3 h: unhealthy, como debe ser"
 
 
-def test_el_comando_del_cerebro_distigue_su_proceso_de_otro(tmp_path):
-    script = [p for p in COMPOSE["services"]["cerebro"]["healthcheck"]["test"] if "cmdline" in str(p)][0]
-    suyo = tmp_path / "cmdline-cerebro"
-    suyo.write_bytes(b"python\0/usr/local/bin/vtshow\0cerebro\0--api\0http://nucleo:8770\0")
-    ajeno = tmp_path / "cmdline-otro"
-    ajeno.write_bytes(b"python\0/usr/local/bin/vtshow\0servir\0--puerto\08770\0")
-    for ruta, esperado in ((suyo, 0), (ajeno, 1)):
-        codigo = script.replace("/proc/1/cmdline", str(ruta))
-        r = subprocess.run(["python3", "-c", codigo], capture_output=True)
-        assert r.returncode == esperado, f"cmdline de {ruta.name}: esperaba {esperado}"
+@pytest.mark.skipif(os.name != "posix" or shutil.which("find") is None, reason="el comando de salud usa find y sh")
+def test_el_comando_del_cerebro_distigue_latido_fresco_viejo_y_ausente(tmp_path):
+    comando = _texto_del_test(COMPOSE["services"]["cerebro"]).removeprefix("CMD-SHELL ")
+    reemplazos = {"/tmp": str(tmp_path)}
+    assert _correr(comando, reemplazos) == 1, "sin latido no puede salir healthy"
+    latido = tmp_path / "vtshow-cerebro-latido"
+    latido.touch()
+    assert _correr(comando, reemplazos) == 0, "un latido de ahora lo deja healthy"
+    hace_10_min = time.time() - 10 * 60
+    os.utime(latido, (hace_10_min, hace_10_min))
+    assert _correr(comando, reemplazos) == 1, "un latido de hace 10 min es un Cerebro colgado: unhealthy"
+
+
+def test_el_ciclo_del_cerebro_toca_su_latido(tmp_path):
+    """El archivo que el healthcheck mira lo toca el bucle de verdad, al completar el ciclo."""
+    from vtshow.cerebro.trabajador import Cerebro
+
+    class Backend:
+        def latido(self, estado):
+            pass
+
+    c = Cerebro.__new__(Cerebro)
+    c.latido = tmp_path / "vtshow-cerebro-latido"
+    c.turno = lambda: None
+    c.backend = Backend()
+    c._ciclo()
+    assert c.latido.exists()
