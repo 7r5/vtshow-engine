@@ -907,17 +907,31 @@ def test_se_nota_si_el_rele_no_revisa_la_autorizacion():
     detecta(_sin_revisar_autorizacion, tw.verificar_sin_autorizacion_no_sale)
 
 
-def test_se_nota_que_el_filtro_de_vuelta_no_suelte_lo_retenido():
-    """La casilla del #96 que la re-review del #103 echó en falta: si `soltar` pierde lo retenido,
-    el principio de la clave que quedó a medias nunca llega a su destino."""
-    detecta(lambda mp: mp.setattr(twitch_mod.ReemplazoEnFlujo, "soltar", lambda self: b""),
-            tw.verificar_retencion_y_soltar_del_filtro)
+def test_se_nota_que_el_reescritor_no_suelte_lo_retenido():
+    """La casilla del #96 tras la re-review de las 16:30 del #103: las mutaciones viejas rompían
+    el filtro de bytes que el relé ya no usa, así que no cuidaban nada. Esta rompe el `soltar`
+    del reescritor real: si pierde lo retenido, el handshake que llegó a trozos nunca sale."""
+    detecta(lambda mp: mp.setattr(twitch_mod.ReescritorRtmp, "soltar", lambda self: b""),
+            tw.verificar_soltar_del_reescritor)
 
 
-def test_se_nota_que_el_filtro_de_vuelta_no_retenga_el_principio():
-    """Y si `alimentar` no retiene el principio de lo buscado, una clave partida entre dos trozos
-    pasa sin reemplazarse: la mitad sale tal cual en el primer trozo."""
-    def sin_retencion(self, datos):
-        return datos.replace(self.buscar, self.reemplazar)
-    detecta(lambda mp: mp.setattr(twitch_mod.ReemplazoEnFlujo, "alimentar", sin_retencion),
-            tw.verificar_retencion_y_soltar_del_filtro)
+def test_se_nota_que_el_estado_se_aplique_antes_del_chunk_entero():
+    """Y esta aplica el delta de un fmt 1/2 al PARSEAR la cabecera, antes de saber si el chunk
+    llegó entero — el bug de timestamps de la re-review anterior —: partido en dos trozos, el
+    delta se suma dos veces y la verificación de marcas lo nota."""
+    original = twitch_mod.ReescritorRtmp._un_chunk
+
+    def prematuro(self):
+        buf = self._buf
+        if getattr(self, "_fase", 0) == 2 and buf:
+            b0 = buf[0]
+            fmt, csid = b0 >> 6, b0 & 0x3F
+            if fmt in (1, 2) and csid >= 2:
+                mh = {1: 7, 2: 3}[fmt]
+                if len(buf) >= 4 and len(buf) < 1 + mh + 4:   # ya se leen los 3 bytes del delta, sin chunk entero
+                    estado = self._estados.get(csid)
+                    if estado is not None and estado.iniciado:
+                        estado.marca += int.from_bytes(buf[1:4], "big")
+        return original(self)
+    detecta(lambda mp: mp.setattr(twitch_mod.ReescritorRtmp, "_un_chunk", prematuro),
+            tw.verificar_estado_hasta_chunk_entero)
