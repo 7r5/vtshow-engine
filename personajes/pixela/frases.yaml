@@ -23,6 +23,10 @@ bits:                  # {nombre} {cantidad}
   - "¡{nombre}, gracias por esos {cantidad} bits!"
 follow:                # {nombre}
   - "{nombre}, ¡gracias por el follow! Bienvenido."
+raid:                  # {nombre} {cantidad}
+  - "¡{nombre}, gracias por esa raid con {cantidad} personas! ¡Bienvenidos todos!"
+canje:                 # {nombre}
+  - "¡{nombre}, gracias por tu canje!"
 acuse_cancion:         # {nombre} {titulo}
   - "{nombre}, ya mandé a producir tu canción: {titulo}."
 cancion_ya_pedida:     # {nombre} {titulo}

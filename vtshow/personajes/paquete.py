@@ -48,7 +48,7 @@ FRASES_REQUERIDAS: dict[str, set[str]] = {
     "saludo_varios": {"nombres"},
     "saludo_generico": set(),
     "saludo_cumpleanos": {"nombre"},
-    "sub": {"nombre"},
+    "sub": {"nombre", "cantidad"},
     "donacion": {"nombre"},
     "bits": {"nombre", "cantidad"},
     "follow": {"nombre"},

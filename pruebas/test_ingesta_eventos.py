@@ -278,3 +278,92 @@ def test_mensaje_retenido_v2_lee_la_categoria_de_automod():
         "blocked_term": None}, meta_id="meta-10")
     assert ev["tipo"] == "automod_retenido"
     assert ev["datos"]["categoria"] == "harassment" and ev["datos"]["motivo"] == "automod"
+
+
+# ── re-review del #106: lo que el `except` se tragaba, la cantidad del regalo
+#    y el agradecimiento de raids y canjes ─────────────────────────────
+
+
+def test_un_error_irreparable_al_suscribir_sube_y_no_se_traga(tmp_path):
+    """`ErrorIrreparable` (el par rotado no se pudo guardar) NO es un fallo de
+    suscripción más: sube de `suscribir_todo` para que el servicio pare, no
+    sigue con credenciales muertas registrado como un fallo por tipo."""
+    import pytest
+
+    from vtshow.ingesta.secretos import ErrorIrreparable
+
+    falso = t.HelixFalso()
+    cred, ruta = t.credenciales(tmp_path)
+    helix = falso.helix(cred, ruta)
+    original = helix._suscribir
+
+    def rota(session_id, tipo, version, condicion, *, canal=False):
+        if tipo == "channel.follow":
+            raise ErrorIrreparable("el par de tokens nuevo no se pudo guardar")
+        return original(session_id, tipo, version, condicion, canal=canal)
+
+    helix._suscribir = rota
+    with pytest.raises(ErrorIrreparable):
+        helix.suscribir_todo("sesion-1")
+
+
+def test_el_fallo_del_chat_es_fatal_para_la_sesion(tmp_path):
+    """Si `channel.chat.message` falla (403), la sesión no sigue viva sin chat:
+    el error sube de `suscribir_todo` y el bucle de entrada reconecta en fresco.
+    El aislamiento es para los demás tipos, no para el chat."""
+    import httpx as _httpx
+    import pytest
+
+    from vtshow.ingesta.secretos import ErrorTwitch
+    from vtshow.ingesta.twitch import Helix
+
+    def manejar(request):
+        import json as _json
+        cuerpo = _json.loads(request.content or b"{}")
+        if cuerpo.get("type") == "channel.chat.message":
+            return _httpx.Response(403, json={"message": "missing scope"})
+        return _httpx.Response(202, json={"data": [{"id": "sub-1", "status": "enabled"}]})
+
+    cred, ruta = t.credenciales(tmp_path)
+    helix = Helix(cred, ruta, cliente=_httpx.Client(transport=_httpx.MockTransport(manejar)))
+    with pytest.raises(ErrorTwitch):
+        helix.suscribir_todo("sesion-1")
+
+
+def test_el_regalo_de_subs_se_agadece_con_su_cantidad(p, reloj, tmp_path):
+    """La alerta de quien regala usa el total: un regalo de 5 no suena como una
+    sub suelta. La cantidad llega a la tarea de alerta de la receta `sub`."""
+    en_vivo(p, reloj)
+    cruda = _notificacion_cruda("channel.subscription.gift", {
+        "user_id": "999", "user_login": "ana", "user_name": "Ana",
+        "broadcaster_user_id": "111", "total": 5, "tier": "1000",
+        "cumulative_total": 5, "is_anonymous": False}, "meta-regalo-1")
+    ad = _adaptador_con(p, tmp_path, [cruda])
+    ad.bucle_entrada(max_mensajes=2)
+    filas = p.db.todos("SELECT id FROM tareas WHERE tipo = 'alerta'")
+    assert len(filas) == 1
+    pasos = p.db.todos("SELECT parametros FROM pasos WHERE tarea_id = ?", (filas[0]["id"],))
+    todo = " ".join(str(f["parametros"] or "") for f in pasos)
+    assert "Ana" in todo and "5" in todo, todo
+
+
+def test_la_raid_y_el_canje_se_agradecen_por_nombre(p, reloj, tmp_path):
+    """#33 pide agradecer raids y canjes por nombre, como subs y bits."""
+    en_vivo(p, reloj)
+    mensajes = [
+        _notificacion_cruda("channel.raid", {
+            "from_broadcaster_user_id": "777", "from_broadcaster_user_login": "canalvecino",
+            "from_broadcaster_user_name": "CanalVecino", "to_broadcaster_user_id": "111",
+            "viewers": 42}, "meta-raid-1"),
+        _notificacion_cruda("channel.channel_points_custom_reward_redemption.add", {
+            "id": "canje-1", "user_id": "999", "user_login": "ana", "user_name": "Ana",
+            "broadcaster_user_id": "111", "user_input": "¡ese sombrero!",
+            "status": "unfulfilled", "redeemed_at": "2026-12-18T14:00:00.000Z",
+            "reward": {"id": "rec-1", "title": "Cambia el sombrero", "cost": 300}}, "meta-canje-1"),
+    ]
+    ad = _adaptador_con(p, tmp_path, mensajes)
+    ad.bucle_entrada(max_mensajes=3)
+    textos = [f["texto"] for f in p.db.todos(
+        "SELECT texto FROM tareas WHERE tipo = 'alerta' ORDER BY id")]
+    assert any("CanalVecino" in (x or "") and "42" in (x or "") for x in textos), textos
+    assert any("Ana" in (x or "") for x in textos), textos
