@@ -151,7 +151,17 @@ class Fila:
             filtro = ""
             if "solo_ordenes" in frenos:
                 filtro = " AND origen IN (" + ",".join(f"'{o}'" for o in ORIGENES_ORDENES) + ")"
-            if s.get("espera_al_aire_en") is not None and s.get("abierta_en") is None:
+            if s["estado"] == "en_vivo" and s.get("abierta_en") is not None and self.db.uno(
+                    "SELECT 1 FROM tareas WHERE sesion_id = ? AND clave_idempotencia = ? "
+                    "AND estado = 'pendiente'", (s["id"], f"apertura-{s['id']}")):
+                # Recién abierto: mientras `apertura-{id}` no termine, solo
+                # se sirve ella. Lo encolado durante la espera (una alerta de
+                # sub es prioridad 0 y la apertura es 4) no puede sonar antes
+                # que la apertura: la primera voz al abrir es la apertura, no
+                # un «gracias por la sub» con la escena todavía en ESPERA
+                # (review de #104).
+                filtro += f" AND clave_idempotencia = 'apertura-{s['id']}'"
+            if s["estado"] == "en_vivo" and s.get("espera_al_aire_en") is not None and s.get("abierta_en") is None:
                 # Al aire en la escena de espera, pero el show aún no abrió
                 # (#27): el Conductor solo puede tomar la tarea que pone la
                 # escena ESPERA. Saludos, alertas y líneas del Cerebro esperan

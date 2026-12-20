@@ -347,17 +347,87 @@ def test_paquete_sin_receta_de_apertura_abre_y_ya_no_se_puede_reprogramar(nucleo
 
 def test_cortar_durante_la_espera_no_dice_la_despedida(nucleo, p, reloj, mundo):
     """Review de #104 (baja): cortar antes de abrir no corre la receta de
-    cierre completa; el show nunca abrió."""
+    cierre completa; el show nunca abrió. Y (re-review): el corte sí limpia
+    la sesión como `terminar_sesion` — pendientes canceladas, chat cancelado
+    y encargos sin decir — y la escena pasa a DESPEDIDA sin la receta."""
+    from vtshow.nucleo import chat as chat_nucleo
     tid, inicio = _turno_reprogramable(nucleo, reloj)
     nuevo = inicio + 25 * MINUTO
     _reprogramar(nucleo, p, "rep-corte-espera", nuevo, "al_aire_en_espera")
     reloj.avanzar(inicio - reloj.ahora())
     _tick_con_conductor(nucleo, p)
-    assert p.fila.sesion_activa()["espera_al_aire_en"] == inicio
+    s = p.fila.sesion_activa()
+    assert s["espera_al_aire_en"] == inicio
+    mundo.vaciar()
+    assert mundo.escena.actual() == p.paquete.escenas["ESPERA"]
+    # Trabajo encolado durante la espera, un mensaje de chat y un encargo:
+    # nada de eso puede quedar vivo tras el corte.
+    p.fila.encolar(tipo="linea", prioridad=1, origen="sistema", clave="linea-antes-del-corte",
+                   texto="esto no suena", sesion_id=s["id"])
+    chat_nucleo.encolar(p, texto="aviso que no sale", origen="manager", clave="chat-antes-del-corte",
+                        sesion_id=s["id"])
+    p.db.ejecutar("INSERT INTO pendientes_cierre (sesion_id, tipo, texto, creado_en) VALUES (?, 'decir', ?, ?)",
+                  (s["id"], "felicita a ana al cierre", reloj.ahora()))
     r = nucleo.programador.cerrar_ahora("pixela", "el manager cortó el stream")
-    assert r["estado"] == "abortada"
-    assert p.sesion(r["sesion_id"])["estado"] == "abortada"
+    assert r["estado"] == "cierre"
+    assert p.sesion(r["sesion_id"])["estado"] == "cierre"
     assert p.db.valor("SELECT COUNT(*) FROM tareas WHERE clave_idempotencia LIKE 'cierre-%'") == 0
+    assert p.db.valor("SELECT estado FROM tareas WHERE clave_idempotencia = 'linea-antes-del-corte'") == "cancelada"
+    assert p.db.valor("SELECT estado FROM mensajes_chat WHERE clave_idempotencia LIKE 'chat-antes-del-corte%'") == "cancelado"
+    assert p.db.valor("SELECT estado FROM pendientes_cierre WHERE sesion_id = ?", (s["id"],)) == "no_dicho"
+    # La única tarea viva es la que pone la escena DESPEDIDA, sin receta de cierre.
+    vivas = [f["clave_idempotencia"] for f in p.db.todos(
+        "SELECT clave_idempotencia FROM tareas WHERE sesion_id = ? AND estado = 'pendiente'", (s["id"],))]
+    assert vivas == [f"despedida-{s['id']}"]
+    mundo.vaciar()
+    assert mundo.escena.actual() == p.paquete.escenas["DESPEDIDA"]
+    assert not [a for a in mundo.voz.registro if a.texto], "sin receta de cierre no se dice ninguna despedida"
+    nucleo.programador.tick()
+    assert p.sesion(s["id"])["estado"] == "terminada"
+    assert nucleo.anfitrion.turno(tid)["estado"] == "terminado"
+
+
+def test_al_abrir_lo_encolado_en_la_espera_suena_despues_de_la_apertura(nucleo, p, reloj, mundo):
+    """Re-review de #104: una alerta de sub (prioridad 0) que llega durante
+    la espera no puede sonar antes que `apertura-{id}` (prioridad 4) al
+    abrir: mientras la apertura no termine, la fila solo la sirve a ella."""
+    tid, inicio = _turno_reprogramable(nucleo, reloj)
+    nuevo = inicio + 25 * MINUTO
+    _reprogramar(nucleo, p, "rep-alerta-espera", nuevo, "al_aire_en_espera")
+    reloj.avanzar(inicio - reloj.ahora())
+    _tick_con_conductor(nucleo, p)
+    s = p.fila.sesion_activa()
+    assert s["espera_al_aire_en"] == inicio and s["abierta_en"] is None
+    p.fila.encolar(tipo="linea", prioridad=0, origen="alerta", clave="alerta-en-espera",
+                   texto="¡gracias por la sub, en plena espera!", sesion_id=s["id"])
+    mundo.vaciar()
+    assert p.db.valor("SELECT estado FROM tareas WHERE clave_idempotencia = 'alerta-en-espera'") == "pendiente"
+
+    reloj.avanzar(nuevo - reloj.ahora())
+    _tick_con_conductor(nucleo, p)
+    assert p.fila.sesion_activa()["abierta_en"] == nuevo
+    hechas = mundo.vaciar()
+    claves = [h["clave_idempotencia"] for h in hechas]
+    assert claves[0] == f"apertura-{s['id']}", f"la primera tarea al abrir fue {claves[0]}, no la apertura"
+    assert "alerta-en-espera" in claves and claves.index("alerta-en-espera") > 0
+    assert p.db.valor("SELECT estado FROM tareas WHERE clave_idempotencia = 'alerta-en-espera'") == "hecha"
+    textos = [a.texto for a in mundo.voz.registro if a.texto]
+    assert textos and "gracias por la sub" not in textos[0]
+
+
+def test_durante_la_espera_al_aire_la_salud_si_se_revisa(nucleo, p, reloj):
+    """Re-review de #104: el `return` de la espera no puede saltarse
+    `salud.revisar`: con el Conductor caído durante la espera (el stream
+    está al aire) tiene que saltar la alarma de salud."""
+    tid, inicio = _turno_reprogramable(nucleo, reloj)
+    nuevo = inicio + 25 * MINUTO
+    _reprogramar(nucleo, p, "rep-salud-espera", nuevo, "al_aire_en_espera")
+    reloj.avanzar(inicio - reloj.ahora())
+    _tick_con_conductor(nucleo, p)
+    assert p.fila.sesion_activa()["espera_al_aire_en"] == inicio
+    reloj.avanzar(3 * MINUTO)   # conductor: umbral de 60 s; ingesta: 90 s
+    nucleo.programador.tick()   # sin conductor: nadie sondea la fila
+    assert any("conductor sin trabajo real" in a["mensaje"] for a in p.salud.alarmas_abiertas())
 
 
 # ── cocina ────────────────────────────────────────────────────────

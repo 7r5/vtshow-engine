@@ -157,8 +157,12 @@ class Programador:
                 en_espera = False
             if en_espera:
                 # Al aire en la escena de espera, pero el show aún no abrió:
-                # se detiene el trabajo del show (salud, ritmo y, en la fila,
-                # todo lo que no sea la tarea de espera) hasta que abra.
+                # se detiene el trabajo del show (ritmo y, en la fila, todo lo
+                # que no sea la tarea de espera) hasta que abra. La salud sí
+                # se revisa antes de salir: el stream está al aire y un
+                # Conductor caído durante la espera tiene que alarmar igual
+                # (review de #104).
+                p.salud.revisar(self.umbrales)
                 return
             p.salud.revisar(self.umbrales)
             ritmo.depurar(p)
@@ -166,7 +170,16 @@ class Programador:
                 self.iniciar_cierre(p, s["id"])
         elif s["estado"] == "cierre":
             cierre = p.db.uno("SELECT estado FROM tareas WHERE clave_idempotencia = ?", (f"cierre-{s['id']}",))
-            if (cierre and cierre["estado"] in ESTADOS_FINALES) or ahora >= s["fin_programado"] + CIERRE_MAXIMO_MS:
+            # Corte durante la espera al aire (ver `cerrar_ahora`): no hay
+            # receta de cierre, solo la tarea que pone la escena DESPEDIDA;
+            # cuando esa tarea termina, la sesión termina.
+            despedida = None
+            if s["abierta_en"] is None:
+                despedida = p.db.uno("SELECT estado FROM tareas WHERE clave_idempotencia = ?",
+                                     (f"despedida-{s['id']}",))
+            if (cierre and cierre["estado"] in ESTADOS_FINALES) \
+                    or (despedida and despedida["estado"] in ESTADOS_FINALES) \
+                    or ahora >= s["fin_programado"] + CIERRE_MAXIMO_MS:
                 self.terminar_sesion(p, s["id"], "fin del turno")
 
     # ── transiciones ──────────────────────────────────────────────
@@ -239,14 +252,21 @@ class Programador:
         for e in encargos:
             p.db.ejecutar("UPDATE pendientes_cierre SET estado = 'incluido' WHERE id = ?", (e["id"],))
 
-    def terminar_sesion(self, p: "NucleoPersonaje", sesion_id: int, motivo: str) -> None:
+    def _limpiar_sesion(self, p: "NucleoPersonaje", sesion_id: int, motivo: str,
+                        *, excepto: tuple[int, ...] = ()) -> None:
+        """La limpieza de `terminar_sesion`, reusable: interrumpir lo que
+        suena, cancelar lo pendiente (salvo `excepto`), cancelar los mensajes
+        de chat encolados y dejar los encargos de cierre sin decir."""
         en_curso = p.fila.en_curso()
         if en_curso:
-            p.fila.interrumpir(en_curso["id"], "fin de la sesión")
-        p.fila.cancelar_pendientes(sesion_id, "fin de la sesión")
+            p.fila.interrumpir(en_curso["id"], motivo)
+        p.fila.cancelar_pendientes(sesion_id, motivo, excepto=excepto)
         chat.cancelar(p, sesion_id)
         p.db.ejecutar("UPDATE pendientes_cierre SET estado = 'no_dicho' WHERE sesion_id = ? "
                       "AND estado IN ('pendiente','incluido')", (sesion_id,))
+
+    def terminar_sesion(self, p: "NucleoPersonaje", sesion_id: int, motivo: str) -> None:
+        self._limpiar_sesion(p, sesion_id, "fin de la sesión")
         self._resumen(p, sesion_id)
         s = p.sesion(sesion_id)
         p.poner_estado_sesion(sesion_id, "terminada", motivo)
@@ -294,12 +314,29 @@ class Programador:
             raise Rechazado("sin_sesion_activa", "no hay un stream activo")
         if s["estado"] == "en_vivo" and s["espera_al_aire_en"] is not None and s["abierta_en"] is None:
             # Cortar durante la espera al aire: el show nunca abrió, así que
-            # no hay despedida que decir. Se aborta sin la receta de cierre
-            # (review de #104).
-            p.poner_estado_sesion(s["id"], "abortada", motivo)
+            # no hay despedida que decir (sin la receta de cierre). Pero la
+            # sesión sí se limpia como en `terminar_sesion` (interrumpir,
+            # cancelar pendientes, chat y encargos) y la escena pasa a
+            # DESPEDIDA con una tarea de escena sola, la única que queda
+            # viva: la sesión queda en «cierre» y, cuando el Conductor la
+            # termina, el Programador termina la sesión (review de #104).
+            nombre = p.paquete.escenas.get("DESPEDIDA")
+            if nombre is None:
+                self._limpiar_sesion(p, s["id"], motivo)
+                p.poner_estado_sesion(s["id"], "abortada", motivo)
+                if s["turno_ref"]:
+                    self.anfitrion.poner_estado_turno(s["turno_ref"], "cancelado", motivo)
+                return {"sesion_id": s["id"], "estado": "abortada"}
+            despedida_id = p.fila.encolar(
+                tipo="seccion", prioridad=4, origen="sistema", clave=f"despedida-{s['id']}",
+                receta="despedida",
+                pasos=[PasoDef("escena", parametros={"logica": "DESPEDIDA", "nombre": nombre})],
+                sesion_id=s["id"])
+            self._limpiar_sesion(p, s["id"], motivo, excepto=(despedida_id,))
+            p.poner_estado_sesion(s["id"], "cierre")
             if s["turno_ref"]:
-                self.anfitrion.poner_estado_turno(s["turno_ref"], "cancelado", motivo)
-            return {"sesion_id": s["id"], "estado": "abortada"}
+                self.anfitrion.poner_estado_turno(s["turno_ref"], "cerrando")
+            return {"sesion_id": s["id"], "estado": "cierre"}
         if s["estado"] == "en_vivo":
             self.iniciar_cierre(p, s["id"])
             return {"sesion_id": s["id"], "estado": "cierre"}
