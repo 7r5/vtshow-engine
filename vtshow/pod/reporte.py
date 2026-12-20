@@ -1,7 +1,8 @@
 """El reporte del pod al Núcleo: lo que el preflight del Programador revisa antes de abrir un turno (#28).
 
 El Conductor corre dentro del pod, junto a la página, FFmpeg y MediaMTX: cada ~30 s arma este
-estado chico y lo manda con su latido (`reportar_pod`). El Núcleo no se lo cree porque sí: cada
+estado chico y lo manda por su propio endpoint (`reportar_pod` → `POST …/pod`, nunca con el
+latido del Conductor). El Núcleo no se lo cree porque sí: cada
 campo es una medición de verdad, no una declaración — la página se lee de su `/v1/estado`, el
 audio se mide con `volumedetect` sobre el stream que MediaMTX ya está sirviendo, y FFmpeg vale
 por la salud del supervisor (`pod salud`). Lo que no se pudo medir va en None: el preflight
@@ -50,6 +51,33 @@ def medir_audio_db(destino: str, ffmpeg: str = "ffmpeg", segundos: int = 3,
     if m is None:
         return None
     return PISO_DB if m.group(1) == "-inf" else float(m.group(1))
+
+
+def pedir_escena_inicial(url_escenas: str = "http://127.0.0.1:8773",
+                         cliente: httpx.Client | None = None) -> bool:
+    """Pide la escena inicial a la página, si no está ya en ella. True si quedó pedida.
+
+    El pod corre siempre y la receta de cierre deja la página en la escena de despedida:
+    sin esto, el preflight del SIGUIENTE stream abortaba por «la página está en la escena
+    GRACIAS». Pedirla es seguro solo sin show en curso (quien llama — el bucle de reporte
+    del Conductor — lo garantiza: no hay tarea ejecutándose ni reciente); la verificación
+    sigue siendo del preflight, que lee la escena de vuelta en el reporte.
+    """
+    cliente = cliente or httpx.Client(timeout=2.0)
+    try:
+        escenario = cliente.get(f"{url_escenas}/escenario.json").json()
+        estado = cliente.get(f"{url_escenas}/v1/estado").json()
+    except (httpx.HTTPError, ValueError):
+        return False
+    inicial = escenario.get("inicial")
+    actual = (estado.get("estado") or {}).get("escena")
+    if not inicial or actual is None or actual == inicial:
+        return actual == inicial and bool(inicial)
+    try:
+        r = cliente.post(f"{url_escenas}/v1/ordenes", json={"tipo": "escena", "nombre": inicial})
+    except httpx.HTTPError:
+        return False
+    return r.status_code == 200
 
 
 def mediamtx_listo(destino: str, conectar=socket.create_connection) -> bool:

@@ -191,8 +191,19 @@ def _bucle_reporte_pod(conductor: Conductor, parar: threading.Event, url_escenas
         log.warning("sin reporte del pod: no se pudo leer su configuración (%s)", e)
         return
     from ..pod import reporte as reporte_pod
+    from ..reloj import MINUTO
     while not parar.is_set():
         try:
+            # Sin show en curso (ni tarea ejecutándose ni una terminada hace menos de
+            # 5 min), la página debe estar en la escena inicial: el cierre anterior la
+            # dejó en la de despedida y el preflight del siguiente stream abortaría por
+            # eso. Se pide ANTES de reportar, y el preflight verifica la escena de vuelta
+            # en los reportes siguientes (reevalúa hasta la hora de inicio).
+            ultima = conductor.ultima_tarea_en
+            sin_show = not conductor.tarea_en_curso and \
+                (ultima is None or conductor.reloj.ahora() - ultima > 5 * MINUTO)
+            if sin_show:
+                reporte_pod.pedir_escena_inicial(url_escenas)
             conductor.nucleo.reportar_pod(reporte_pod.armar_reporte(cfg, url_escenas=url_escenas))
         except Exception as e:  # un reporte perdido no es un Conductor caído
             log.warning("el reporte del pod no llegó: %s", e)
