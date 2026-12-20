@@ -334,3 +334,193 @@ def test_cli_importa_y_error_sin_contenido(datos, personajes_dir, tmp_path, caps
                  "comunidad", "importar", str(ruta_mala), "--personaje", "pixela"]) == 2
     salida = capsys.readouterr().out
     assert "CANARIO-CLI" not in salida and "Traceback" not in salida
+
+
+# ── review 2 (PR #101): llaves, fusiones entre redes, CLI, privacidad ──
+
+def test_llave_duplicada_se_rechaza_sin_escribir(p):
+    datos = fans_falso()
+    datos["people"].append(dict(datos["people"][0]))   # misma key "fan_uno"
+    with pytest.raises(ErrorImportar):
+        importar_fans.importar(p, datos, fuente="fans.json")
+    assert all(v == 0 for v in conteos(p).values())
+
+
+def test_sin_key_el_mismo_username_en_dos_redes_son_dos_personas(p):
+    datos = {
+        "people": [
+            {"username": "mismo", "name": "IG", "platform_ids": {"instagram": "a1"},
+             "role": "fan", "tags": [], "temas": []},
+            {"username": "mismo", "name": "YT", "platform_ids": {"youtube": "b2"},
+             "role": "fan", "tags": [], "temas": []},
+        ],
+        "interactions": [], "identidades_entre_redes": {},
+    }
+    importar_fans.importar(p, datos, fuente="fans.json")
+    assert p.db.valor("SELECT COUNT(*) FROM personas WHERE fusionada_en IS NULL") == 2
+
+
+def test_respaldo_sin_platform_ids_no_absorbe_autor_de_otra_red(p):
+    datos = {
+        "people": [
+            {"key": "solo_ig", "username": "compartido", "name": "Solo IG",
+             "platforms": ["instagram"], "role": "fan", "tags": [], "temas": []},
+        ],
+        "interactions": [
+            {"id": "y1", "author_username": "compartido", "author_id": "yt-9",
+             "created_at": "2026-01-01T10:00:00Z", "platform": "youtube",
+             "source": "comentario", "text": "desde youtube", "temas": []},
+        ],
+        "identidades_entre_redes": {},
+    }
+    importar_fans.importar(p, datos, fuente="fans.json")
+    dueno = p.db.valor(
+        "SELECT i.persona_id FROM interacciones x JOIN identidades i ON i.id = x.identidad_id "
+        "WHERE x.mensaje_id = 'y1'")
+    solo_ig = p.comunidad.buscar("solo_ig")[0]["id"]
+    assert dueno != solo_ig
+    assert p.db.valor("SELECT COUNT(*) FROM personas WHERE fusionada_en IS NULL") == 2
+
+
+def test_vinculo_con_plataforma_no_cae_a_username_de_otra_red(p):
+    datos = fans_falso()
+    datos["identidades_entre_redes"]["vinculos_confirmados"] = [
+        {"a": {"platform": "youtube", "username": "fan_serio"},
+         "b": {"platform": "twitch", "username": "del_equipo"}}]
+    r = importar_fans.importar(p, datos, fuente="fans.json")
+    # fan_serio no tiene identidad de YouTube por username: la referencia no se
+    # resuelve en otra red y el vínculo se salta, sin fusionar a nadie por él.
+    assert r["vinculos_saltados"] == 1
+    assert p.db.valor("SELECT COUNT(*) FROM vinculos_identidad") == 0
+
+
+def test_plataformas_desconocidas_con_el_mismo_id_no_colisionan(p):
+    datos = {
+        "people": [
+            {"key": "en_bluesky", "username": "azul", "name": "Azul",
+             "platform_ids": {"bluesky": "123"}, "role": "fan", "tags": [], "temas": []},
+            {"key": "en_mastodon", "username": "mast", "name": "Mast",
+             "platform_ids": {"mastodon": "123"}, "role": "fan", "tags": [], "temas": []},
+        ],
+        "interactions": [
+            {"id": "m1", "author_username": "azul", "author_id": "123",
+             "created_at": "2026-01-01T10:00:00Z", "platform": "bluesky",
+             "source": "comentario", "text": "en bluesky", "temas": []},
+            {"id": "m1", "author_username": "mast", "author_id": "123",
+             "created_at": "2026-01-01T11:00:00Z", "platform": "mastodon",
+             "source": "comentario", "text": "en mastodon", "temas": []},
+        ],
+        "identidades_entre_redes": {},
+    }
+    r = importar_fans.importar(p, datos, fuente="fans.json")
+    assert r["guardadas"] == 2
+    assert p.db.valor("SELECT COUNT(*) FROM personas WHERE fusionada_en IS NULL") == 2
+    assert p.db.valor("SELECT COUNT(*) FROM identidades WHERE id_plataforma = 'bluesky:123'") == 1
+    assert p.db.valor("SELECT COUNT(*) FROM identidades WHERE id_plataforma = 'mastodon:123'") == 1
+    assert p.db.valor("SELECT COUNT(*) FROM interacciones") == 2
+
+
+def test_cumpleanos_inexistente_se_rechaza_al_validar(p):
+    datos = fans_falso()
+    datos["people"][0]["cumpleanos"] = {"dia": 31, "mes": 2}
+    with pytest.raises(ErrorImportar):
+        importar_fans.importar(p, datos, fuente="fans.json")
+    assert all(v == 0 for v in conteos(p).values())
+    datos["people"][0]["cumpleanos"] = {"dia": 29, "mes": 2}   # sin año: sí vale
+    importar_fans.importar(p, datos, fuente="fans.json")
+
+
+def test_no_recordar_aplica_en_la_primera_importacion_tras_un_vinculo(p):
+    datos = {
+        "people": [
+            {"key": "privada", "username": "privada", "name": "Privada",
+             "platform_ids": {"instagram": "p1"}, "role": "fan",
+             "tags": ["no_recordar"], "temas": []},
+            {"key": "publica", "username": "publica", "name": "Publica",
+             "platform_ids": {"instagram": "p2"}, "role": "fan", "tags": [], "temas": []},
+        ],
+        "interactions": [
+            {"id": "n1", "author_username": "publica", "author_id": "p2",
+             "created_at": "2026-01-01T10:00:00Z", "platform": "instagram",
+             "source": "comentario", "text": "TEXTO-QUE-NO-DEBE-QUEDAR", "temas": []},
+        ],
+        "identidades_entre_redes": {
+            "vinculos_confirmados": [{"a": "privada", "b": "publica"}],
+            "vinculos_probables": [], "no_confundir": []},
+    }
+    importar_fans.importar(p, datos, fuente="fans.json")   # UNA sola importación
+    fila = p.db.uno("SELECT texto, url, restringida FROM interacciones WHERE mensaje_id = 'n1'")
+    assert fila["texto"] is None and fila["restringida"] == 1
+
+
+def test_cambio_de_rol_se_revierte_al_reimportar(p):
+    datos = fans_falso()
+    importar_fans.importar(p, datos, fuente="fans.json")
+    equipo = p.comunidad.buscar("del_equipo")[0]
+    assert p.comunidad.persona(equipo["id"])["rol"] == "equipo"
+    datos["people"][3]["role"] = "fan"
+    importar_fans.importar(p, datos, fuente="fans.json")
+    assert p.comunidad.persona(equipo["id"])["rol"] == "fan"
+
+
+def test_autor_sin_author_id_no_recibe_id_inventado(p):
+    datos = {
+        "people": [
+            {"key": "conocida", "username": "conocida", "name": "Conocida",
+             "platform_ids": {"instagram": "c1"}, "role": "fan", "tags": [], "temas": []},
+        ],
+        "interactions": [
+            {"id": "s1", "author_username": "conocida",
+             "created_at": "2026-01-01T10:00:00Z", "platform": "instagram",
+             "source": "comentario", "text": "sin author_id, con identidad real", "temas": []},
+            {"id": "s2", "author_username": "fantasma",
+             "created_at": "2026-01-01T11:00:00Z", "platform": "instagram",
+             "source": "comentario", "text": "nadie sabe quien es", "temas": []},
+        ],
+        "identidades_entre_redes": {},
+    }
+    r = importar_fans.importar(p, datos, fuente="fans.json")
+    assert r["guardadas"] == 1 and r["sin_autor_descartadas"] == 1
+    assert p.db.valor("SELECT COUNT(*) FROM identidades WHERE id_plataforma IN ('conocida', 'fantasma')") == 0
+
+
+# ── CLI: cualquier error sin traceback, mapeo de roles ────────────
+
+def _correr_cli(datos_dir, personajes_dir, ruta, *extra):
+    return main(["--datos", str(datos_dir), "--personajes", str(personajes_dir),
+                 "comunidad", "importar", str(ruta), "--personaje", "pixela", *extra])
+
+
+@pytest.mark.parametrize("contenido", [
+    '{"people": [], "interactions": [{"id": "x", "created_at": NaN, "source": "comentario", "platform": "instagram", "author_id": "1"}]}',
+    '{"people": [], "interactions": [{"id": "x", "created_at": 1e308, "source": "comentario", "platform": "instagram", "author_id": "1"}]}',
+    '{"people": [], "interactions": [{"id": "x", "created_at": Infinity, "source": "comentario", "platform": "instagram", "author_id": "1"}]}',
+])
+def test_cli_fechas_hostiles_sin_traceback(datos, personajes_dir, tmp_path, capsys, contenido):
+    _alta(datos, personajes_dir)
+    ruta = tmp_path / "hostil.json"
+    ruta.write_text(contenido, encoding="utf-8")
+    assert _correr_cli(datos, personajes_dir, ruta) == 2
+    salida = capsys.readouterr().out
+    assert "Traceback" not in salida
+
+
+def test_cli_json_muy_anidado_sin_traceback(datos, personajes_dir, tmp_path, capsys):
+    _alta(datos, personajes_dir)
+    ruta = tmp_path / "anidado.json"
+    ruta.write_text("[" * 5000 + "]" * 5000, encoding="utf-8")
+    assert _correr_cli(datos, personajes_dir, ruta) == 2
+    assert "Traceback" not in capsys.readouterr().out
+
+
+def test_cli_mapeo_roles(datos, personajes_dir, tmp_path, capsys):
+    _alta(datos, personajes_dir)
+    datos_fans = fans_falso()
+    datos_fans["people"][3]["role"] = "staff_interno"
+    ruta = _archivo(tmp_path, datos_fans)
+    assert _correr_cli(datos, personajes_dir, ruta,
+                       "--mapeo-roles", '{"staff_interno": "equipo"}') == 0
+    capsys.readouterr()
+    import sqlite3
+    con = sqlite3.connect(datos / "personajes" / "pixela" / "nucleo.db")
+    assert con.execute("SELECT rol FROM personas WHERE nombre_publico = 'Del Equipo'").fetchone()[0] == "equipo"

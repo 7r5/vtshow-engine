@@ -35,6 +35,8 @@ Reglas del importador (reescritura del intento cerrado sin mezclar):
 """
 from __future__ import annotations
 
+import calendar
+import math
 import unicodedata
 from datetime import datetime
 from typing import TYPE_CHECKING
@@ -103,6 +105,29 @@ def _red(plataforma) -> str:
     return _REDES.get(_norm(plataforma or ""), "otra")
 
 
+def _es_desconocida(plataforma) -> bool:
+    n = _norm(plataforma or "")
+    return bool(n) and n not in _REDES
+
+
+def _clave_red(plataforma) -> str:
+    """Clave de búsqueda por red: una plataforma desconocida no colapsa en «otra»."""
+    n = _norm(plataforma or "")
+    if not n:
+        return "otra"
+    if n in _REDES:
+        return _REDES[n]
+    return f"otra:{n}"
+
+
+def _id_en_red(plataforma, idp) -> str:
+    """Id dentro de su red: en una plataforma desconocida lleva su prefijo (bluesky:123)."""
+    n = _norm(plataforma or "")
+    if n and n not in _REDES:
+        return f"{n}:{idp}"
+    return str(idp)
+
+
 def _error(posicion: str, problema: str) -> ErrorImportar:
     # Solo tipo de problema y posición: ningún valor del archivo.
     return ErrorImportar("archivo_invalido", f"{posicion}: {problema}")
@@ -116,18 +141,32 @@ def _es_id(valor) -> bool:
     return isinstance(valor, (str, int)) and not isinstance(valor, bool)
 
 
+_MS_MAX = 253402300799999  # 9999-12-31 en milisegundos
+
+
 def _ms(fecha, posicion: str) -> int | None:
     """Fecha del archivo a milisegundos. Un formato irreconocible es error de validación."""
     if fecha is None or fecha == "":
         return None
     if isinstance(fecha, (int, float)) and not isinstance(fecha, bool):
-        return int(fecha) if fecha >= 100_000_000_000 else int(fecha * 1000)
+        if isinstance(fecha, float) and not math.isfinite(fecha):
+            raise _error(posicion, "la fecha no es un número finito")
+        try:
+            resultado = int(fecha) if abs(fecha) >= 100_000_000_000 else int(fecha * 1000)
+        except (OverflowError, ValueError):
+            raise _error(posicion, "la fecha está fuera de rango") from None
+        if abs(resultado) > _MS_MAX:
+            raise _error(posicion, "la fecha está fuera de rango")
+        return resultado
     if not isinstance(fecha, str):
         raise _error(posicion, "se esperaba una fecha en texto o un número")
     try:
-        return int(datetime.fromisoformat(fecha.replace("Z", "+00:00")).timestamp() * 1000)
-    except ValueError:
+        resultado = int(datetime.fromisoformat(fecha.replace("Z", "+00:00")).timestamp() * 1000)
+    except (ValueError, OverflowError, OSError):
         raise _error(posicion, "la fecha no tiene un formato válido") from None
+    if abs(resultado) > _MS_MAX:
+        raise _error(posicion, "la fecha está fuera de rango")
+    return resultado
 
 
 # ── validación y normalización (no escribe nada) ──────────────────
@@ -140,9 +179,7 @@ class _PersonaPlan:
         for campo, valor in (("key", key), ("username", username), ("name", cruda.get("name"))):
             if valor is not None and not _es_texto(valor):
                 raise _error(f"{pos}.{campo}", "se esperaba texto")
-        self.key = str(key or username or "").strip()
-        if not self.key:
-            raise _error(pos, "falta un identificador (key o username)")
+        self.key_explicita = bool(key and str(key).strip())
         self.username = str(username).strip() if username else None
         nombre = cruda.get("name")
         self.nombre = nombre.strip() if nombre and nombre.strip() else self.username
@@ -156,18 +193,37 @@ class _PersonaPlan:
         if not isinstance(pids, dict):
             raise _error(f"{pos}.platform_ids", "se esperaba un objeto")
         self.platform_ids: list[tuple[str, str]] = []
+        self.claves_red: set[str] = set()
         for plataforma, idp in pids.items():
             if not _es_texto(plataforma):
                 raise _error(f"{pos}.platform_ids", "las plataformas son texto")
             if not _es_id(idp) or str(idp).strip() == "":
                 raise _error(f"{pos}.platform_ids", "cada id es texto o número no vacío")
-            self.platform_ids.append((_red(plataforma), str(idp)))
+            self.platform_ids.append((_red(plataforma), _id_en_red(plataforma, idp)))
+            self.claves_red.add(_clave_red(plataforma))
 
         plataformas = cruda.get("platforms")
         if plataformas is not None:
             if not isinstance(plataformas, list) or any(not _es_texto(x) for x in plataformas):
                 raise _error(f"{pos}.platforms", "se esperaba una lista de texto")
         self.redes_declaradas = {_red(x) for x in plataformas or []} | {r for r, _ in self.platform_ids}
+        self.claves_red |= {_clave_red(x) for x in plataformas or []}
+        # Llave efectiva: la explícita manda; sin ella, una construida con la
+        # red o los platform_ids, para que el mismo username en dos redes
+        # nunca sea la misma llave.
+        if not self.key_explicita and not self.username:
+            raise _error(pos, "falta un identificador (key o username)")
+        if self.key_explicita:
+            self.key = str(key).strip()
+        elif self.platform_ids:
+            detalle = ",".join(f"{r}:{i}" for r, i in sorted(self.platform_ids))
+            self.key = f"{self.username or ''}|{detalle}"
+        elif self.claves_red:
+            self.key = f"{self.username or ''}|{','.join(sorted(self.claves_red))}"
+        else:
+            self.key = str(username or "").strip()
+        if not self.key.strip("|,"):
+            raise _error(pos, "falta un identificador (key o username)")
 
         temas = cruda.get("temas")
         if temas is None:
@@ -192,6 +248,9 @@ class _PersonaPlan:
             if not (isinstance(dia, int) and not isinstance(dia, bool) and 1 <= dia <= 31
                     and isinstance(mes, int) and not isinstance(mes, bool) and 1 <= mes <= 12):
                 raise _error(f"{pos}.cumpleanos", "dia y mes son enteros en rango")
+            # Sin año: febrero admite 29, pero no 30 ni 31 (ni el 31 de abril, etc.).
+            if dia > calendar.monthrange(2000, mes)[1]:
+                raise _error(f"{pos}.cumpleanos", "ese dia no existe en ese mes")
             self.cumpleanos = (dia, mes)
 
 
@@ -257,6 +316,8 @@ class _InteraccionPlan:
             raise _error(f"{pos}.temas", "se esperaba una lista de texto")
 
         self.red = _red(cruda.get("platform"))
+        self.clave_red = _clave_red(cruda.get("platform"))
+        self.plataforma_desconocida = _es_desconocida(cruda.get("platform"))
         self.tipo = _FUENTES_PUBLICAS.get(_clave_fuente(cruda.get("source") or ""))
         self.es_publica = self.tipo is not None
 
@@ -267,8 +328,11 @@ class _InteraccionPlan:
                 raise _error(f"{pos}.{campo}", "se esperaba texto o número")
             if mensaje_id is None and valor is not None and str(valor).strip() != "":
                 mensaje_id = str(valor)
+        if mensaje_id is not None and self.plataforma_desconocida:
+            mensaje_id = _id_en_red(cruda.get("platform"), mensaje_id)
         self.mensaje_id = mensaje_id            # None = sin id: se salta y se cuenta
-        self.author_id = str(cruda["author_id"]) if cruda.get("author_id") is not None else None
+        self.author_id = (_id_en_red(cruda.get("platform"), cruda["author_id"])
+                          if cruda.get("author_id") is not None else None)
         self.author_username = cruda.get("author_username") or None
         self.author_name = cruda.get("author_name") or None
         self.texto = cruda.get("text")
@@ -355,13 +419,15 @@ class _Plan:
         self.por_plataforma_id: dict[tuple[str, str], _PersonaPlan] = {}
         self.por_usuario_red: dict[tuple[str, str], _PersonaPlan] = {}
         self.por_usuario_persona: dict[str, _PersonaPlan] = {}
-        for persona in self.personas:
-            self.por_key.setdefault(persona.key, persona)
+        for i, persona in enumerate(self.personas):
+            if persona.key in self.por_key:
+                raise _error(f"people[{i}].key", "llave duplicada en el archivo")
+            self.por_key[persona.key] = persona
             if persona.username:
                 self.por_usuario_persona.setdefault(_norm(persona.username), persona)
-                redes = persona.redes_declaradas or {"otra"}
-                for red in redes:
-                    self.por_usuario_red.setdefault((red, _norm(persona.username)), persona)
+                claves = persona.claves_red or {"otra"}
+                for clave in claves:
+                    self.por_usuario_red.setdefault((clave, _norm(persona.username)), persona)
             for red, idp in persona.platform_ids:
                 self.por_plataforma_id.setdefault((red, idp), persona)
 
@@ -439,8 +505,8 @@ def importar(p: "NucleoPersonaje", datos: dict, *, fuente: str, guardar: bool = 
         if pid is None:
             pid = com.crear_persona(persona.nombre or persona.key)
         rol = roles.get(persona.rol_crudo, "fan")
-        if rol != "fan":
-            com.poner_rol(pid, rol)
+        # Siempre: reimportar también revierte un cambio de rol (equipo -> fan).
+        com.poner_rol(pid, rol)
         persona_id[persona.key] = pid
         identidad_de[persona.key] = ids
         reglas = list(persona.reglas)
@@ -462,22 +528,30 @@ def importar(p: "NucleoPersonaje", datos: dict, *, fuente: str, guardar: bool = 
         if inter.author_id is not None:
             persona = plan.por_plataforma_id.get((red, inter.author_id))
         if persona is None and inter.author_username:
-            persona = plan.por_usuario_red.get((red, _norm(inter.author_username)))
+            persona = plan.por_usuario_red.get((inter.clave_red, _norm(inter.author_username)))
         if persona is None and inter.author_username:
-            # Una persona SIN platform_ids no tiene red propia con la que chocar:
-            # su username la identifica sin unir cuentas de redes distintas.
+            # Respaldo sin red: solo para una persona sin platform_ids Y sin red
+            # declarada. Si declaró redes, su username ya se buscó POR ESA RED
+            # arriba; caer a otra red uniría a dos personas distintas.
             candidata = plan.por_usuario_persona.get(_norm(inter.author_username))
-            if candidata is not None and not candidata.platform_ids:
+            if (candidata is not None and not candidata.platform_ids
+                    and not candidata.redes_declaradas):
                 persona = candidata
         if persona is not None:
             pid = asegurar_persona(persona)
             ids = identidad_de[persona.key]
             if red in ids:
                 return persona.key, pid, ids[red]
-            iid, pid = com.identidad(red, inter.author_id or inter.author_username or persona.key,
-                                     inter.author_username, nombre=inter.author_name, persona_id=pid)
-            ids[red] = iid
-            return persona.key, pid, iid
+            if inter.author_id is not None:
+                iid, pid = com.identidad(red, inter.author_id,
+                                         inter.author_username, nombre=inter.author_name, persona_id=pid)
+                ids[red] = iid
+                return persona.key, pid, iid
+            # Sin author_id no se inventa un id_plataforma con el username:
+            # se reutiliza una identidad ya existente de la persona.
+            if ids:
+                return persona.key, pid, next(iter(ids.values()))
+            return None
         # Autor que no está en people[]: primero lo que ya exista en ESTA red.
         if inter.author_id is not None:
             fila = p.db.uno("SELECT id, persona_id FROM identidades WHERE red = ? AND id_plataforma = ?",
@@ -486,17 +560,20 @@ def importar(p: "NucleoPersonaje", datos: dict, *, fuente: str, guardar: bool = 
                 return f"{red}:{inter.author_id}", com.canonica(fila["persona_id"]), fila["id"]
         pid_previo = persona_por_usuario_en_red(red, inter.author_username)
         if pid_previo is not None and inter.author_id is None and inter.author_username:
-            fila = p.db.uno("SELECT id FROM identidades WHERE red = ? AND usuario = ?",
-                            (red, inter.author_username))
-            if fila is not None:
-                return f"{red}:{inter.author_username}", pid_previo, fila["id"]
-        idp = inter.author_id or inter.author_username
-        if not idp:
+            objetivo = _norm(inter.author_username)
+            for fila in p.db.todos("SELECT id, usuario FROM identidades WHERE red = ?", (red,)):
+                if fila["usuario"] and _norm(fila["usuario"]) == objetivo:
+                    return f"{red}:{inter.author_username}", pid_previo, fila["id"]
+        if inter.author_id is None:
+            # Sin author_id no se inventa un id_plataforma con el username.
             return None
-        iid, pid = com.identidad(red, idp, inter.author_username, nombre=inter.author_name,
+        iid, pid = com.identidad(red, inter.author_id, inter.author_username, nombre=inter.author_name,
                                  persona_id=pid_previo)
-        return f"{red}:{idp}", pid, iid
+        return f"{red}:{inter.author_id}", pid, iid
 
+    # Nota (baja conocida): la transacción de Base es BEGIN IMMEDIATE, así que
+    # una importación grande frena otras escrituras del Núcleo mientras dura.
+    # Acotarlo pediría cambiar Base.tx() para todos; queda anotado, sin tocar.
     with p.db.tx():                           # UNA sola transacción: todo o nada
         for persona in plan.personas:
             asegurar_persona(persona)
@@ -543,30 +620,45 @@ def importar(p: "NucleoPersonaje", datos: dict, *, fuente: str, guardar: bool = 
             red_ref: str | None = None
             id_ref: str | None = None
             persona: _PersonaPlan | None = None
+            clave_ref: str | None = None
             if isinstance(ref, dict):
                 cruda_red = ref.get("platform") or ref.get("plataforma") or ref.get("red")
                 if cruda_red:
                     red_ref = _red(cruda_red)
+                    clave_ref = _clave_red(cruda_red)
                 if ref.get("id") is not None:
-                    id_ref = str(ref["id"])
+                    id_ref = _id_en_red(cruda_red, ref["id"]) if cruda_red else str(ref["id"])
                 if ref.get("key"):
                     persona = plan.por_key.get(str(ref["key"]))
                 if persona is None and red_ref and id_ref is not None:
                     persona = plan.por_plataforma_id.get((red_ref, id_ref))
-                if persona is None and red_ref and (ref.get("username") or ref.get("usuario")):
+                if persona is None and clave_ref and (ref.get("username") or ref.get("usuario")):
                     persona = plan.por_usuario_red.get(
-                        (red_ref, _norm(ref.get("username") or ref.get("usuario"))))
-                if persona is None and (ref.get("username") or ref.get("usuario")):
+                        (clave_ref, _norm(ref.get("username") or ref.get("usuario"))))
+                if persona is None and red_ref is None and (ref.get("username") or ref.get("usuario")):
+                    # Sin plataforma en la referencia sí vale el respaldo global;
+                    # con plataforma, jamás se cae a buscar en cualquier red.
                     persona = plan.por_usuario_persona.get(_norm(ref.get("username") or ref.get("usuario")))
             else:
                 texto = str(ref)
+                con_red = False
                 if ":" in texto:
                     red_c, _, resto = texto.partition(":")
                     if _norm(red_c) in _REDES and resto:
+                        con_red = True
                         red_ref = _red(red_c)
+                        clave_ref = _clave_red(red_c)
                         persona = (plan.por_plataforma_id.get((red_ref, resto))
-                                   or plan.por_usuario_red.get((red_ref, _norm(resto))))
-                if persona is None:
+                                   or plan.por_usuario_red.get((clave_ref, _norm(resto))))
+                    elif resto and _norm(red_c) and " " not in red_c.strip():
+                        # Plataforma desconocida: su prefijo distingue la red.
+                        con_red = True
+                        red_ref = "otra"
+                        clave_ref = _clave_red(red_c)
+                        id_ref = _id_en_red(red_c, resto)
+                        persona = (plan.por_plataforma_id.get((red_ref, id_ref))
+                                   or plan.por_usuario_red.get((clave_ref, _norm(resto))))
+                if persona is None and not con_red:
                     persona = plan.por_key.get(texto) or plan.por_usuario_persona.get(_norm(texto))
             if persona is None:
                 return None
@@ -601,4 +693,13 @@ def importar(p: "NucleoPersonaje", datos: dict, *, fuente: str, guardar: bool = 
                 continue
             com.vincular(a[0], b[0], estado, _EVIDENCIA_VINCULO,
                          "manager" if estado != "probable" else "muse")
+
+        # Privacidad tras unir: un vínculo confirmado pudo fusionar a alguien
+        # con `no_recordar` DESPUÉS de guardar las interacciones de la otra
+        # persona. Se vuelve a restringir con el id canónico (restringir_*
+        # resuelve la canónica) y cualquier no_recordar ya guardado.
+        for persona in plan.personas:
+            pid = persona_id.get(persona.key)
+            if pid is not None and com.tiene_regla(pid, "no_recordar"):
+                resumen["textos_borrados_no_recordar"] += com.restringir_interacciones_de(pid)
     return resumen
