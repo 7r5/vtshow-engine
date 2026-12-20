@@ -119,6 +119,59 @@ class Anfitrion:
                                 "AND revocada_en IS NULL AND hasta > ?",
                                 (self.reloj.ahora(), slug, self.reloj.ahora())).rowcount
 
+    def suspender_turno(self, slug: str, inicio: int, fin: int, motivo: str | None = None) -> int:
+        """Suspende SOLO el turno [inicio, fin): es lo que hace un corte del manager (issue #47).
+
+        Revocar la autorización entera apagaba la semana completa (autorizar da 7 días por
+        defecto): tras un corte, el Programador ya no abría los turnos siguientes. Aquí cada
+        autorización vigente que traslapa el turno se parte en dos —lo de antes del turno y
+        lo de después— y el turno queda registrado en `suspensiones_turno`. Devuelve cuántas
+        autorizaciones se partieron.
+
+        La suspensión es además la señal explícita del corte: `suspension_actual` la distingue
+        de «no hay autorización» y de un fallo de red, para que quien vigile la autorización
+        (el relé de Twitch, PR #103) corte de inmediato en vez de contar negativas."""
+        ahora = self.reloj.ahora()
+        partidas = 0
+        with self.db.tx():
+            vigentes = self.db.todos(
+                "SELECT * FROM autorizaciones WHERE personaje_slug = ? AND tipo = 'autonomia' "
+                "AND revocada_en IS NULL AND desde < ? AND hasta > ?", (slug, fin, inicio))
+            for a in vigentes:
+                self.db.ejecutar("UPDATE autorizaciones SET revocada_en = ? WHERE id = ?", (ahora, a["id"]))
+                for desde, hasta in ((a["desde"], inicio), (fin, a["hasta"])):
+                    if hasta > desde:
+                        self.db.ejecutar(
+                            "INSERT INTO autorizaciones (personaje_slug, tipo, desde, hasta, otorgada_por, via, "
+                            "comando_ref, otorgada_en) VALUES (?, 'autonomia', ?, ?, 'manager', ?, ?, ?)",
+                            (slug, desde, hasta, a["via"], a["comando_ref"], ahora))
+                partidas += 1
+            self.db.ejecutar(
+                "INSERT INTO suspensiones_turno (personaje_slug, desde, hasta, creada_en, motivo) "
+                "VALUES (?, ?, ?, ?, ?)", (slug, inicio, fin, ahora, motivo))
+        return partidas
+
+    def suspension_de_turno(self, slug: str, inicio: int, fin: int) -> dict | None:
+        """La suspensión registrada para el turno [inicio, fin), si ese turno se cortó.
+
+        Su `creada_en` es el instante del corte: es la fuente en base de los topes del
+        corte, así que sobreviven a un reinicio del Núcleo a media despedida."""
+        fila = self.db.uno(
+            "SELECT * FROM suspensiones_turno WHERE personaje_slug = ? AND desde = ? AND hasta = ? "
+            "ORDER BY creada_en DESC LIMIT 1", (slug, inicio, fin))
+        return dict(fila) if fila else None
+
+    def suspension_actual(self, slug: str, ahora: int | None = None) -> dict | None:
+        """La suspensión de turno que cubre este instante, si el manager cortó este turno.
+
+        Es la consulta del corte explícito: no nula = «revocada/cortada a propósito», a
+        diferencia de que simplemente no haya autorización vigente (vencida o nunca dada)."""
+        ahora = self.reloj.ahora() if ahora is None else ahora
+        fila = self.db.uno(
+            "SELECT * FROM suspensiones_turno WHERE personaje_slug = ? AND desde <= ? AND hasta > ? "
+            "ORDER BY creada_en DESC LIMIT 1", (slug, ahora, ahora))
+        return dict(fila) if fila else None
+
     def autorizacion_vigente(self, slug: str, inicio: int, fin: int) -> bool:
         return bool(self.db.uno(
             "SELECT 1 FROM autorizaciones WHERE personaje_slug = ? AND tipo = 'autonomia' AND revocada_en IS NULL "

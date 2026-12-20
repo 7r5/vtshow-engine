@@ -727,12 +727,12 @@ sesión terminada); lo que faltaba era que el corte quedara **verificado, medido
    124 s (los 120 s de la pausa + la despedida). En el pod, el estado (`pod.json`) anota `corte_en_epoch` y
    `corte_ms`: cuánto tardó FFmpeg en detenerse desde que se pidió el corte directo.
 3. **El pod tiene su propio corte, sin Núcleo ni Conductor.** Si aparece el archivo `corte` en la carpeta
-   de ejecución, el supervisor detiene el pod entero en su siguiente vuelta (1 s) —a FFmpeg primero— y
-   sale con código 0 y fase «cortado». Lo deja `vtshow pod cortar`, que solo necesita la carpeta de
-   ejecución (un botón de emergencia no depende de que el resto de la configuración valide). La carpeta
-   `/run/vtshow` vive dentro del contenedor y no está montada desde el host: el archivo se deja desde
-   dentro (`docker exec`), no desde el host. Es el corte que queda cuando el Conductor o el NAS no
-   responden, porque no pasa por ninguno de los dos ni por la red.
+   del corte, el supervisor detiene el pod entero en su siguiente vuelta (1 s) —a FFmpeg primero— y
+   sale con código 0 y fase «cortado». Lo deja `vtshow pod cortar`, que solo necesita las carpetas (un
+   botón de emergencia no depende de que el resto de la configuración valide). En el despliegue la
+   carpeta del corte es un volumen de Docker: el archivo se deja y se quita también desde el host con
+   `docker compose run` (ver el punto 5 y `docs/pod-pc.md`). Es el corte que queda cuando el Conductor
+   o el NAS no responden, porque no pasa por ninguno de los dos ni por la red.
 4. **Correcciones de la review de este PR (2026-12-20).** El corte del manager ahora detiene la salida:
    salta las canciones de cierre, interrumpe lo que suena y suspende la autorización de autonomía del
    turno (lo que el relé de #103 vigila para mandar a Twitch). El tope de 15 min y la alarma de corte
@@ -741,6 +741,18 @@ sesión terminada); lo que faltaba era que el corte quedara **verificado, medido
    sobrevive a los reinicios: un `corte` presente al arrancar impide transmitir hasta que el manager lo
    quite (`vtshow pod reanudar`), y el servicio del pod pasa a `restart: on-failure` para que una salida
    0 no reviva sola.
-5. **«Ninguna frase se corta» también tras una caída.** Nueva prueba: el Conductor se cae con una línea
+5. **Correcciones de la re-review de este PR (2026-12-20).** Suspender el turno ya no es revocar la
+   semana: `suspender_turno` parte cada autorización alrededor del turno cortado (el resto de la semana
+   sigue autorizada) y registra la suspensión en `suspensiones_turno` — esa es la señal explícita de
+   «cortada» que el relé de #103 debe consultar para cortar de inmediato, distinta de un fallo de red
+   (la parte del relé y de su endpoint vive en #103). El instante del corte se lee de la base (el
+   `creada_en` de la suspensión del turno), no de la memoria del Programador: un reinicio del
+   Núcleo a media despedida ya no reinicia el tope de 15 min. Y el archivo `corte` del pod se mueve a
+   un volumen de Docker (`VTSHOW_POD_CORTE_DIR=/corte`): `vtshow pod reanudar` se puede correr con el
+   contenedor detenido vía `docker compose run --rm --no-deps pod vtshow pod reanudar` (comparte el
+   volumen; `docker exec` no corre en un contenedor detenido), y el servicio del pod vuelve a
+   `restart: unless-stopped` — tras reiniciar la PC vuelve solo, y si hay corte pedido, arranca, lo
+   ve y sale con 0 sin transmitir.
+6. **«Ninguna frase se corta» también tras una caída.** Nueva prueba: el Conductor se cae con una línea
    simple sonando (no una canción) y el siguiente la deja terminar — la línea se dice una sola vez y
    entera. Solo un corte pedido (interrumpir, silenciar, saltar) rompe una frase, como ya era la regla.

@@ -17,9 +17,13 @@ alarma igual que en vivo, y una despedida que no termina en CORTE_ALARMA_MS
 levanta su propia alarma en vez de esperar en silencio al tope de 15 min.
 
 Un corte del manager no es un fin programado: salta las canciones de cierre,
-interrumpe lo que suena, suspende la autorización de autonomía de ese turno
-(así el relé que la vigila deja de mandar a Twitch) y sus topes se cuentan
-desde el corte, no desde el fin programado.
+interrumpe lo que suena, suspende solo ese turno (la autorización de la semana
+se parte alrededor del turno y el resto sigue vigente; el turno queda
+registrado como suspensión explícita, que es la señal de «cortada» para el
+relé que vigila la autorización) y sus topes se cuentan desde el corte, no
+desde el fin programado. El instante del corte se lee de la base —el
+`creada_en` de la suspensión del turno—, así que los topes sobreviven a un
+reinicio del Núcleo a media despedida.
 """
 from __future__ import annotations
 
@@ -160,19 +164,32 @@ class Programador:
             if cierre and cierre["estado"] in ESTADOS_FINALES:
                 p.salud.resolver(f"corte-sin-terminar-{s['id']}")
             # El tope duro cuenta desde el corte si lo hubo; si no, desde el fin programado.
-            tope_desde = self._cortes.get(s["id"], s["fin_programado"])
+            corte_en = self._inicio_corte(p, s)
+            tope_desde = corte_en if corte_en is not None else s["fin_programado"]
             if (cierre and cierre["estado"] in ESTADOS_FINALES) or ahora >= tope_desde + CIERRE_MAXIMO_MS:
                 self.terminar_sesion(p, s["id"], "fin del turno")
             elif cierre:
                 # La alarma cuenta desde que la despedida se TOMA, no desde que se encola: en un
                 # cierre normal las canciones de cierre suenan antes y no son un atasco. Solo en
                 # un corte del manager (sin canciones de cierre de por medio) cuenta desde encolar.
-                base_alarma = cierre["tomada_en"] or (cierre["encolada_en"] if s["id"] in self._cortes else None)
+                base_alarma = cierre["tomada_en"] or (cierre["encolada_en"] if corte_en is not None else None)
                 if base_alarma is not None and ahora - base_alarma > CORTE_ALARMA_MS:
                     p.salud.alarma("programador", "critica",
                                    f"el corte de la sesión {s['id']} no se ha terminado de ejecutar: la despedida "
                                    f"sigue en «{cierre['estado']}» tras {CORTE_ALARMA_MS // MINUTO} min",
                                    clave=f"corte-sin-terminar-{s['id']}")
+
+    def _inicio_corte(self, p: "NucleoPersonaje", s: dict) -> int | None:
+        """Cuándo cortó el manager esta sesión, o None si el cierre es el programado.
+
+        La memoria (`_cortes`) es solo la vía rápida: la fuente es la base. Al cortar, el
+        turno queda registrado en `suspensiones_turno` con su `creada_en`, y eso sigue ahí
+        si el Núcleo se reinicia a media despedida (antes el tope de 15 min volvía a contar
+        desde el fin programado tras un reinicio, porque el instante vivía solo en memoria)."""
+        if s["id"] in self._cortes:
+            return self._cortes[s["id"]]
+        susp = self.anfitrion.suspension_de_turno(p.slug, s["inicio_programado"], s["fin_programado"])
+        return susp["creada_en"] if susp else None
 
     # ── transiciones ──────────────────────────────────────────────
 
@@ -194,10 +211,14 @@ class Programador:
         p.fila.cancelar_pendientes(sesion_id, "no alcanzó el tiempo", tipos=("cancion", "seccion"))
         if corte:
             self._cortes[sesion_id] = self.reloj.ahora()
-            # La salida se detiene con el corte: se suspende la autorización de autonomía del
-            # turno, que es lo que el relé (PR #103) vigila para mandar a Twitch, y se interrumpe
+            # La salida se detiene con el corte: se suspende SOLO este turno (la autorización
+            # de la semana se parte alrededor del turno y los demás turnos quedan autorizados;
+            # revocar la autorización entera apagaba la semana completa). Lo que el relé
+            # (PR #103) vigila para mandar a Twitch deja de cubrir este instante, y la
+            # suspensión queda registrada como señal explícita de «cortada». Se interrumpe
             # lo que suena (su latido devuelve «no continuar» y el Conductor calla la voz).
-            self.anfitrion.revocar(p.slug)
+            self.anfitrion.suspender_turno(p.slug, s["inicio_programado"], s["fin_programado"],
+                                            motivo="corte del manager")
             en_curso = p.fila.en_curso()
             if en_curso:
                 p.fila.interrumpir(en_curso["id"], "corte del manager")

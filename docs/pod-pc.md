@@ -266,6 +266,7 @@ figura que respira, un audio en bucle) y las escenas web ([`escenas.md`](escenas
 | `VTSHOW_POD_HILOS_MAQUINA` | 16 | Para el porcentaje del informe |
 | `VTSHOW_POD_ESCENA_URL`, `_ESCENA_CMD`, `_ESCENA_DIR`, `_ESCENA_PUERTO` | página de prueba | La escena (arriba) |
 | `VTSHOW_POD_SILENCIO_FFMPEG_S` | 30 | Si FFmpeg no avanza en tanto tiempo, el pod se declara caído y Docker lo reinicia |
+| `VTSHOW_POD_CORTE_DIR` | la carpeta de ejecución | Dónde vive el archivo `corte` del corte directo. En el compose es `/corte`, un volumen: sobrevive al contenedor y `reanudar` se puede correr con el pod detenido (`docker compose run`) |
 | `VTSHOW_POD_CONDUCTOR` | 0 | `1` = el pod también corre al Conductor contra el Núcleo (ver «El Conductor dentro del pod») |
 | `VTSHOW_API_URL` | — | La API del Núcleo por la red privada; obligatoria y privada si el Conductor está encendido |
 | `VTSHOW_POD_CONDUCTOR_TOKEN_ARCHIVO` | — | La ruta del secreto montado con el token `conductor` (solo la ruta: el token nunca es una variable) |
@@ -276,19 +277,24 @@ figura que respira, un audio en bucle) y las escenas web ([`escenas.md`](escenas
 - Arranca en orden y espera a que cada pieza esté **lista** (no solo viva): Xvfb mide lo pedido → PulseAudio con su
   sumidero «escena» → servidor de la escena → Chromium pintando → el destino RTMP aceptando → FFmpeg entregando fotogramas.
 - Si **cualquier** pieza muere, o FFmpeg deja de avanzar, el pod entero se detiene con código 1 y Docker lo
-  reinicia (`restart: on-failure` en el servicio del pod: solo reinicia salidas con error; una salida 0 —corte
-  o apagado pedido— no revive sola). Códigos: 0 apagado pedido, 1 una pieza murió, 2 no arrancó, 3 configuración inválida.
+  reinicia (`restart: unless-stopped` en el servicio del pod: tras reiniciar la PC o Docker, el pod vuelve
+  solo). Una salida 0 por un corte no revive transmitiendo: el archivo `corte` vive en un volumen y al
+  arrancar el pod lo ve y sale con 0 sin transmitir, hasta que el manager lo quite. Códigos: 0 apagado pedido, 1 una pieza murió, 2 no arrancó, 3 configuración inválida.
   La excepción es el Conductor (si está encendido): el supervisor lo repone hasta su tope de reinicios, porque
   su estado vive en la fila del Núcleo; agotado el tope, el pod cae igual y la salud lo reporta.
 - Al apagar, FFmpeg recibe SIGINT primero (cierra el stream limpio), luego el resto en orden inverso.
-- **Corte directo (`vtshow pod cortar`):** deja el archivo `corte` en `/run/vtshow/` y el supervisor detiene
-  el pod en su siguiente vuelta (1 s) —deteniendo FFmpeg primero—, con código 0 y fase «cortado» en
-  `pod.json`, sin hablar con el Núcleo ni con el Conductor: es el corte que queda cuando ellos no responden.
-  El estado anota `corte_ms`, cuánto tardó FFmpeg en detenerse desde que se pidió. El corte **sobrevive a
-  los reinicios**: si el archivo está al arrancar, el pod no transmite y sale con 0 hasta que el manager lo
-  quite con `vtshow pod reanudar`. Ojo: `/run/vtshow` vive dentro del contenedor y **no está montado desde
-  el host**; el archivo se deja desde dentro (`docker exec` o la propia CLI en el contenedor), no desde
-  una carpeta del host.
+- **Corte directo (`vtshow pod cortar`):** deja el archivo `corte` en la carpeta del corte y el supervisor
+  detiene el pod en su siguiente vuelta (1 s) —deteniendo FFmpeg primero—, con código 0 y fase «cortado»
+  en `pod.json`, sin hablar con el Núcleo ni con el Conductor: es el corte que queda cuando ellos no
+  responden. El estado anota `corte_ms`, cuánto tardó FFmpeg en detenerse desde que se pidió. El corte
+  **sobrevive a los reinicios**: si el archivo está al arrancar, el pod no transmite y sale con 0 hasta
+  que el manager lo quite con `vtshow pod reanudar`. La carpeta del corte es el **volumen `corte`** de
+  Docker (`VTSHOW_POD_CORTE_DIR=/corte`), no `/run/vtshow` (que vive dentro del contenedor y muere con
+  él): el archivo sobrevive al contenedor detenido y se puede dejar o quitar desde el host con un
+  contenedor de un solo uso que comparte el volumen, sin `docker exec` (que no corre en un contenedor
+  detenido):
+  - Cortar desde el host: `docker compose -f despliegue/pod/compose.yaml run --rm --no-deps pod vtshow pod cortar` (el supervisor en marcha lo ve en 1 s).
+  - **Reanudar con el pod detenido:** `docker compose -f despliegue/pod/compose.yaml run --rm --no-deps pod vtshow pod reanudar` y después `docker compose -f despliegue/pod/compose.yaml up -d` para levantarlo ya sin corte.
 - `vtshow pod salud` (el HEALTHCHECK, cada 60 s) dice «sano» solo si el pod transmite y FFmpeg avanzó hace menos de
   20 s. Cada llamada gasta ~0.5 s de CPU: entra en la medición, y es una fracción de milésima de la máquina.
 - El estado vive en `/run/vtshow/pod.json` y los registros de cada pieza en `/run/vtshow/logs/`
