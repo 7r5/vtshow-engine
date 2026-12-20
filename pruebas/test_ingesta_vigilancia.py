@@ -204,14 +204,15 @@ def test_conectar_sin_suscripcion_no_es_actividad(p, tmp_path):
 
 def test_la_revocacion_borra_la_actividad_aunque_el_socket_siga(p, tmp_path):
     """Tras una revocación la conexión sigue abierta y los keepalives
-    llegarían igual, pero el chat está muerto: la actividad se borra y el
-    latido se detiene en el acto."""
+    llegan igual (aquí llega uno DESPUÉS de la revocación), pero el chat
+    está muerto: ese keepalive no cuenta como actividad, la actividad se
+    borra y el latido se detiene en el acto."""
     mono = RelojMonotono()
     espia = ClienteEspia(ClienteLocal(p))
     ad = adaptador(p, tmp_path, t.TransporteFalso(
-        [t.bienvenida(), t.mensaje_chat("m-1"), revocacion()]), mono)
+        [t.bienvenida(), t.mensaje_chat("m-1"), revocacion(), keepalive()]), mono)
     ad.cliente = espia
-    ad.bucle_entrada(max_mensajes=3)
+    ad.bucle_entrada(max_mensajes=4)
     assert ad.actividad_reciente(servicio.VENTANA_ACTIVIDAD_S) is False
     assert servicio.pulso_latido(espia, ad) is False
     assert espia.latidos == 0
@@ -357,6 +358,29 @@ class AdaptadorQueSeCae:
         time.sleep(0.01)
 
 
+class AdaptadorQueSeRecuperaYVuelveACaer:
+    """Primera caída sin actividad; en la segunda tuvo un welcome bueno
+    (su `ultima_actividad` avanza) antes de caerse, y ahí pide parar."""
+
+    def __init__(self, *a, **kw):
+        self.parar = PararQueRegistra()
+        self.ultima_actividad = None
+        self._caidas = 0
+
+    def actividad_reciente(self, maximo_s):
+        return False
+
+    def bucle_entrada(self):
+        self._caidas += 1
+        if self._caidas >= 2:
+            self.ultima_actividad = 2000.0   # el welcome bueno de esta vuelta
+            self.parar.set()
+        raise RuntimeError("caída de mentira")
+
+    def bucle_salida(self, max_pasos=1):
+        time.sleep(0.01)
+
+
 class AdaptadorBloqueado:
     """La entrada espera en silencio hasta que algo pone `parar`."""
 
@@ -395,6 +419,20 @@ def correr_servir_falso(tmp_path, adaptador, helix, *, aleatorio=None, intervalo
         codigo = servicio.servir(datos=tmp_path, api="http://nucleo.invalid", slug="pixela",
                                  token_archivo=str(token), **kwargs)
     return codigo, adaptador
+
+
+def test_el_backoff_del_servicio_se_reinicia_tras_un_welcome_bueno(tmp_path):
+    """Caída, welcome bueno, caída: la segunda espera vuelve a ser la
+    inicial en vez de la doblada. Sin el reinicio, tras unos incidentes
+    cada caída esperaría 30-60 s aunque la entrada llevara horas sana."""
+    codigo, ad = correr_servir_falso(tmp_path, AdaptadorQueSeRecuperaYVuelveACaer(),
+                                     HelixInerte(), aleatorio=lambda: 0.0)
+    assert codigo == 0
+    reconexiones = [e for e in ad.parar.esperas
+                    if e not in (servicio.INTERVALO_LATIDO_S, servicio.INTERVALO_AUDIENCIA_S)]
+    # Con sorteo 0: jitter(1) = 0.5 las dos veces; sin reinicio la segunda
+    # sería jitter(2) = 1.0.
+    assert reconexiones == [0.5, 0.5], f"la segunda espera no volvió a la inicial: {ad.parar.esperas}"
 
 
 def test_un_error_irreparable_en_la_audiencia_para_el_servicio(tmp_path):
