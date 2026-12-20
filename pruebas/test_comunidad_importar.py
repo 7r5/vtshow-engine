@@ -524,3 +524,82 @@ def test_cli_mapeo_roles(datos, personajes_dir, tmp_path, capsys):
     import sqlite3
     con = sqlite3.connect(datos / "personajes" / "pixela" / "nucleo.db")
     assert con.execute("SELECT rol FROM personas WHERE nombre_publico = 'Del Equipo'").fetchone()[0] == "equipo"
+
+
+# ── review 3 (PR #101): rol tras vínculos, bajas de identidad ─────
+
+def _datos_vinculadas(orden=("equipo", "fan")):
+    roles = {"equipo": "equipo", "fan": "fan"}
+    gente = []
+    for nombre in orden:
+        gente.append({"key": f"p_{nombre}", "username": f"u_{nombre}", "name": nombre.title(),
+                      "platform_ids": {"instagram": f"id_{nombre}"},
+                      "role": roles[nombre], "tags": [], "temas": []})
+    return {"people": gente, "interactions": [],
+            "identidades_entre_redes": {
+                "vinculos_confirmados": [{"a": "p_equipo", "b": "p_fan"}],
+                "vinculos_probables": [], "no_confundir": []}}
+
+
+def test_rol_de_vinculadas_es_idempotente_y_no_fan_gana(p):
+    datos = _datos_vinculadas()
+    importar_fans.importar(p, datos, fuente="fans.json")
+    canonica = p.comunidad.buscar("u_equipo")[0]
+    assert p.comunidad.persona(canonica["id"])["rol"] == "equipo"
+    importar_fans.importar(p, datos, fuente="fans.json")   # 2ª vez: mismo rol
+    assert p.comunidad.persona(canonica["id"])["rol"] == "equipo"
+
+
+def test_rol_de_vinculadas_no_depende_del_orden_del_archivo(p):
+    datos = _datos_vinculadas(orden=("fan", "equipo"))   # fan primero, equipo después
+    importar_fans.importar(p, datos, fuente="fans.json")
+    importar_fans.importar(p, datos, fuente="fans.json")
+    canonica = p.comunidad.buscar("u_fan")[0]
+    assert p.comunidad.persona(canonica["id"])["rol"] == "equipo"
+
+
+def test_sin_role_en_el_archivo_no_pisa_el_rol_del_nucleo(p):
+    datos = {"people": [{"key": "alguien", "username": "alguien", "name": "Alguien",
+                         "platform_ids": {"instagram": "a1"}, "tags": [], "temas": []}],
+             "interactions": [], "identidades_entre_redes": {}}
+    importar_fans.importar(p, datos, fuente="fans.json")
+    alguien = p.comunidad.buscar("alguien")[0]
+    p.comunidad.poner_rol(alguien["id"], "equipo")   # el manager lo sube a mano
+    importar_fans.importar(p, datos, fuente="fans.json")
+    assert p.comunidad.persona(alguien["id"])["rol"] == "equipo"
+
+
+def test_comentario_sin_author_id_no_usa_identidad_de_otra_red(p):
+    datos = {
+        "people": [{"key": "solo_ig", "username": "solo_ig", "name": "Solo IG",
+                    "platform_ids": {"instagram": "ig1"}, "platforms": ["instagram", "youtube"],
+                    "role": "fan", "tags": [], "temas": []}],
+        "interactions": [
+            {"id": "y9", "author_username": "solo_ig",
+             "created_at": "2026-01-01T10:00:00Z", "platform": "youtube",
+             "source": "comentario", "text": "comentario de youtube", "temas": []}],
+        "identidades_entre_redes": {}}
+    r = importar_fans.importar(p, datos, fuente="fans.json")
+    # La única identidad existente es de Instagram: no sirve para YouTube.
+    assert r["guardadas"] == 0 and r["sin_autor_descartadas"] == 1
+    assert p.db.valor("SELECT COUNT(*) FROM interacciones") == 0
+
+
+def test_vinculo_sin_plataforma_con_username_ambiguo_se_salta(p):
+    datos = {
+        "people": [
+            {"key": "dup_ig", "username": "repetido", "name": "Dup IG",
+             "platform_ids": {"instagram": "d1"}, "role": "fan", "tags": [], "temas": []},
+            {"key": "dup_yt", "username": "repetido", "name": "Dup YT",
+             "platform_ids": {"youtube": "d2"}, "role": "fan", "tags": [], "temas": []},
+            {"key": "tercera", "username": "tercera", "name": "Tercera",
+             "platform_ids": {"twitch": "d3"}, "role": "fan", "tags": [], "temas": []},
+        ],
+        "interactions": [],
+        "identidades_entre_redes": {
+            "vinculos_confirmados": [{"a": "repetido", "b": "tercera"}],
+            "vinculos_probables": [], "no_confundir": []}}
+    r = importar_fans.importar(p, datos, fuente="fans.json")
+    assert r["vinculos_saltados"] == 1
+    assert p.db.valor("SELECT COUNT(*) FROM vinculos_identidad") == 0
+    assert p.db.valor("SELECT COUNT(*) FROM personas WHERE fusionada_en IS NULL") == 3

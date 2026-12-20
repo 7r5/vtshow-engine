@@ -186,6 +186,9 @@ class _PersonaPlan:
         if cruda.get("role") is not None and not _es_texto(cruda["role"]):
             raise _error(f"{pos}.role", "se esperaba texto")
         self.rol_crudo = _norm(cruda["role"]) if cruda.get("role") else "fan"
+        # Solo un `role` presente en el archivo manda sobre el rol guardado:
+        # una entrada sin `role` no debe pisar el que el manager puso a mano.
+        self.tiene_rol = bool(cruda.get("role"))
 
         pids = cruda.get("platform_ids")
         if pids is None:
@@ -419,6 +422,11 @@ class _Plan:
         self.por_plataforma_id: dict[tuple[str, str], _PersonaPlan] = {}
         self.por_usuario_red: dict[tuple[str, str], _PersonaPlan] = {}
         self.por_usuario_persona: dict[str, _PersonaPlan] = {}
+        self.conteos_usuario: dict[str, int] = {}
+        for persona in self.personas:
+            if persona.username:
+                clave_u = _norm(persona.username)
+                self.conteos_usuario[clave_u] = self.conteos_usuario.get(clave_u, 0) + 1
         for i, persona in enumerate(self.personas):
             if persona.key in self.por_key:
                 raise _error(f"people[{i}].key", "llave duplicada en el archivo")
@@ -470,6 +478,7 @@ def importar(p: "NucleoPersonaje", datos: dict, *, fuente: str, guardar: bool = 
     persona_id: dict[str, int] = {}                  # key del archivo -> persona canónica
     identidad_de: dict[str, dict[str, int]] = {}     # key -> red -> identidad_id
     publica_de: dict[str, int] = {}                  # key -> interacción pública no restringida
+    rol_de_key: dict[str, str] = {}                  # key -> rol explícito del archivo (si trae `role`)
 
     def persona_por_usuario_en_red(red: str, username: str | None) -> int | None:
         """Lectura puntual: persona de una identidad con ese usuario EN ESA RED."""
@@ -505,8 +514,12 @@ def importar(p: "NucleoPersonaje", datos: dict, *, fuente: str, guardar: bool = 
         if pid is None:
             pid = com.crear_persona(persona.nombre or persona.key)
         rol = roles.get(persona.rol_crudo, "fan")
-        # Siempre: reimportar también revierte un cambio de rol (equipo -> fan).
-        com.poner_rol(pid, rol)
+        # El rol NO se pone aquí: dos personas que un vínculo confirmado va a
+        # unir se pelearían el rol según el orden del archivo (no idempotente).
+        # Se decide UNA vez por persona canónica tras el paso de vínculos, y
+        # solo si el archivo trae `role` (sin `role`, no se pisa el del Núcleo).
+        if persona.tiene_rol:
+            rol_de_key[persona.key] = rol
         persona_id[persona.key] = pid
         identidad_de[persona.key] = ids
         reglas = list(persona.reglas)
@@ -547,10 +560,10 @@ def importar(p: "NucleoPersonaje", datos: dict, *, fuente: str, guardar: bool = 
                                          inter.author_username, nombre=inter.author_name, persona_id=pid)
                 ids[red] = iid
                 return persona.key, pid, iid
-            # Sin author_id no se inventa un id_plataforma con el username:
-            # se reutiliza una identidad ya existente de la persona.
-            if ids:
-                return persona.key, pid, next(iter(ids.values()))
+            # Sin author_id no se inventa un id_plataforma con el username, y
+            # solo se reutiliza una identidad de la RED de la interacción
+            # (arriba ya se descartó: `red` no está en `ids`). Reutilizar la de
+            # otra red pondría un comentario de YouTube bajo Instagram.
             return None
         # Autor que no está en people[]: primero lo que ya exista en ESTA red.
         if inter.author_id is not None:
@@ -638,7 +651,12 @@ def importar(p: "NucleoPersonaje", datos: dict, *, fuente: str, guardar: bool = 
                 if persona is None and red_ref is None and (ref.get("username") or ref.get("usuario")):
                     # Sin plataforma en la referencia sí vale el respaldo global;
                     # con plataforma, jamás se cae a buscar en cualquier red.
-                    persona = plan.por_usuario_persona.get(_norm(ref.get("username") or ref.get("usuario")))
+                    # Pero si ese username empata con MÁS de una persona (p. ej.
+                    # el mismo nombre en redes distintas), no se adivina: la
+                    # referencia no se resuelve y el vínculo se salta y se cuenta.
+                    clave_u = _norm(ref.get("username") or ref.get("usuario"))
+                    if plan.conteos_usuario.get(clave_u, 0) <= 1:
+                        persona = plan.por_usuario_persona.get(clave_u)
             else:
                 texto = str(ref)
                 con_red = False
@@ -659,7 +677,11 @@ def importar(p: "NucleoPersonaje", datos: dict, *, fuente: str, guardar: bool = 
                         persona = (plan.por_plataforma_id.get((red_ref, id_ref))
                                    or plan.por_usuario_red.get((clave_ref, _norm(resto))))
                 if persona is None and not con_red:
-                    persona = plan.por_key.get(texto) or plan.por_usuario_persona.get(_norm(texto))
+                    # Una key es única en el archivo; un username que empata
+                    # con más de una persona, no: no se resuelve (se salta).
+                    persona = plan.por_key.get(texto)
+                    if persona is None and plan.conteos_usuario.get(_norm(texto), 0) <= 1:
+                        persona = plan.por_usuario_persona.get(_norm(texto))
             if persona is None:
                 return None
             pid = asegurar_persona(persona)
@@ -693,6 +715,23 @@ def importar(p: "NucleoPersonaje", datos: dict, *, fuente: str, guardar: bool = 
                 continue
             com.vincular(a[0], b[0], estado, _EVIDENCIA_VINCULO,
                          "manager" if estado != "probable" else "muse")
+
+        # Rol tras unir: UN solo rol por persona canónica, ya fusionada. Entre
+        # los roles explícitos del grupo gana cualquiera distinto de «fan»
+        # sobre «fan» (el primero no-fan en orden del archivo); así importar
+        # dos veces el mismo archivo deja el mismo rol. Un grupo sin ningún
+        # `role` explícito no se toca: queda el rol que ya hubiera en el Núcleo.
+        roles_por_canonica: dict[int, str] = {}
+        for persona in plan.personas:
+            rol_explicito = rol_de_key.get(persona.key)
+            if rol_explicito is None or persona.key not in persona_id:
+                continue
+            canonica = com.canonica(persona_id[persona.key])
+            previo = roles_por_canonica.get(canonica)
+            if previo is None or (previo == "fan" and rol_explicito != "fan"):
+                roles_por_canonica[canonica] = rol_explicito
+        for canonica, rol_final in roles_por_canonica.items():
+            com.poner_rol(canonica, rol_final)
 
         # Privacidad tras unir: un vínculo confirmado pudo fusionar a alguien
         # con `no_recordar` DESPUÉS de guardar las interacciones de la otra
