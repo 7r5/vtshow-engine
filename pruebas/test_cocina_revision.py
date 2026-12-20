@@ -342,6 +342,29 @@ def test_desafios_js_pregunta_al_yt_dlp_real_y_no_al_python_ni_al_path():
     assert not lineas3[1][0] and "ninguno soportado" in lineas3[1][1], lineas3
 
 
+def test_desafios_js_rechaza_runtimes_none_desactivados_o_desconocidos():
+    """Review de seguimiento del PR #95 (1): «none (disabled)» / «none (unknown)» y un runtime marcado
+    (disabled)/(unknown) NO son un runtime usable, aunque la lista no sea exactamente ["none"]."""
+    from vtshow.cocina.revision import DesafiosJS
+
+    def con_runtimes(linea):
+        salida = ("[debug] Optional libraries: certifi-2024.01, yt_dlp_ejs-0.3.2\n"
+                  f"[debug] JS runtimes: {linea}\n")
+        d = DesafiosJS(correr=_correr_falso({"ejs": (0, ""), "node": (0, "v24.13.0\n"), "ytdlp": (0, "", salida)}),
+                       cual=lambda n: "/usr/bin/node")
+        return d.comprobar(sys.executable, "yt-dlp-real")
+
+    for linea in ("none (disabled)", "none (unknown)"):
+        lineas = con_runtimes(linea)
+        assert not lineas[1][0] and "no ve ningún runtime JS" in lineas[1][1], (linea, lineas)
+    for linea in ("node-24.13.0 (disabled)", "deno-2.5.2 (unknown)", "node-20.18.1 (unsupported)"):
+        lineas = con_runtimes(linea)
+        assert not lineas[1][0] and "ninguno soportado" in lineas[1][1], (linea, lineas)
+    # Un «none (disabled)» junto a un runtime usable no arrastra el ✓ al «none»: pasa solo el usable.
+    lineas = con_runtimes("none (disabled), node-24.13.0")
+    assert lineas[1][0] and "node-24.13.0" in lineas[1][1] and "none" not in lineas[1][1], lineas
+
+
 def test_desafios_js_exige_node_20_o_mayor_leyendo_la_version():
     """Review del PR #95 (3): cualquier salida de `--version` ya no pasa; se lee vMAYOR y se exige ≥ 20."""
     from vtshow.cocina.revision import DesafiosJS

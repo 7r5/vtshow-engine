@@ -78,6 +78,20 @@ de configuración). Además se comprueba Node aparte: se lee su versión (`vMAYO
 mayor**. El paquete se instala junto a ese yt-dlp, en su mismo intérprete o carpeta:
 `python -m pip install yt-dlp-ejs` solo vale si ese python es el de ese yt-dlp.
 
+**La versión de ejs se muestra, no se compara.** El ✓ de `revisar` dice qué versión de `yt-dlp-ejs` ve ese
+yt-dlp, pero yt-dlp rechaza un `yt-dlp-ejs` cuyo *major.minor* no coincide con el que él espera, y su salida
+`-v` **no** imprime la versión esperada: un ejs viejo puede salir ✓ en `revisar` y ser rechazado al bajar.
+Si una bajada da 403 pese al ✓, actualiza `yt-dlp-ejs` junto a ese yt-dlp antes de buscar otra causa.
+
+**`yt_dlp` de la configuración debe ser el mismo yt-dlp que usa `cocina_completa.py`.** Toda esta
+comprobación le pregunta al binario de `yt_dlp`; si la cocina real baja con otro yt-dlp (otro ejecutable,
+otro intérprete u otra configuración, p. ej. `--js-runtimes` o `--no-js-runtimes` solo en un lado), el ✓ de
+`revisar` habla de un yt-dlp que no es el que cocina y no prueba nada de la bajada real.
+
+**Node se exige siempre, aunque yt-dlp reporte solo Deno.** Es una decisión de diseño: el proyecto se
+estandariza en Node para los desafíos JS, así que `revisar` pide Node 20 o mayor aparte de lo que diga la
+línea «JS runtimes». Que yt-dlp vea Deno no exime de tener Node instalado y visible.
+
 **El PATH que cuenta es el que ve la cocina programada, no el de tu terminal.** `which("node")` y el `-v` de
 yt-dlp se resuelven con el PATH del proceso que corre `revisar`. Si lo corres por SSH o en una terminal y la
 cocina corre como tarea programada (posiblemente otra sesión, otra cuenta o un gestor de versiones por
