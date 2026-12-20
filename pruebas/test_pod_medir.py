@@ -286,6 +286,20 @@ def test_mediamtx_sin_la_ruta_o_caido_da_error_no_excepcion(api):
     assert "error" in medir.leer_mediamtx(basura.url, "escena")
 
 
+def test_la_salud_de_la_escena_trae_si_la_pagina_vive_y_hace_cuanto_reporto(api):
+    viva = api({"/v1/salud": {"ok": True, "pagina_viva": True, "pagina_lista": True, "edad_ms": 250}})
+    assert medir.leer_salud_escena(viva.url) == {"pagina_viva": True, "pagina_lista": True, "edad_ms": 250}
+    muerta = api({"/v1/salud": {"ok": True, "pagina_viva": False, "pagina_lista": False, "edad_ms": 7_742_228}})
+    r = medir.leer_salud_escena(muerta.url)
+    assert r["pagina_viva"] is False and r["edad_ms"] == 7_742_228      # lo del 17 dic, tal cual (#65)
+
+
+def test_la_salud_de_la_escena_caida_da_error_no_excepcion(api):
+    vacio = api({})
+    assert "404" in medir.leer_salud_escena(vacio.url)["error"]
+    assert "error" in medir.leer_salud_escena("http://127.0.0.1:1", timeout=1)
+
+
 # ── ffprobe ─────────────────────────────────────────────────────────
 
 def hacer_flv(ruta, *, audio=True, video=True, ancho=1280, alto=720, fps=30, clave_s=2, segundos=12):

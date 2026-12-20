@@ -21,6 +21,7 @@ const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const raiz = $("escenario");
 const errores = [];
+let timeouts = 0; // fetches propios que cumplieron su tope: salen en la foto (ver `foto`), no se tragan en silencio
 const efectos = [];
 const medios = new Map(); // clave → {el, estado}
 const terminadas = []; // claves de música de receta que ya se apagaron
@@ -460,16 +461,50 @@ function manejar(o) {
   reportar(true);
 }
 
+/** Un `fetch` con tiempo máximo: si la petición nunca se resuelve, se aborta y el llamador se entera.
+ * Sin esto, un solo reporte colgado dejaba `enVuelo` en `true` para siempre y la página no volvía a
+ * reportar (medición del 17 dic: dejó de reportar a los ~57 min, #65), y un cuelgue en el bucle de
+ * órdenes dejaba de recibir órdenes. */
+async function fetchConTope(url, topeMs, opciones = {}) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), topeMs);
+  try {
+    return await fetch(url, { ...opciones, signal: ctl.signal });
+  } catch (e) {
+    if (e?.name === "AbortError") timeouts++;
+    throw e;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+/** Como `fetchConTope`, pero el tope cubre también leer el cuerpo: el timer se limpia después
+ * del `.json()`, no al llegar los headers — un cuerpo atorado colgaba el bucle de órdenes igual
+ * que una petición que nunca se resuelve. */
+async function fetchJSONConTope(url, topeMs, opciones = {}) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), topeMs);
+  try {
+    const r = await fetch(url, { ...opciones, signal: ctl.signal });
+    return await r.json();
+  } catch (e) {
+    if (e?.name === "AbortError") timeouts++;
+    throw e;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
 async function bucleOrdenes() {
   let seq = null;
   for (;;) {
     try {
       if (seq === null) {
-        seq = (await (await fetch("/v1/ordenes")).json()).seq; // al abrir (o recargar) no se repite lo viejo
-        const { escena_pedida } = await (await fetch("/escenario.json")).json(); // …pero la escena sí es la última pedida
+        seq = (await fetchJSONConTope("/v1/ordenes", 2000)).seq; // al abrir (o recargar) no se repite lo viejo
+        const { escena_pedida } = await fetchJSONConTope("/escenario.json", 2000); // …pero la escena sí es la última pedida
         cambiar(escena_pedida);
       }
-      const r = await (await fetch(`/v1/ordenes?desde=${seq}&espera=20`)).json();
+      const r = await fetchJSONConTope(`/v1/ordenes?desde=${seq}&espera=20`, 25000);
       for (const o of r.ordenes) {
         seq = Math.max(seq, o.seq);
         try { manejar(o); } catch (e) { error(`orden ${o.tipo}: ${e.message}`); }
@@ -493,7 +528,7 @@ function foto() {
     fondo: fondo ? { lista: fondo.lista, pista: fondo.i, sonando: !fondo.audio.paused, volumen: +fondo.audio.volume.toFixed(3) } : null,
     medios: Object.fromEntries([...medios].map(([k, m]) => [k, m.estado])),
     efectos,
-    pagina: { ancho: s?.ancho, alto: s?.alto, avatar_listo: Boolean(avatar?.listo), errores, fuente_letra: fuenteLetra },
+    pagina: { ancho: s?.ancho, alto: s?.alto, avatar_listo: Boolean(avatar?.listo), errores, timeouts, fuente_letra: fuenteLetra },
   };
 }
 
@@ -506,7 +541,7 @@ async function reportar(ya = false) {
   enVuelo = true;
   ultimo = t;
   try {
-    await fetch("/v1/estado", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(foto()) });
+    await fetchConTope("/v1/estado", 2000, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(foto()) });
   } catch { /* sin servidor: se reporta cuando vuelva */ } finally { enVuelo = false; }
 }
 

@@ -5,7 +5,8 @@
 Cada cuánto, qué (todo ajustable):
 
     10 s    CPU y memoria del contenedor (cgroup), por programa (Chromium, FFmpeg…), lo que dice FFmpeg
-            (fotogramas, duplicados, descartados, bitrate) y lo que dice MediaMTX (bytes, desde cuándo está lista)
+            (fotogramas, duplicados, descartados, bitrate), lo que dice MediaMTX (bytes, desde cuándo está lista)
+            y la salud de la página de escenas (`pagina_viva` y `edad_ms` de su `/v1/salud`, #65)
      5 min  ffprobe del stream: códec, tamaño, fps, audio, e intervalo entre fotogramas clave
     30 min  desfase de audio y video (14 s leyendo el stream), y uno más al terminar, de 26 s (el doble de pares)
      1 min  una captura de la pantalla (JPEG)
@@ -234,6 +235,28 @@ def leer_mediamtx(api: str, ruta: str, timeout: float = 3.0) -> dict[str, Any]:
             "fotogramas_con_error": d.get("inboundFramesInError")}
 
 
+def leer_salud_escena(base: str, timeout: float = 3.0) -> dict[str, Any]:
+    """La salud de la página de escenas, de su `/v1/salud`: si reporta fresca (`pagina_viva`) y hace cuánto (`edad_ms`).
+
+    Es lo que la medición del 17 dic no miró: la página dejó de reportar a los ~57 min y el informe dijo
+    APROBADO igual (#65). Sin servidor o sin respuesta, queda el error: no saber no es «página viva».
+    """
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+    try:
+        with urllib.request.urlopen(urllib.parse.urljoin(base, "/v1/salud"), timeout=timeout) as r:
+            d = json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return {"error": f"el servidor de escenas respondió {e.code}"}
+    except (OSError, ValueError) as e:
+        return {"error": f"{type(e).__name__}: {e}"}
+    if not isinstance(d, dict):
+        return {"error": "el servidor de escenas no respondió un objeto JSON"}
+    return {"pagina_viva": bool(d.get("pagina_viva")), "pagina_lista": bool(d.get("pagina_lista")),
+            "edad_ms": d.get("edad_ms")}
+
+
 def sonda_ffprobe(url: str, *, ffprobe: str = "ffprobe", ventana_s: int = 10) -> dict[str, Any]:
     """Lo que ve quien abre el stream: códecs, tamaño, fps y cada cuánto hay un fotograma clave."""
     argv = [ffprobe, "-v", "error", "-read_intervals", f"%+{ventana_s}", "-show_entries",
@@ -305,6 +328,7 @@ class Fuentes(Protocol):
     def propia_us(self) -> int: ...
     def estado_pod(self) -> dict[str, Any] | None: ...
     def mediamtx(self) -> dict[str, Any]: ...
+    def escena(self) -> dict[str, Any]: ...
     def sonda(self) -> dict[str, Any]: ...
     def captura(self, destino: Path) -> bool: ...
     def desfase(self, final: bool = False) -> dict[str, Any]: ...
@@ -327,6 +351,7 @@ class FuentesReales:
     def propia_us(self): return cpu_propia_us()
     def estado_pod(self): return leer_estado_pod(self.cfg.ruta_estado)
     def mediamtx(self): return leer_mediamtx(self.api_mediamtx, self.ruta_mediamtx) if self.api_mediamtx else {"error": "sin API"}
+    def escena(self): return leer_salud_escena(self.cfg.escena_url)
     def sonda(self): return sonda_ffprobe(self.url, ffprobe=self.ffprobe)
     def captura(self, destino): return capturar(self.cfg, destino)
     def desfase(self, final: bool = False):
@@ -396,7 +421,7 @@ def correr(op: Opciones, fuentes: Fuentes, reloj: Reloj, cfg: Config, *, detener
         n_muestras += 1
         muestras.escribir({"epoch_ms": reloj.ahora(), "cgroup": fuentes.cgroup(), "propia_us": fuentes.propia_us(),
                            "procesos": fuentes.procesos(), "thp": fuentes.thp(), "pod": fuentes.estado_pod(),
-                           "mediamtx": fuentes.mediamtx()})
+                           "mediamtx": fuentes.mediamtx(), "escena": fuentes.escena()})
 
     def sondear():
         sondas.escribir({"epoch_ms": reloj.ahora(), **fuentes.sonda()})
