@@ -23,6 +23,7 @@ import hashlib
 import logging
 import threading
 from collections import Counter
+from pathlib import Path
 
 import httpx
 
@@ -47,10 +48,11 @@ CORREGIBLES = frozenset({"repetida", "larga", "formato", "emocion_invalida", "fr
 
 class Cerebro:
     def __init__(self, backend: Backend, cliente: Cliente, reloj: Reloj, *, llave: Llave | None = None,
-                 slug: str = "personaje"):
+                 slug: str = "personaje", latido: Path | None = None):
         self.backend = backend
         self.reloj = reloj
         self.llave = llave
+        self.latido = latido        # archivo que `_ciclo` toca al completar cada ciclo: el healthcheck del despliegue mira su edad
         self.config = backend.config()
         self.llamador = Llamador(backend, cliente, self.config, reloj, llave=llave, clave_cache=f"vtshow-{slug}")
         self._hechas: dict[tuple, int] = {}         # firma → cuándo se resolvió
@@ -290,3 +292,10 @@ class Cerebro:
     def _ciclo(self) -> None:
         self.turno()
         self.backend.latido("vigilando")
+        if self.latido is not None:
+            # El latido se toca solo con el ciclo COMPLETO: un Cerebro colgado a media llamada
+            # o que perdió el Núcleo no lo toca, y el healthcheck lo ve por la edad del archivo.
+            try:
+                self.latido.touch()
+            except OSError as e:
+                log.warning("no pude tocar el latido %s: %s", self.latido, e)

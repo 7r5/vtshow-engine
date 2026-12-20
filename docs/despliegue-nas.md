@@ -21,8 +21,13 @@ declara el suyo según lo que de verdad hace, para que un `unhealthy` siempre si
 |---|---|
 | `nucleo` | el de la imagen: el API en el 8770 |
 | `mcp` | su `/salud` en el 8771 |
-| `respaldo` | la edad del respaldo más reciente en `/respaldos`: con `--cada-min 60`, más de 2 h sin uno nuevo es fallo |
-| `cerebro` / `cerebro-meta` | que su proceso (el PID 1 del contenedor) siga siendo el Cerebro; no escuchan en ningún puerto |
+| `respaldo` | la edad del respaldo más reciente en `/respaldos`: con `--cada-min 60`, más de 2 h sin uno nuevo es fallo (el tope es el doble del intervalo) |
+| `cerebro` / `cerebro-meta` | la edad de su latido (`/tmp/vtshow-cerebro-latido`, que su bucle toca al completar cada ciclo; más de 5 min sin tocarlo es fallo): un Cerebro colgado o que perdió el Núcleo deja de tocarlo. No escuchan en ningún puerto |
+
+Ojo con `respaldo`: su healthcheck pasa con que **un** respaldo esté fresco, cualquiera
+(el del anfitrión o el de un personaje). Si el respaldo de un personaje se detuviera pero
+los demás siguieran, el servicio saldría `healthy` igual; por ahora se acepta así y queda
+anotado aquí, que es donde se mira.
 
 Tras levantar, `docker compose ps` debe mostrar `nucleo`, `mcp` y `respaldo` en `healthy`. Una prueba
 (`pruebas/test_despliegue_nas.py`) falla si un servicio con la imagen del Núcleo que no sirve el API
