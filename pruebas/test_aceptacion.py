@@ -1,5 +1,6 @@
 """Pruebas de aceptación del hito 1: shows completos simulados, salud, respaldos y migraciones."""
 
+import os
 import shutil
 import sqlite3
 
@@ -89,13 +90,19 @@ def test_restaurar_desde_una_fuente_de_solo_lectura(tmp_path, reloj):
     restaurar: la comprobación de integridad no puede exigir escribir en la
     fuente (en el NAS, con el montaje en solo lectura, la apertura normal
     fallaba con «unable to open database file»)."""
+    if os.geteuid() == 0:
+        pytest.skip("como root el chmod de solo lectura no tiene efecto: la prueba no probaría nada")
     origen = tmp_path / "origen.db"
     con = sqlite3.connect(origen)
+    # Las bases vivas corren en WAL y sus respaldos llevan esa marca: sin WAL
+    # en el origen, el respaldo no es WAL y la prueba pasa aun sin el arreglo.
+    assert con.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
     con.execute("CREATE TABLE t (x)")
     con.execute("INSERT INTO t VALUES (7)")
     con.commit()
     con.close()
     copia = respaldar(origen, tmp_path / "respaldos", reloj)
+    assert copia.read_bytes()[18:20] == b"\x02\x02", "el respaldo debe llevar la marca WAL (bytes 18 y 19 = 2)"
     fuente_dir = tmp_path / "fuente"
     fuente_dir.mkdir()
     fuente = fuente_dir / "respaldo.db"
@@ -112,6 +119,40 @@ def test_restaurar_desde_una_fuente_de_solo_lectura(tmp_path, reloj):
         assert con.execute("SELECT x FROM t").fetchone()[0] == 7
     finally:
         con.close()
+
+
+def test_restaurar_se_niega_si_el_origen_tiene_wal_al_lado(tmp_path, reloj):
+    """immutable=1 ignora el -wal del origen: un origen con -wal es una base
+    viva, no un respaldo, y restaurarla perdería lo que guarda ese -wal."""
+    origen = tmp_path / "origen.db"
+    con = sqlite3.connect(origen)
+    con.execute("CREATE TABLE t (x)")
+    con.commit()
+    con.close()
+    copia = respaldar(origen, tmp_path / "respaldos", reloj)
+    copia.with_name(copia.name + "-wal").write_bytes(b"wal")
+    with pytest.raises(RespaldoInvalido):
+        restaurar(copia, tmp_path / "restaurado.db")
+    assert not (tmp_path / "restaurado.db").exists()
+
+
+def test_restaurar_se_niega_si_el_destino_tiene_wal_al_lado(tmp_path, reloj):
+    """Con --forzar y el Núcleo corriendo, borrar el -wal vivo del destino
+    perdería datos: restaurar se niega y el destino queda intacto."""
+    origen = tmp_path / "origen.db"
+    con = sqlite3.connect(origen)
+    con.execute("CREATE TABLE t (x)")
+    con.execute("INSERT INTO t VALUES (7)")
+    con.commit()
+    con.close()
+    copia = respaldar(origen, tmp_path / "respaldos", reloj)
+    destino = tmp_path / "destino.db"
+    destino.write_bytes(b"base viva")
+    destino.with_name(destino.name + "-wal").write_bytes(b"wal vivo")
+    with pytest.raises(RespaldoInvalido):
+        restaurar(copia, destino, forzar=True)
+    assert destino.read_bytes() == b"base viva"
+    assert destino.with_name(destino.name + "-wal").read_bytes() == b"wal vivo"
 
 
 def test_un_respaldo_corrupto_no_se_restaura(tmp_path):
