@@ -140,6 +140,9 @@ vtshow simular --horas 2 --voz local     # el show completo, con cada línea por
 Una VTuber nueva: `vtshow personaje nuevo <slug> --nombre "<Nombre>"`, llenar su
 paquete y `vtshow validar`. Sin tocar `vtshow/`.
 
+Instalación completa, desde cero y en orden (cuentas, dónde va cada secreto, NAS, cocina, pod y
+qué comprobar tras cada paso): [`docs/instalacion.md`](docs/instalacion.md).
+
 ## En el NAS
 
 ```bash
