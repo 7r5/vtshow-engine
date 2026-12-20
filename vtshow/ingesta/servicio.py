@@ -15,13 +15,14 @@ Un paro fatal (la API rechaza el token, o el par de tokens nuevo no se pudo
 guardar tras un refresco) sale con código distinto de 0.
 
 Vigilancia (#35): el latido solo sale si el adaptador tuvo actividad real
-hace poco (conexión o mensaje de EventSub); si la entrada muere y no
-reconecta, el latido se detiene y el Núcleo alarma en menos de 2 min (y
-Uptime Kuma deja de recibir el push que el propio Núcleo reenvía). La
-reconexión espera con retroceso exponencial y jitter, para no golpear a
-Twitch todas a la vez tras una caída general. Y cada minuto, si el canal
-está en vivo, se reporta la audiencia de Twitch al Núcleo (`POST
-/audiencia`), que alimenta el ritmo del chat.
+hace poco (un welcome con suscripción exitosa, un keepalive o una
+notificación de EventSub; conectar NO cuenta, y una revocación borra la
+actividad); si la entrada muere y no reconecta, el latido se detiene y el
+Núcleo alarma en menos de 2 min (y Uptime Kuma deja de recibir el push que
+el propio Núcleo reenvía). La reconexión espera con retroceso exponencial
+y jitter, para no golpear a Twitch todas a la vez tras una caída general.
+Y cada minuto, si el canal está en vivo, se reporta la audiencia de Twitch
+al Núcleo (`POST /audiencia`), que alimenta el ritmo del chat.
 """
 from __future__ import annotations
 
@@ -29,27 +30,26 @@ import logging
 import os
 import random
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
 from ..errores import NoAutenticado, SinPermiso
 from . import secretos
 from .cliente import ClienteHttp
-from .twitch import RED, AdaptadorTwitch, Helix, RegistroEnviados
+from .twitch import RED, AdaptadorTwitch, Helix, RegistroEnviados, espera_con_jitter
 
 log = logging.getLogger("vtshow.ingesta")
 
-# El latido cuenta como actividad si la entrada trabajó hace menos de esto:
-# con keepalives de EventSub cada ~10 s, 60 s deja margen de sobra sin
-# esconder una muerte real (el umbral del Núcleo para la ingesta es 90 s).
-VENTANA_ACTIVIDAD_S = 60.0
-
-
-def espera_con_jitter(espera: float, aleatorio: float) -> float:
-    """La espera de reconexión con jitter: entre la mitad y la espera entera.
-
-    `aleatorio` es un número en [0, 1) ya sorteado (inyectable en pruebas).
-    """
-    return espera / 2 + aleatorio * espera / 2
+# El latido cuenta como actividad si la entrada trabajó hace menos de esto.
+# La cuenta de la alarma, desde el último mensaje del WebSocket: el último
+# latido puede salir hasta VENTANA_ACTIVIDAD_S después de esa actividad y
+# el Núcleo alarma a los 90 s sin latido, así que el peor caso es
+# ~20 + 90 = ~110 s, menos de 2 min. Los keepalives de EventSub llegan cada
+# ~10 s, así que 20 s de ventana no apaga una ingesta sana, y el chequeo
+# cada INTERVALO_LATIDO_S acota cuánto tarda en notarse el silencio.
+VENTANA_ACTIVIDAD_S = 20.0
+INTERVALO_LATIDO_S = 10.0
+INTERVALO_AUDIENCIA_S = 60.0
 
 
 def pulso_latido(cliente, adaptador) -> bool:
@@ -81,7 +81,8 @@ def _token(args_token_archivo: str | None) -> str:
 
 def servir(*, datos: Path, api: str, slug: str, token_archivo: str | None = None,
            url_eventsub: str | None = None, url_helix: str | None = None,
-           url_token: str | None = None) -> int:
+           url_token: str | None = None,
+           aleatorio: Callable[[], float] = random.random) -> int:
     token = _token(token_archivo)
     if not token:
         print("✗ falta el token del cliente «ingesta»: --token-archivo o VTSHOW_TOKEN_INGESTA "
@@ -107,8 +108,10 @@ def servir(*, datos: Path, api: str, slug: str, token_archivo: str | None = None
         cliente, helix, enviados=RegistroEnviados(datos / "ingesta-twitch-enviados.json"),
         **({"url_eventsub": url_eventsub} if url_eventsub else {}))
 
+    motivo_fatal: list[str] = []
+
     def latir() -> None:
-        while not adaptador.parar.wait(30):
+        while not adaptador.parar.wait(INTERVALO_LATIDO_S):
             try:
                 pulso_latido(cliente, adaptador)
             except (NoAutenticado, SinPermiso):
@@ -118,23 +121,28 @@ def servir(*, datos: Path, api: str, slug: str, token_archivo: str | None = None
                 log.warning("sin red para latir; sigo", exc_info=True)
 
     def audiencia() -> None:
-        while not adaptador.parar.wait(60):
+        while not adaptador.parar.wait(INTERVALO_AUDIENCIA_S):
             try:
                 pulso_audiencia(cliente, helix)
             except (NoAutenticado, SinPermiso):
                 log.error("la API rechazó el token de la ingesta; el manager decide")
                 return
+            except secretos.ErrorIrreparable as e:
+                # El par de tokens nuevo no se pudo guardar: seguir sería
+                # gastar el refresh token ya rotado. Es fatal, como en la
+                # entrada: se anota el motivo y se para todo el servicio.
+                log.error("%s; paro", e)
+                motivo_fatal.append(str(e))
+                adaptador.parar.set()
+                return
             except Exception:
                 log.warning("no se pudo reportar la audiencia; sigo", exc_info=True)
-
-    motivo_fatal: list[str] = []
 
     def entrada() -> None:
         espera = 1.0
         while not adaptador.parar.is_set():
             try:
                 adaptador.bucle_entrada()
-                espera = 1.0
             except (NoAutenticado, SinPermiso) as e:
                 log.error("la API rechazó el token de la ingesta (%s); paro", e)
                 motivo_fatal.append("la API rechazó el token de la ingesta")
@@ -146,7 +154,11 @@ def servir(*, datos: Path, api: str, slug: str, token_archivo: str | None = None
                 adaptador.parar.set()
                 return
             except Exception:
-                real = espera_con_jitter(espera, random.random())
+                # Esta espera casi no se alcanza: bucle_entrada solo regresa
+                # al apagar, y las reconexiones de verdad viven dentro del
+                # adaptador, con su propio backoff que se reinicia tras un
+                # welcome. Queda como red si el bucle entero se cae.
+                real = espera_con_jitter(espera, aleatorio())
                 log.exception("la entrada de Twitch se cayó; reconecto en %.1f s", real)
                 adaptador.parar.wait(real)
                 espera = min(espera * 2, 60.0)

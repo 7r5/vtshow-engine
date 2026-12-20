@@ -48,17 +48,23 @@ contesta.
   `user.whisper.message` y descarta cualquier notificación de ese tipo: un
   DM jamás llega al aire.
 - **Vigilancia: latido por actividad, audiencia y jitter (#35).** El
-  servicio late al Núcleo (`POST /latido`, componente `ingesta`) solo si el
-  adaptador tuvo actividad real hace menos de 60 s (conexión abierta o
-  mensaje de EventSub, keepalives incluidos). Si la conexión muere y la
+  servicio chequea cada 10 s y late al Núcleo (`POST /latido`, componente
+  `ingesta`) solo si el adaptador tuvo actividad real hace menos de 20 s:
+  un welcome cuya suscripción salió bien, un keepalive o una notificación.
+  Conectar NO es actividad (un socket que conecta pero cuya suscripción
+  siempre falla no está trayendo chat), y una revocación de EventSub borra
+  la actividad aunque el socket siga abierto. Si la conexión muere y la
   reconexión no levanta, el latido se detiene solo: el Núcleo levanta su
-  alarma `sin-latido-ingesta` (umbral 90 s, así que sale en menos de
-  2 min) y Uptime Kuma deja de recibir el push que el propio Núcleo
-  reenvía al monitor `<slug>/ingesta` de `datos/secretos/kuma.yaml` (la
-  URL es secreta y nunca se imprime). La reconexión del servicio espera
-  con retroceso exponencial (1 s → 60 s) y jitter (entre la mitad y la
-  espera entera), para no golpear a Twitch todas a la vez tras una caída
-  general. Y cada minuto, si el canal está en vivo, el servicio reporta
+  alarma `sin-latido-ingesta` (umbral 90 s; el peor caso desde el último
+  mensaje del WebSocket es ~110 s, menos de 2 min) y Uptime Kuma deja de
+  recibir el push que el propio Núcleo reenvía al monitor
+  `<slug>/ingesta` de `datos/secretos/kuma.yaml` (la URL es secreta y
+  nunca se imprime). Toda reconexión —la del servicio y las internas del
+  adaptador (socket cerrado, silencio de keepalive)— espera con
+  retroceso exponencial (1 s → 60 s) y jitter (entre la mitad y la espera
+  entera), para no golpear a Twitch todas a la vez tras una caída
+  general, y la espera se reinicia tras un welcome con suscripción
+  exitosa. Y cada minuto, si el canal está en vivo, el servicio reporta
   la audiencia (`Helix GET /streams` → `POST /audiencia`, red `twitch`),
   que alimenta el ritmo del chat del Núcleo; sin stream en vivo no se
   reporta nada.
