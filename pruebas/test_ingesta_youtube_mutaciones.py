@@ -77,3 +77,37 @@ def test_si_el_refresco_no_guardara_el_token_nuevo_se_perderia(tmp_path):
     from vtshow.ingesta import secretos_youtube
     detecta(lambda mp: mp.setattr(secretos_youtube, "guardar", lambda ruta, cred: ruta),
             t.verificar_refresco_sin_fugas, tmp_path)
+
+
+def test_si_el_usuario_fuera_el_nombre_visible_el_impostor_seria_manager(p):
+    """Mutación: `usuario` = nombre visible → un canal ajeno con ese nombre recibe rol=manager."""
+    original = t.evento_desde_mensaje
+
+    def roto(item):
+        ev = original(item)
+        if ev is not None:
+            ev["usuario"] = ev["nombre"]
+        return ev
+
+    detecta(lambda mp: mp.setattr(t, "evento_desde_mensaje", roto),
+            t.verificar_el_manager_se_reconoce_por_id_de_canal, p)
+
+
+def test_sin_descarte_de_propios_el_personaje_se_oye_a_si_mismo(p, tmp_path):
+    """Mutación: `_es_propio` dice siempre que no → el eco del insert se entrega como chat nuevo."""
+    detecta(lambda mp: mp.setattr(youtube.AdaptadorYouTube, "_es_propio", lambda self, ev: False),
+            t.verificar_los_mensajes_propios_se_descartan, p, tmp_path)
+
+
+def test_sin_espaciado_la_cuota_se_acaba_a_media_tarde(tmp_path):
+    """Mutación: el intervalo nunca se estira → desde el 80 % se sigue sondeando al ritmo de la API."""
+    detecta(lambda mp: mp.setattr(PresupuestoCuota, "intervalo_lectura_ms",
+                                  lambda self, ms: max(int(ms or 0), 1000)),
+            t.verificar_el_espaciado_desde_el_80, tmp_path)
+
+
+def test_sin_resolver_al_rodar_la_alarma_de_cuota_queda_abierta(p, tmp_path):
+    """Mutación: nadie resuelve al cambiar el día → la alarma crítica del día anterior nunca se cierra."""
+    from vtshow.ingesta.cliente import ClienteLocal
+    detecta(lambda mp: mp.setattr(ClienteLocal, "resolver_alarma", lambda self, clave: {"ok": True}),
+            t.verificar_la_alarma_se_resuelve_al_rodar_el_dia, p, tmp_path)

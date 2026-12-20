@@ -96,7 +96,12 @@ def cargar(ruta: Path) -> CredencialesYT:
 
 
 def guardar(ruta: Path, cred: CredencialesYT) -> Path:
-    """Escribe las credenciales (tras un refresco, el access_token cambia), solo para su dueño: 0600."""
+    """Escribe las credenciales (tras un refresco, el access_token cambia), solo para su dueño: 0600.
+
+    Atómico: se escribe un temporal en la misma carpeta (0600 desde que nace),
+    se vuelca con fsync y se sustituye con `replace`. Una caída a media
+    escritura deja el archivo anterior intacto, no un refresh token a medias.
+    """
     ruta = Path(ruta)
     ruta.parent.mkdir(parents=True, exist_ok=True)
     datos = {"client_id": cred.client_id, "client_secret": cred.client_secret.valor(),
@@ -104,9 +109,14 @@ def guardar(ruta: Path, cred: CredencialesYT) -> Path:
              "canal_id": cred.canal_id}
     if cred.live_chat_id:
         datos["live_chat_id"] = cred.live_chat_id
-    ruta.touch(mode=0o600, exist_ok=True)
-    ruta.chmod(0o600)
-    ruta.write_text(yaml.safe_dump(datos, allow_unicode=True), encoding="utf-8")
+    tmp = ruta.with_name(ruta.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(yaml.safe_dump(datos, allow_unicode=True))
+        f.flush()
+        os.fsync(f.fileno())
+    tmp.chmod(0o600)            # si el temporal ya existía con otro modo, queda 0600 antes de sustituir
+    tmp.replace(ruta)
     ruta.chmod(0o600)
     return ruta
 

@@ -27,7 +27,7 @@ from . import secretos, secretos_youtube
 from .base import RegistroEnviados
 from .cliente import ClienteHttp
 from .twitch import AdaptadorTwitch, Helix
-from .youtube import AdaptadorYouTube, ApiYouTube, PresupuestoCuota
+from .youtube import AdaptadorYouTube, ApiYouTube, ErrorChatTerminado, PresupuestoCuota
 
 log = logging.getLogger("vtshow.ingesta")
 
@@ -127,8 +127,10 @@ def servir_youtube(*, datos: Path, api: str, slug: str, token_archivo: str | Non
     Las credenciales de YouTube viven en `datos/secretos/youtube.yaml`
     (0600); el `liveChatId` sale de ahí si el manager lo dejó, y si no, de
     la transmisión activa del canal (`liveBroadcasts.list`). Sin transmisión
-    activa no hay chat que leer: el servicio sale con el motivo, sin
-    secretos. La cuota del día la lleva el adaptador en su libro en disco.
+    activa el servicio NO sale: el adaptador rebusca la transmisión con
+    cadencia lenta hasta que aparezca (y lo mismo cuando un chat termina).
+    La cuota del día la lleva el adaptador en su libro en disco, y la
+    búsqueda inicial también se cobra de ese libro.
     """
     token = _token(token_archivo)
     if not token:
@@ -150,24 +152,34 @@ def servir_youtube(*, datos: Path, api: str, slug: str, token_archivo: str | Non
         api_kw["base_url"] = url_api
     if url_token:
         api_kw["url_token"] = url_token
-    api_yt = ApiYouTube(cred, ruta, **api_kw)
+    presupuesto = PresupuestoCuota(datos / "ingesta-youtube-cuota.json",
+                                   **({"tope": tope_cuota} if tope_cuota else {}))
+    avisos_pendientes: list[str] = []
+
+    def cobrar_busqueda(costo: int) -> None:
+        # La búsqueda inicial también cuesta cuota (liveBroadcasts.list): se
+        # anota en el mismo libro; sus avisos se entregan al crear el adaptador.
+        avisos_pendientes.extend(presupuesto.registrar(costo))
+
+    api_yt = ApiYouTube(cred, ruta, cobrar=cobrar_busqueda, **api_kw)
     live_chat_id = cred.live_chat_id
     if not live_chat_id:
         try:
             live_chat_id = api_yt.chat_en_vivo() or ""
+        except ErrorChatTerminado:
+            live_chat_id = ""
         except secretos_youtube.ErrorTwitch as e:
             print(f"✗ no pude buscar la transmisión activa de YouTube: {e}")
             return 2
     if not live_chat_id:
-        print("✗ no hay transmisión activa en YouTube y youtube.yaml no trae `live_chat_id`: "
-              "sin chat en vivo no hay nada que leer")
-        return 2
-    presupuesto = PresupuestoCuota(datos / "ingesta-youtube-cuota.json",
-                                   **({"tope": tope_cuota} if tope_cuota else {}))
+        log.warning("sin transmisión activa en YouTube al arrancar: el adaptador la "
+                    "rebuscará con cadencia lenta hasta que aparezca")
     adaptador = AdaptadorYouTube(
-        cliente, api_yt, live_chat_id,
+        cliente, api_yt, live_chat_id or None,
         enviados=RegistroEnviados(datos / "ingesta-youtube-enviados.json"),
         presupuesto=presupuesto)
+    if avisos_pendientes:
+        adaptador._avisar(avisos_pendientes)
 
     def latir() -> None:
         while not adaptador.parar.wait(30):
