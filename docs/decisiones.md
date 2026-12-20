@@ -706,3 +706,32 @@ primer stream.
 **No verificado (es de #31, en la PC y el NAS):** el Conductor real contra el Núcleo real por la red
 privada, el `espera_canto_ms` medido con esa red, y el pod completo conduciendo un show con el arte de
 verdad. Aquí todo corre contra un Núcleo de mentira por HTTP (`pruebas/test_pod_conductor.py`).
+
+## Cortar el stream: el corte se vigila y el pod tiene el suyo (issue #47) (2026-12-20)
+
+El camino del corte ya existía (`cortar_stream`, riesgo alto → confirmar → `cerrar_ahora` → despedida →
+sesión terminada); lo que faltaba era que el corte quedara **verificado, medido y con un respaldo local**:
+
+1. **El Núcleo vigila el corte como vigila el show.** Mientras la sesión está en «cierre», el Programador
+   sigue corriendo `salud.revisar`: un Conductor que muere a media despedida alarma por su latido igual que
+   en vivo (antes el cierre no se revisaba y la sesión esperaba en silencio al tope de 15 min). Y una
+   despedida que no termina en `CORTE_ALARMA_MS` (5 min) levanta su propia alarma crítica
+   (`corte-sin-terminar-<sesión>`, sin duplicarse entre ticks y resuelta cuando el cierre acaba): la
+   despedida sana tarda segundos, así que 5 min sin terminar es algo atascado, no un cierre lento.
+   El tope duro de `CIERRE_MAXIMO_MS` (15 min) sigue cerrando la sesión pase lo que pase.
+2. **El corte se mide, en la simulación y en el pod.** La simulación puede agendar el corte
+   (`Escenario.cortar_en_ms`: comando + confirmación, el camino del MCP) y el reporte anota dos tiempos:
+   de la confirmación a que **la voz se calla** — eso es la salida deteniéndose — y de la confirmación a la
+   sesión terminada, que incluye la pausa de la escena de despedida que pida la receta (la de pixela: 120 s).
+   Medido en la prueba de aceptación: la voz se calla a los **3.5 s** del corte y la sesión termina a los
+   124 s (los 120 s de la pausa + la despedida). En el pod, el estado (`pod.json`) anota `corte_en_epoch` y
+   `corte_ms`: cuánto tardó FFmpeg en detenerse desde que se pidió el corte directo.
+3. **El pod tiene su propio corte, sin Núcleo ni Conductor.** Si aparece el archivo `corte` en la carpeta
+   de ejecución, el supervisor detiene el pod entero en su siguiente vuelta (1 s) y sale con código 0 y
+   fase «cortado». Lo deja `vtshow pod cortar` (o quien tenga la carpeta a mano: la consola del contenedor,
+   el host). Es el corte que queda cuando el Conductor o el NAS no responden, porque no pasa por ninguno
+   de los dos ni por la red. Un archivo `corte` que ya estaba al arrancar es de otra corrida y se descarta:
+   un corte no se hereda (el contenedor se reinicia solo y no debe nacer muerto).
+4. **«Ninguna frase se corta» también tras una caída.** Nueva prueba: el Conductor se cae con una línea
+   simple sonando (no una canción) y el siguiente la deja terminar — la línea se dice una sola vez y
+   entera. Solo un corte pedido (interrumpir, silenciar, saltar) rompe una frase, como ya era la regla.

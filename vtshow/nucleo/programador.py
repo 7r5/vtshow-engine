@@ -10,6 +10,11 @@ Cada `tick()` (cada 2 s en producción):
    ir los mensajes que esperaron más de lo que permite el ritmo (ritmo.py).
 5. A la hora de fin: cierre (canciones «al cierre», encargos, despedida).
 6. Cuando termina el cierre: sesión terminada y resumen post-stream.
+
+El cierre también se vigila (issue #47): mientras la sesión está en «cierre» la
+salud se sigue revisando, así que un Conductor que muere a media despedida
+alarma igual que en vivo, y una despedida que no termina en CORTE_ALARMA_MS
+levanta su propia alarma en vez de esperar en silencio al tope de 15 min.
 """
 from __future__ import annotations
 
@@ -26,6 +31,7 @@ if TYPE_CHECKING:
 
 PREFLIGHT_ANTES_MS = 10 * MINUTO
 CIERRE_MAXIMO_MS = 15 * MINUTO
+CORTE_ALARMA_MS = 5 * MINUTO
 REGENERAR_TURNOS_CADA_MS = 10 * MINUTO
 UMBRALES_EN_VIVO = {"ingesta": 90 * SEGUNDO, "conductor": 60 * SEGUNDO}
 ESTADOS_FINALES = ("hecha", "fallida", "caducada", "cancelada", "interrumpida")
@@ -140,9 +146,23 @@ class Programador:
             if ahora >= s["fin_programado"]:
                 self.iniciar_cierre(p, s["id"])
         elif s["estado"] == "cierre":
-            cierre = p.db.uno("SELECT estado FROM tareas WHERE clave_idempotencia = ?", (f"cierre-{s['id']}",))
+            # El corte se vigila como el resto del show: la salud se revisa también en cierre,
+            # así un Conductor muerto a media despedida alarma por su latido igual que en vivo.
+            p.salud.revisar(self.umbrales)
+            cierre = p.db.uno("SELECT estado, encolada_en FROM tareas WHERE clave_idempotencia = ?",
+                              (f"cierre-{s['id']}",))
+            if cierre and cierre["estado"] in ESTADOS_FINALES:
+                p.salud.resolver(f"corte-sin-terminar-{s['id']}")
             if (cierre and cierre["estado"] in ESTADOS_FINALES) or ahora >= s["fin_programado"] + CIERRE_MAXIMO_MS:
                 self.terminar_sesion(p, s["id"], "fin del turno")
+            elif cierre and ahora - cierre["encolada_en"] > CORTE_ALARMA_MS:
+                # La despedida sana tarda segundos. Si el cierre lleva más que esto sin terminar,
+                # algo se atascó (un paso que reintenta, una escena que no responde): se alarma
+                # con nombre propio, no se espera en silencio al tope de CIERRE_MAXIMO_MS.
+                p.salud.alarma("programador", "critica",
+                               f"el corte de la sesión {s['id']} no se ha terminado de ejecutar: la despedida "
+                               f"sigue en «{cierre['estado']}» tras {CORTE_ALARMA_MS // MINUTO} min",
+                               clave=f"corte-sin-terminar-{s['id']}")
 
     # ── transiciones ──────────────────────────────────────────────
 

@@ -109,6 +109,29 @@ def test_caida_a_media_cancion_retoma_sin_volver_a_empezar(p, reloj, mundo):
     assert mundo.escena.canto_limpio() and mundo.avatar.actual() == "feliz"
 
 
+def test_caida_a_media_linea_no_la_corta_ni_la_repite(p, reloj, mundo):
+    """El Conductor se cae con una línea sonando (no con una canción): el siguiente la deja
+    terminar y la da por dicha una sola vez y entera. La regla «ninguna frase se corta»
+    también vale tras una caída; solo un corte pedido la rompe."""
+    en_vivo(p, reloj)
+    texto = "una línea lo bastante larga para seguir sonando cuando el Conductor se cae"
+    tid = p.fila.encolar(tipo="linea", prioridad=0, origen="manager", clave="linea-1", texto=texto)
+
+    def caer():
+        raise ConductorCaido("caída a media línea")
+
+    reloj.en(reloj.ahora() + 300, caer)
+    with pytest.raises(ConductorCaido):
+        mundo.conductor(dueno="c1").ejecutar_una()
+    reloj.avanzar(LEASE_MS + SEGUNDO)
+    p.fila.recuperar()
+    mundo.conductor(dueno="c2").ejecutar_una()
+    assert p.fila.detalle(tid)["estado"] == "hecha"
+    assert mundo.voz.veces_dicho(texto) == 1, "la línea no se repite desde el principio"
+    audio = mundo.voz.registro[0]
+    assert not audio.cortado and audio.fin - audio.inicio == mundo.voz.duracion(texto), "la frase sonó entera"
+
+
 def test_conductor_por_http_contra_la_api(nucleo, p, reloj, mundo):
     """El mismo Conductor, hablando por HTTP con tokens reales."""
     from fastapi.testclient import TestClient

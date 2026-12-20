@@ -152,6 +152,15 @@ class Config:
     def ruta_estado(self) -> Path:
         return Path(self.ejecucion) / "pod.json"
 
+    @property
+    def ruta_corte(self) -> Path:
+        """El archivo que pide el corte directo de la salida (`vtshow pod cortar`): basta con que exista.
+
+        Es el botón de emergencia del propio pod: no pasa por el Núcleo, ni por el Conductor, ni por
+        la red — quien tenga a mano la carpeta de ejecución (la consola del contenedor, el host) lo
+        deja y el supervisor detiene la salida en su siguiente vuelta."""
+        return Path(self.ejecucion) / "corte"
+
     @classmethod
     def desde_entorno(cls, entorno=None) -> "Config":
         e = os.environ if entorno is None else entorno

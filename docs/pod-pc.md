@@ -280,6 +280,11 @@ figura que respira, un audio en bucle) y las escenas web ([`escenas.md`](escenas
   La excepción es el Conductor (si está encendido): el supervisor lo repone hasta su tope de reinicios, porque
   su estado vive en la fila del Núcleo; agotado el tope, el pod cae igual y la salud lo reporta.
 - Al apagar, FFmpeg recibe SIGINT primero (cierra el stream limpio), luego el resto en orden inverso.
+- **Corte directo (`vtshow pod cortar`):** deja el archivo `corte` en `/run/vtshow/` y el supervisor detiene
+  el pod en su siguiente vuelta (1 s), con código 0 y fase «cortado» en `pod.json` — sin hablar con el Núcleo
+  ni con el Conductor: es el corte que queda cuando ellos no responden. El estado anota `corte_ms`, cuánto
+  tardó FFmpeg en detenerse desde que se pidió. Un `corte` que ya estaba al arrancar se descarta (era de
+  otra corrida).
 - `vtshow pod salud` (el HEALTHCHECK, cada 60 s) dice «sano» solo si el pod transmite y FFmpeg avanzó hace menos de
   20 s. Cada llamada gasta ~0.5 s de CPU: entra en la medición, y es una fracción de milésima de la máquina.
 - El estado vive en `/run/vtshow/pod.json` y los registros de cada pieza en `/run/vtshow/logs/`
