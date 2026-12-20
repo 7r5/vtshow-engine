@@ -40,9 +40,9 @@ def test_recorrido_completo_nuevo_validar_alta_y_token(datos, personajes_dir, re
         assert main(args) == 0
         return capsys.readouterr().out.strip().splitlines()[-1].strip()
 
-    tokens = Tokens.desde_archivo(datos / "secretos" / "tokens.yaml")
     de_una = token_cli(slug)
     de_varias = token_cli(slug, "pixela")
+    tokens = Tokens.desde_archivo(datos / "secretos" / "tokens.yaml")   # ya creados: el almacén se lee después
     assert tokens.verificar(de_una).personajes == frozenset({slug})
     assert tokens.verificar(de_varias).personajes == frozenset({slug, "pixela"})
 
