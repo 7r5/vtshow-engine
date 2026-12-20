@@ -17,8 +17,9 @@ if TYPE_CHECKING:
     from .personaje import NucleoPersonaje
 
 TIPOS = {"chat", "llegada", "sub", "donacion", "bits", "canje", "automod_retenido", "follow", "raid"}
-# Dinero primero (TOP 0); un follow es una alerta normal.
-PRIORIDAD_ALERTA = {"sub": 0, "donacion": 0, "bits": 0, "follow": 3}
+# Dinero primero (TOP 0); un follow es una alerta normal. La raid trae gente
+# nueva de golpe (prioridad 2) y el canje de puntos es comunidad, como el follow.
+PRIORIDAD_ALERTA = {"sub": 0, "donacion": 0, "bits": 0, "raid": 2, "follow": 3, "canje": 3}
 TIPO_INTERACCION = {"chat": "chat", "sub": "sub", "donacion": "donacion", "bits": "bits", "canje": "canje",
                     "automod_retenido": "chat"}
 
@@ -81,8 +82,10 @@ def procesar(p: "NucleoPersonaje", ev: Evento) -> dict:
         if pedido:
             resultado["pedido_id"] = pedido
 
-    if sesion_en_vivo and ev.tipo in ("sub", "donacion", "bits", "follow"):
-        resultado["tarea_id"] = _alerta(p, ev, persona_id, interaccion_id)
+    if sesion_en_vivo and ev.tipo in ("sub", "donacion", "bits", "follow", "raid", "canje"):
+        tarea_id = _alerta(p, ev, persona_id, interaccion_id)
+        if tarea_id is not None:
+            resultado["tarea_id"] = tarea_id
         if ev.tipo in ("donacion", "bits"):
             p.comunidad.agregar_pendiente(persona_id, "reconocimiento_siguiente_stream",
                                           "reconocer por nombre en el siguiente stream")
@@ -90,15 +93,26 @@ def procesar(p: "NucleoPersonaje", ev: Evento) -> dict:
     return resultado
 
 
-def _alerta(p: "NucleoPersonaje", ev: Evento, persona_id: int, interaccion_id: int | None) -> int:
+def _alerta(p: "NucleoPersonaje", ev: Evento, persona_id: int, interaccion_id: int | None) -> int | None:
     nombre = p.db.valor("SELECT nombre_publico FROM personas WHERE id = ?", (persona_id,)) or ev.usuario
     if not p.filtro.permite(nombre):
         nombre = "alguien muy especial"
     # Los cheers son un evento, no un mensaje: «<nombre> donó N bits», por nombre y en corto.
     prioridad = PRIORIDAD_ALERTA[ev.tipo]
     if ev.tipo == "sub" and "sub" in p.paquete.recetas:
+        # Un regalo de subs se agradece CON su total: la cantidad viaja a la
+        # receta (y a su frase de respaldo) cuando `es_regalo`; una sub suelta
+        # lleva la cantidad vacía, para que la plantilla pueda usarla sin
+        # romperse. Sin esto, un regalo de 5 sonaba igual que una sub suelta.
+        variables = {"nombre": nombre,
+                     "cantidad": ev.datos.get("cantidad", "") if ev.datos.get("es_regalo") else ""}
         tarea_id = p.encolar_receta("sub", tipo="alerta", prioridad=prioridad, clave=f"alerta-{ev.red}-{ev.mensaje_id}",
-                                    variables={"nombre": nombre}, origen="alerta", payload=p.voz_de("alerta"))
+                                    variables=variables, origen="alerta", payload=p.voz_de("alerta"))
+    elif ev.tipo in ("raid", "canje") and ev.tipo not in p.paquete.frases:
+        # Raids y canjes se agradecen por nombre (#33), pero un personaje sin
+        # frases de ese tipo no puede inventarlas: el evento queda registrado
+        # (y la llegada saludada) sin alerta hablada, no un error.
+        return None
     else:
         cantidad = ev.datos.get("cantidad", "")
         variables = {"nombre": nombre, "cantidad": cantidad}

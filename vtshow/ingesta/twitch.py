@@ -420,12 +420,27 @@ class Helix:
         de fallos para alarmarlo y se sigue con el resto, chat incluido. Sin
         esto, un solo 403 cerraba el socket y la reconexión repetía el bucle
         con cero mensajes de chat.
+
+        Dos excepciones a ese aislamiento (re-review del #106):
+
+        - `ErrorIrreparable` (el refresco rotó el token y no se pudo guardar)
+          NO es un fallo de suscripción: sube tal cual para que el servicio
+          pare, porque seguir sería operar con credenciales muertas.
+        - El fallo del CHAT (`channel.chat.message`) sigue siendo fatal para
+          la sesión, como antes del aislamiento: sin chat la sesión no sirve
+          y Twitch no cierra el socket mientras otra suscripción viva, así
+          que la sesión quedaría zombi. Al subir, el bucle de entrada la da
+          por caída y reconecta en fresco.
         """
         fallos: list[dict] = []
         for tipo, version, condicion, usa_canal in self.suscripciones_de_la_sesion():
             try:
                 self._suscribir(session_id, tipo, version, condicion, canal=usa_canal)
+            except ErrorIrreparable:
+                raise
             except Exception as e:
+                if tipo == TIPO_CHAT:
+                    raise
                 motivo = secretos.ocultar(str(e), self.cred)
                 log.error("no se pudo suscribir %s: %s (la sesión sigue viva sin ese tipo)",
                           tipo, motivo)
