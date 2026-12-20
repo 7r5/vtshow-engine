@@ -15,8 +15,9 @@ FFmpeg nunca ve la clave de transmisión. Transmite a un relé que escucha en es
   congestión del lado de Twitch (un `sendall` que tarda) no tumba la sesión (la review del #103
   demostró que el timeout de 0,5 s aplicado al socket rompía la sesión a los 0,55 s, en silencio).
   Cada cierre de conexión registra su motivo;
-- filtra también el sentido Twitch→FFmpeg (clave→marcador, **todas** las apariciones, sin ventana),
-  para que un mensaje de error de Twitch que repita la clave no la deje escrita en `ffmpeg.log`;
+- filtra también el sentido Twitch→FFmpeg con el mismo reescritor a nivel de mensaje, al revés
+  (clave→marcador en las cadenas AMF, con los largos recalculados), para que un mensaje de error
+  de Twitch que repita la clave no la deje escrita en `ffmpeg.log` ni llegue mal formado a FFmpeg;
 - avisa **en cuanto** un comando con playpath pasa sin el marcador (o la ventana inicial se agota sin
   verlo), no al cerrar la conexión;
 - solo deja salir mientras el Núcleo tenga una autorización de autonomía **vigente para ese
@@ -247,7 +248,7 @@ def reescribir_amf0(payload: bytes, buscar: bytes, reemplazar: bytes) -> tuple[b
 # ── RTMP: reescritura a nivel de mensaje (el sentido FFmpeg→Twitch) ──
 
 class _EstadoMensaje:
-    __slots__ = ("marca", "longitud", "tipo", "flujo", "con_ext", "parcial", "restante")
+    __slots__ = ("marca", "longitud", "tipo", "flujo", "con_ext", "parcial", "restante", "delta", "iniciado")
 
     def __init__(self):
         self.marca = 0
@@ -257,10 +258,13 @@ class _EstadoMensaje:
         self.con_ext = False
         self.parcial = bytearray()
         self.restante = 0
+        self.delta = 0                   # el último delta visto en este csid (lo reusa un fmt 3 que abre mensaje)
+        self.iniciado = False            # ya se aplicó una cabecera en este csid (hay marca anterior)
 
 
 class ReescritorRtmp:
-    """El sentido FFmpeg→Twitch, a nivel de mensaje RTMP (la corrección de la review del #103).
+    """Un sentido del relé, a nivel de mensaje RTMP (la corrección de la review del #103).
+    Lo usa FFmpeg→Twitch (marcador→clave) y también Twitch→FFmpeg (clave→marcador).
 
     Consume el handshake tal cual (C0+C1 y luego el C2, que son 1536 bytes crudos, no un chunk),
     luego parsea los chunks, reensambla cada mensaje y lo
@@ -362,34 +366,60 @@ class ReescritorRtmp:
             return None
         cab = bytes(buf[pos:pos + mh])
         ext = int.from_bytes(buf[pos + mh:total], "big") if con_ext else 0
+        # Primero se calcula todo SIN tocar el estado: si el chunk llegó partido en dos `recv`,
+        # la cabecera se volverá a parsear cuando llegue el resto, y aplicar el delta aquí lo
+        # sumaría dos veces (la alta de la re-review del #103: un fmt 1 con delta 23 salía con 46
+        # y el audio se separaba del video). El estado solo se toca con el chunk entero en el búfer.
         if fmt == 0:
-            estado.marca = ext if con_ext else int.from_bytes(cab[0:3], "big")
-            estado.longitud = int.from_bytes(cab[3:6], "big")
-            estado.tipo = cab[6]
-            estado.flujo = int.from_bytes(cab[7:11], "little")
-            estado.con_ext = con_ext
-            estado.parcial = bytearray()
-            estado.restante = estado.longitud
+            nueva_marca = ext if con_ext else int.from_bytes(cab[0:3], "big")
+            nueva_longitud = int.from_bytes(cab[3:6], "big")
+            nuevo_tipo = cab[6]
+            nuevo_flujo = int.from_bytes(cab[7:11], "little")
+            # El delta también se deriva de dos marcas absolutas seguidas: si el siguiente
+            # mensaje abre con fmt 3, su delta es la diferencia entre esta marca y la anterior.
+            nuevo_delta = (nueva_marca - estado.marca) if estado.iniciado else estado.delta
+            abre = True
         elif fmt == 1:
-            delta = ext if con_ext else int.from_bytes(cab[0:3], "big")
-            estado.marca += delta
-            estado.longitud = int.from_bytes(cab[3:6], "big")
-            estado.tipo = cab[6]
-            estado.con_ext = con_ext
-            estado.parcial = bytearray()
-            estado.restante = estado.longitud
+            nuevo_delta = ext if con_ext else int.from_bytes(cab[0:3], "big")
+            nueva_marca = estado.marca + nuevo_delta
+            nueva_longitud = int.from_bytes(cab[3:6], "big")
+            nuevo_tipo = cab[6]
+            nuevo_flujo = estado.flujo
+            abre = True
         elif fmt == 2:
-            delta = ext if con_ext else int.from_bytes(cab[0:3], "big")
-            estado.marca += delta
-            estado.con_ext = con_ext
-            estado.parcial = bytearray()
-            estado.restante = estado.longitud
+            nuevo_delta = ext if con_ext else int.from_bytes(cab[0:3], "big")
+            nueva_marca = estado.marca + nuevo_delta
+            nueva_longitud = estado.longitud
+            nuevo_tipo = estado.tipo
+            nuevo_flujo = estado.flujo
+            abre = True
         elif estado.restante == 0:                     # fmt 3 que abre mensaje nuevo
-            estado.parcial = bytearray()
-            estado.restante = estado.longitud
-        tomar = min(self._tam_entrada, estado.restante)
+            # Sin cabecera: el mensaje repite tipo, tamaño y DELTA del anterior (ffmpeg los manda
+            # así cuando se repiten). La marca avanza el último delta, no se queda en la anterior.
+            nuevo_delta = estado.delta
+            nueva_marca = estado.marca + nuevo_delta
+            nueva_longitud = estado.longitud
+            nuevo_tipo = estado.tipo
+            nuevo_flujo = estado.flujo
+            abre = True
+        else:                                          # fmt 3, continuación del mensaje en curso
+            nueva_marca, nueva_longitud = estado.marca, estado.longitud
+            nuevo_tipo, nuevo_flujo, nuevo_delta = estado.tipo, estado.flujo, estado.delta
+            abre = False
+        restante = nueva_longitud if abre else estado.restante
+        tomar = min(self._tam_entrada, restante)
         if len(buf) < total + tomar:
-            return None                                # el chunk aún no llegó entero: a esperar
+            return None                                # el chunk aún no llegó entero: a esperar, sin tocar el estado
+        if abre:
+            estado.marca = nueva_marca
+            estado.longitud = nueva_longitud
+            estado.tipo = nuevo_tipo
+            estado.flujo = nuevo_flujo
+            estado.delta = nuevo_delta
+            estado.con_ext = con_ext
+            estado.iniciado = True
+            estado.parcial = bytearray()
+            estado.restante = nueva_longitud
         estado.parcial += buf[total:total + tomar]
         estado.restante -= tomar
         del buf[:total + tomar]
@@ -405,7 +435,11 @@ class ReescritorRtmp:
         if tipo == 1 and len(payload) >= 4:            # «Set Chunk Size» del cliente
             n = int.from_bytes(payload[:4], "big") & 0x7FFFFFFF
             if 1 <= n <= _TAM_CHUNK_MAX:
-                self._tam_entrada = n
+                self._tam_entrada = n                  # el del cliente manda al PARSEAR lo que entra…
+            # …pero el relé siempre vuelve a trocear a _TAM_CHUNK_DEFECTO: reenviar el valor del
+            # cliente tal cual haría que el otro lado parseara todo lo que sigue con otro tamaño
+            # (la baja de la re-review del #103). Se reescribe al tamaño real de salida.
+            payload = _TAM_CHUNK_DEFECTO.to_bytes(4, "big") + payload[4:]
         if tipo in (17, 20):                           # comando AMF0 (el 17 lleva un 0 delante)
             cuerpo, desplazamiento = (payload[1:], 1) if tipo == 17 and payload[:1] == b"\x00" else (payload, 0)
             r = reescribir_amf0(cuerpo, self.marcador, self.clave) if cuerpo else None
@@ -537,7 +571,11 @@ class Conexion:
         self.remoto = remoto
         self.salida = ReescritorRtmp(MARCADOR.encode(), clave,
                                      al_faltar_marcador=al_faltar_marcador, registrar=registrar)
-        self.entrada = ReemplazoEnFlujo(clave, MARCADOR.encode())
+        # El sentido de vuelta usa el MISMO reescritor a nivel de mensaje, al revés (clave→marcador):
+        # con bytes crudos, una clave repetida por Twitch en un `onStatus` salía con los largos AMF
+        # del mensaje sin corregir y FFmpeg recibía un mensaje mal formado (la media condicional de
+        # la re-review del #103). Sin callback de aviso: que la clave no venga de vuelta no es falta.
+        self.entrada = ReescritorRtmp(clave, MARCADOR.encode())
         self.hilos: list[threading.Thread] = []
         self.timeout_remoto_al_conectar: float | None = remoto.gettimeout()   # None: sin timeout heredado
         self.cerrada = False
