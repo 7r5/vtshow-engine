@@ -91,6 +91,7 @@ class EscenaFalsa:
         self.guia_al_aire = guia_al_aire        # simula la voz guía saliendo al aire (no debe pasar)
         self.deriva_ms = deriva_ms
         self.cierre_rebelde = cierre_rebelde
+        self.precargadas: list[str] = []         # claves que el Conductor mandó precargar, en orden
         self._cantos: dict[str, dict] = {}       # clave → {inicio, plan, cortado}
         self._en_pantalla = False                # letra, guía o avatar fuera de su lugar
         self.lineas_mostradas: list[tuple[int, int]] = []    # (momento, n)
@@ -129,6 +130,9 @@ class EscenaFalsa:
                 c["cortado"] = True
 
     # ── canto ──
+    def precargar(self, clave: str, plan: dict) -> None:
+        self.precargadas.append(clave)
+
     def cantar(self, clave: str, plan: dict) -> None:
         self._cantos[clave] = {"inicio": self.reloj.ahora(), "plan": plan, "cortado": False}
         self._reproducciones[clave] = self._reproducciones.get(clave, 0) + 1

@@ -304,6 +304,51 @@ def test_puede_hablar_de_como_funciona_pero_no_de_que_la_mueve(con_biblia):
     assert e.value.codigo == "filtro_salida"
 
 
+# ── la Biblia de ejemplo viene completa, sin relleno (#45) ───────
+
+def test_la_biblia_de_ejemplo_no_trae_texto_de_relleno():
+    """Pixela es la plantilla de los personajes nuevos: nada de marcadores genéricos."""
+    biblia = RAIZ / "personajes" / "pixela" / "biblia"
+    relleno = ("situación de ejemplo", "situacion de ejemplo", "respuesta de ejemplo",
+               "guía breve de ejemplo", "ejemplo de respuesta breve")
+    for ruta in sorted(biblia.rglob("*")):
+        if ruta.is_file() and ruta.suffix in {".md", ".yaml", ".json"}:
+            texto = ruta.read_text(encoding="utf-8").lower()
+            for marca in relleno:
+                assert marca not in texto, f"{ruta.relative_to(RAIZ)} trae relleno: «{marca}»"
+
+
+def test_las_tarjetas_de_ejemplo_son_situaciones_de_verdad():
+    import yaml
+    ruta = RAIZ / "personajes" / "pixela" / "biblia" / "tarjetas.yaml"
+    tarjetas = yaml.safe_load(ruta.read_text(encoding="utf-8"))["tarjetas"]
+    assert len(tarjetas) >= 20
+    for t in tarjetas:
+        assert "de ejemplo" not in t["nombre"], t["codigo"]
+        assert len(t["como"]) >= 40, t["codigo"]
+        assert t.get("ejemplos"), f"{t['codigo']} no trae ejemplo de oro"
+        assert all("de ejemplo" not in e for e in t["ejemplos"]), t["codigo"]
+
+
+def test_los_ejemplos_de_oro_de_pixela_son_lineas_de_verdad():
+    ruta = RAIZ / "personajes" / "pixela" / "biblia" / "ejemplos_oro.json"
+    ejemplos = json.loads(ruta.read_text(encoding="utf-8"))
+    assert len(ejemplos) >= 15
+    respuestas = [e["respuesta"] for e in ejemplos]
+    assert len(set(respuestas)) == len(respuestas), "cada ejemplo dice algo distinto"
+    for e in ejemplos:
+        assert "de ejemplo" not in e["situacion"] and len(e["respuesta"]) >= 20, e["situacion"]
+
+
+def test_los_nombres_de_escena_de_pixela_son_los_de_su_coleccion():
+    import yaml
+    base = RAIZ / "personajes" / "pixela"
+    logicas = yaml.safe_load((base / "escenas.yaml").read_text(encoding="utf-8"))["escenas"]
+    coleccion = yaml.safe_load((base / "escenas" / "escenario.yaml").read_text(encoding="utf-8"))
+    reales = {e["nombre"] for e in coleccion["escenas"]}
+    assert set(logicas.values()) == reales
+
+
 # ── validación del paquete ────────────────────────────────────────
 
 def test_validar_detecta_emocion_sin_expresion(personajes_dir):

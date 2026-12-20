@@ -313,6 +313,101 @@ def test_cerrar_un_pod_que_nunca_arranco_no_falla(tmp_path):
     pod_de(tmp_path, [Servicio("a", py(DORMIR), log=tmp_path / "a.log")]).detener()
 
 
+# ── el Conductor: la única pieza que se repone si cae ───────────────
+
+MUERE_UNA_VEZ = """
+import sys, time
+ruta = sys.argv[1]
+try:
+    n = int(open(ruta).read())
+except OSError:
+    n = 0
+open(ruta, 'w').write(str(n + 1))
+time.sleep(0.6)
+if n < 1:
+    sys.exit(7)
+time.sleep(120)
+"""
+
+MUERE_SIEMPRE = "import sys, time; time.sleep(0.3); sys.exit(7)"
+
+
+def verificar_el_conductor_se_reinicia_si_cae(tmp_path):
+    """Su estado vive en la fila del Núcleo, no en su proceso: si cae, el supervisor lo repone y el pod sigue."""
+    intentos = tmp_path / "intentos.txt"
+    ff = Servicio("ffmpeg", py(DORMIR), log=tmp_path / "ff.log")
+    con = Servicio("conductor", py(MUERE_UNA_VEZ, str(intentos)), reiniciable=True, max_reinicios=3,
+                   log=tmp_path / "con.log")
+    pod = pod_de(tmp_path, [ff, con])
+    h, res = arrancar_en_hilo(pod)
+    try:
+        assert esperar(lambda: pod.fase == "transmitiendo")
+        assert esperar(lambda: con.reinicios == 1 and con.vivo()), "el Conductor cayó y nadie lo repuso"
+        assert pod.fase == "transmitiendo" and h.is_alive(), "el pod tenía que seguir transmitiendo"
+        estado = json.loads(pod.cfg.ruta_estado.read_text())
+        assert estado["servicios"]["conductor"]["reinicios"] == 1, "el reinicio se cuenta en el estado, no se esconde"
+        pod.pedir_parar()
+        h.join(10)
+        assert res.get("codigo") == arranque.SALIDA_OK
+    finally:
+        parar_y_esperar(pod, h)
+
+
+def test_el_conductor_se_reinicia_si_cae(tmp_path):
+    verificar_el_conductor_se_reinicia_si_cae(tmp_path)
+
+
+def verificar_si_el_conductor_agota_sus_reinicios_el_pod_cae(tmp_path):
+    """Reponerlo sin fin sería un bucle: agotados los reinicios, el pod cae y la salud lo reporta."""
+    con = Servicio("conductor", py(MUERE_SIEMPRE), reiniciable=True, max_reinicios=1, log=tmp_path / "con.log")
+    pod = pod_de(tmp_path, [con], vigilado="")
+    assert pod.correr() == arranque.SALIDA_CAIDA
+    estado = json.loads(pod.cfg.ruta_estado.read_text())
+    assert estado["estado"] == "caido" and "conductor se cerró" in estado["motivo"]
+    assert estado["servicios"]["conductor"]["reinicios"] == 1
+    assert arranque.salud(pod.cfg)[0] is False, "un pod sin Conductor no es un pod sano: `healthy` lo tiene que decir"
+
+
+def test_si_el_conductor_agota_sus_reinicios_el_pod_cae_y_la_salud_lo_reporta(tmp_path):
+    verificar_si_el_conductor_agota_sus_reinicios_el_pod_cae(tmp_path)
+
+
+MUERE_TRAS_VIVIR = "import sys, time; time.sleep(0.7); sys.exit(7)"
+
+
+def test_un_conductor_que_vivio_lo_suyo_no_agota_sus_reinicios(tmp_path):
+    """La cuenta de reinicios es contra el bucle de caídas, no contra el tiempo: un Conductor que
+    vivió más de `reinicio_tras_s` antes de caer recupera su presupuesto y el pod sigue, aunque
+    su tope sea de un solo reinicio."""
+    con = Servicio("conductor", py(MUERE_TRAS_VIVIR), reiniciable=True, max_reinicios=1,
+                   reinicio_tras_s=0.5, reinicio_espera_s=0.1, log=tmp_path / "con.log")
+    pod = pod_de(tmp_path, [con], vigilado="")
+    h, res = arrancar_en_hilo(pod)
+    try:
+        assert esperar(lambda: pod.fase == "transmitiendo")
+        inicios = set()
+
+        def dos_reposiciones():
+            inicios.add(con.inicio_epoch)
+            return len(inicios) >= 3 and pod.fase == "transmitiendo"
+
+        assert esperar(dos_reposiciones, 20), \
+            f"con tope 1 tenía que reponerse dos veces por haber vivido lo suyo: {len(inicios)} arranques, fase {pod.fase}"
+        pod.pedir_parar()
+        h.join(10)
+        assert res.get("codigo") == arranque.SALIDA_OK
+    finally:
+        parar_y_esperar(pod, h)
+
+
+def test_una_pieza_que_no_es_el_conductor_no_se_reinicia(tmp_path):
+    """La excepción es solo del Conductor: una escena que cae sigue tirando el pod entero."""
+    a = Servicio("escena", py(MUERE_SIEMPRE), log=tmp_path / "a.log")
+    pod = pod_de(tmp_path, [a], vigilado="")
+    assert pod.correr() == arranque.SALIDA_CAIDA
+    assert a.reinicios == 0
+
+
 # ── estado en disco y salud ─────────────────────────────────────────
 
 def test_el_estado_en_disco_y_la_sonda_de_salud(tmp_path):

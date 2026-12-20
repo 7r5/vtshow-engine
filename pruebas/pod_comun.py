@@ -35,13 +35,15 @@ class FuentesFalsas:
                  sonda: Callable[[float], dict] | None = None, congelado: bool = False, fps: int = 30,
                  rss_mb: Callable[[str, float], float] | None = None, detalle_mb: Callable[[float], dict] | None = None,
                  dispersion: Callable[[float], float] = lambda t: 3.0,
-                 thp_mb: Callable[[str, float], float] | None = None, thp_sistema: Callable[[float], dict] | None = None):
+                 thp_mb: Callable[[str, float], float] | None = None, thp_sistema: Callable[[float], dict] | None = None,
+                 escena: Callable[[float], dict] | None = None):
         self.reloj = reloj
         self.t0 = reloj.ahora() / 1000
         self.hilos, self.mem_mb, self.dup_por_s, self.drop_por_s = hilos, mem_mb, dup_por_s, drop_por_s
         self.desfase_f, self.reinicios_en, self.sonda_f, self.congelado, self.fps = desfase, reinicios_en, sonda, congelado, fps
         self.rss_mb, self.detalle_mb, self.dispersion_f = rss_mb, detalle_mb, dispersion
         self.thp_mb, self.thp_sistema = thp_mb, thp_sistema
+        self.escena_f = escena
         self._cpu_us = 5_000_000.0
         self._propio_us = 0.0
         self._ultimo = self.t0
@@ -99,6 +101,11 @@ class FuentesFalsas:
         t = self._t()
         return {"listo": True, "listo_desde": f"hora-{self._arranque():.0f}", "bytes": int((t - self._arranque()) * 3_200_000 / 8),
                 "lectores": 0, "fotogramas_con_error": 0}
+
+    def escena(self):
+        if self.escena_f:
+            return self.escena_f(self._t())
+        return {"pagina_viva": True, "pagina_lista": True, "edad_ms": 120}
 
     def sonda(self):
         if self.sonda_f:

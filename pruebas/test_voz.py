@@ -20,7 +20,7 @@ from vtshow.voz.proveedores import ElevenLabs, EspeakLocal, Murmullo, crear_loca
 from vtshow.voz.servicio import ServicioVoz, crear_servicio, elegir_sintetizador
 
 from conftest import RAIZ, poner_secretos
-from dobles_voz import LLAVE, VOZ_ID, VozDeTono, elevenlabs_falso, frecuencia_dominante, onda
+from dobles_voz import LLAVE, VOZ_ID, VozDeTono, elevenlabs_falso, frecuencia_dominante, mp3_de, onda
 
 SONIDERA = {"tono": 0.40, "eco": [0.08, 0.03], "ganancia": 1.9}
 
@@ -164,15 +164,55 @@ def eleven(cliente, reloj=None, **kw):
     return ElevenLabs(LLAVE, VOZ_ID, "flash", "es-MX", cliente=cliente, reloj=reloj or RelojFalso(), **kw)
 
 
+def verificar_se_pide_el_formato_aprobado():
+    """La verificación que cuida la decisión del #22: también la usa la mutación."""
+    cliente, recibidas = elevenlabs_falso()
+    audio = eleven(cliente).sintetizar("Hola, qué tal")
+    assert recibidas[0].url.params["output_format"] == "mp3_44100_128"
+    assert audio.frecuencia == 44_100, "el MP3 se decodifica a PCM de 44.1 kHz, no se remuestrea a la baja"
+
+
 def test_elevenlabs_pide_la_voz_como_la_documenta_su_api():
     cliente, recibidas = elevenlabs_falso()
     audio = eleven(cliente).sintetizar("Hola, qué tal")
     r = recibidas[0]
     assert r.method == "POST" and r.url.path == f"/v1/text-to-speech/{VOZ_ID}" and r.url.host == "api.elevenlabs.io"
-    assert r.url.params["output_format"] == "pcm_22050"
+    assert r.url.params["output_format"] == "mp3_44100_128"
     assert r.headers["xi-api-key"] == LLAVE
     assert json.loads(r.content) == {"text": "Hola, qué tal", "model_id": "eleven_flash_v2_5", "language_code": "es"}
-    assert audio.frecuencia == FRECUENCIA and audio.duracion_ms == 65 * 10
+    # El MP3 trae el relleno del codificador (~25 ms al inicio y ~20 ms al final, ~45 ms en total): la duración se acerca, no es exacta.
+    assert audio.frecuencia == 44_100 and 65 * 10 - 30 <= audio.duracion_ms <= 65 * 10 + 60
+
+
+def test_desde_mp3_envuelve_los_fallos_de_ffmpeg_en_audio_invalido(monkeypatch):
+    """Review del #92 (punto 3): un OSError o un SubprocessError de ffmpeg no salen crudos."""
+    import subprocess as sp
+    from vtshow.voz import audio as modulo_audio
+    monkeypatch.setattr(modulo_audio.shutil, "which", lambda nombre: "/usr/bin/ffmpeg")
+    for fallo in (OSError("no existe"), sp.TimeoutExpired(cmd="ffmpeg", timeout=30)):
+        def explota(*a, _f=fallo, **k):
+            raise _f
+        monkeypatch.setattr(modulo_audio.subprocess, "run", explota)
+        with pytest.raises(AudioInvalido):
+            Audio.desde_mp3(b"mp3 de mentiras")
+
+
+def test_sin_ffmpeg_elevenlabs_falla_sin_pedir_ni_reintentar(monkeypatch):
+    """Review del #92 (punto 2): sin ffmpeg no se paga ninguna petición y el error lo dice."""
+    from vtshow.voz import proveedores as modulo_proveedores
+    monkeypatch.setattr(modulo_proveedores, "hay_ffmpeg", lambda: False)
+    cliente, recibidas = elevenlabs_falso()
+    with pytest.raises(VozNoDisponible) as e:
+        eleven(cliente).sintetizar("Hola mundo")
+    assert e.value.codigo == "voz_sin_ffmpeg" and "falta ffmpeg" in e.value.detalle and len(recibidas) == 0
+
+
+def test_sin_ffmpeg_no_se_elige_elevenlabs_aunque_haya_key(config, datos, monkeypatch):
+    """Review del #92 (punto 2): la elección también lo revisa, antes de gastar."""
+    from vtshow.voz import servicio as modulo_servicio
+    monkeypatch.setattr(modulo_servicio, "hay_ffmpeg", lambda: False)
+    s, motivo = elegir(config, datos, {"elevenlabs_voz_id": VOZ_ID}, {"ELEVENLABS_API_KEY": LLAVE})
+    assert s.de_pruebas and s.nombre == "local" and "falta ffmpeg" in motivo
 
 
 def test_el_modelo_multilingual_no_manda_idioma():
@@ -193,7 +233,7 @@ def test_un_tropiezo_del_proveedor_se_reintenta_con_espera():
     reloj = RelojFalso()
     cliente, recibidas = elevenlabs_falso([429, 503])
     audio = eleven(cliente, reloj).sintetizar("Hola mundo")
-    assert len(recibidas) == 3 and audio.duracion_ms == 65 * 9
+    assert len(recibidas) == 3 and 65 * 9 - 30 <= audio.duracion_ms <= 65 * 9 + 60
     assert reloj.ahora() - RelojFalso().ahora() == 500 + 1500, "espera 0.5 s y luego 1.5 s"
 
 
@@ -209,10 +249,14 @@ def test_la_red_caida_tambien_se_reintenta():
     assert eleven(cliente).sintetizar("Hola").duracion_ms > 0 and len(recibidas) == 3
 
 
+def _mp3_completo() -> bytes:
+    return mp3_de(onda(65 * 20, frecuencia=44_100))
+
+
 CORTADOS = {
-    "a_la_mitad": lambda: onda(65 * 20).muestras[: 65 * 20 * FRECUENCIA // 1000 // 3].astype("<i2").tobytes(),
-    "con_un_byte_de_menos": lambda: onda(65 * 20).muestras.astype("<i2").tobytes()[:-1],
-    "en_silencio": lambda: silencio(65 * 20).muestras.astype("<i2").tobytes(),
+    "a_la_mitad": lambda: _mp3_completo()[: len(_mp3_completo()) // 3],
+    "con_la_cola_cortada": lambda: _mp3_completo()[: int(len(_mp3_completo()) * 0.35)],
+    "en_silencio": lambda: mp3_de(silencio(65 * 20, 44_100)),
     "vacio": lambda: b"",
 }
 
@@ -233,7 +277,7 @@ def test_un_audio_cortado_o_mudo_no_se_acepta_nunca(como):
 def test_un_audio_cortado_una_vez_se_recupera_con_el_reintento():
     cliente, recibidas = elevenlabs_falso([CORTADOS["a_la_mitad"]()])
     audio = eleven(cliente).sintetizar("a" * 20)
-    assert audio.duracion_ms == 65 * 20 and len(recibidas) == 2
+    assert 65 * 20 - 30 <= audio.duracion_ms <= 65 * 20 + 60 and len(recibidas) == 2
 
 
 def test_la_key_no_sale_en_el_repr_ni_en_los_errores():
