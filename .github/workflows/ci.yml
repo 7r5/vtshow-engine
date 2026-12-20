@@ -27,6 +27,10 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: pip
           cache-dependency-path: pyproject.toml
+      - name: ffmpeg (la voz decodifica el MP3 de ElevenLabs con él)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
       - run: pip install -e ".[dev]"
       - run: python -c "import sqlite3; print('SQLite', sqlite3.sqlite_version)"
       # El avatar web se prueba en un Chromium de verdad y con Node: sin ellos las pruebas FALLAN, no se saltan.
@@ -72,6 +76,10 @@ jobs:
           python-version: "3.13"
           cache: pip
           cache-dependency-path: pyproject.toml
+      - name: ffmpeg (la voz decodifica el MP3 de ElevenLabs con él)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
       - run: pip install -e ".[dev]"
       # Las del avatar web rompen el motor y la página y miran que Node y Chromium se enteren.
       - uses: actions/setup-node@v4
