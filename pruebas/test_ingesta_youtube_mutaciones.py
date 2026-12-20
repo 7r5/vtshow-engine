@@ -1,0 +1,79 @@
+"""Cada regla de la ingesta de YouTube se rompe a propósito para ver que su prueba lo nota.
+
+Una prueba que nunca ha fallado no demuestra nada. Aquí cada regla se rompe
+con un parche (la «mutación») y se vuelve a correr la verificación que la
+cuida: con la regla rota tiene que fallar, y sin parche tiene que pasar.
+"""
+import pytest
+
+from vtshow.ingesta import youtube
+from vtshow.ingesta.base import RegistroVistos
+from vtshow.ingesta.youtube import PresupuestoCuota
+
+import test_ingesta_youtube as t
+
+pytestmark = pytest.mark.mutacion
+
+
+def detecta(parche, verificacion, *args):
+    """La verificación pasa sola, y con la regla rota (el parche) falla."""
+    verificacion(*args)
+    with pytest.MonkeyPatch.context() as mp:
+        parche(mp)
+        with pytest.raises((Exception, pytest.fail.Exception)):
+            verificacion(*args)
+
+
+def test_sin_registro_de_vistos_el_solape_de_paginas_duplica(p, tmp_path):
+    """Mutación: `registrar` dice siempre «nuevo» → el solape entre páginas duplica en el Núcleo…
+
+    …salvo que el Núcleo también deduplica; por eso la verificación mira las
+    ENTREGAS del adaptador (el cliente), no solo la base.
+    """
+    entregas = []
+
+    class ClienteEspia:
+        def __init__(self, real):
+            self.real = real
+
+        def evento(self, evento):
+            entregas.append(evento["mensaje_id"])
+            return self.real.evento(evento)
+
+        def __getattr__(self, nombre):
+            return getattr(self.real, nombre)
+
+    from vtshow.ingesta.cliente import ClienteLocal
+    from vtshow.ingesta.youtube import AdaptadorYouTube
+
+    def verificar(p_, tmp_path_):
+        entregas.clear()
+        cred, ruta = t.credenciales(tmp_path_)
+        falso = t.YouTubeFalso()
+        ad = AdaptadorYouTube(ClienteEspia(ClienteLocal(p_)), falso.api(cred, ruta), t.CHAT,
+                              dormir=lambda s: None)
+        ad.paso_entrada()
+        ad.paso_entrada()
+        assert entregas == ["yt-1", "yt-2", "yt-3"], f"el adaptador entregó de más: {entregas}"
+
+    detecta(lambda mp: mp.setattr(RegistroVistos, "registrar", lambda self, mid: True), verificar, p, tmp_path)
+
+
+def test_sin_registro_de_enviados_se_republica(p, reloj, tmp_path):
+    """Mutación: el registro de enviados no recuerda nada → el mismo mensaje sale dos veces a YouTube."""
+    from vtshow.ingesta import base
+    detecta(lambda mp: mp.setattr(base.RegistroEnviados, "ya", lambda self, mid: False),
+            t.verificar_salida_a_lo_mas_una_vez, p, reloj, tmp_path)
+
+
+def test_sin_aviso_de_cuota_el_nucleo_no_se_entera(p, tmp_path):
+    """Mutación: el libro nunca avisa (ni al 80 % ni al tope) → las alarmas no llegan al Núcleo."""
+    detecta(lambda mp: mp.setattr(PresupuestoCuota, "registrar", lambda self, costo: []),
+            t.verificar_aviso_de_cuota_al_nucleo, p, tmp_path)
+
+
+def test_si_el_refresco_no_guardara_el_token_nuevo_se_perderia(tmp_path):
+    """Mutación: guardar tras refrescar no escribe → el access_token nuevo se pierde al reiniciar."""
+    from vtshow.ingesta import secretos_youtube
+    detecta(lambda mp: mp.setattr(secretos_youtube, "guardar", lambda ruta, cred: ruta),
+            t.verificar_refresco_sin_fugas, tmp_path)

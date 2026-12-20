@@ -411,6 +411,18 @@ def crear_app(nucleo: Nucleo, tokens: Tokens, *, programar_cada_s: float | None 
         p.salud.resolver(f"cerebro-{cuerpo.clave}")
         return {"ok": True}
 
+    @app.post(P + "/ingesta/alarmas")
+    def alarma_ingesta(cuerpo: AlarmaCerebroIn, p: NucleoPersonaje = Depends(eventos_)):
+        """Con clave, una falla abierta no se duplica. Las claves de la ingesta son suyas: no toca las de otros."""
+        mensaje = consumo.LLAVE.sub("«key»", cuerpo.mensaje)      # una key en un mensaje jamás llega a la base
+        clave = f"ingesta-{cuerpo.clave}" if cuerpo.clave else None
+        return {"alarma_id": p.salud.alarma("ingesta", cuerpo.severidad, mensaje, clave=clave)}
+
+    @app.post(P + "/ingesta/alarmas/resolver")
+    def resolver_alarma_ingesta(cuerpo: ResolverAlarmaCerebroIn, p: NucleoPersonaje = Depends(eventos_)):
+        p.salud.resolver(f"ingesta-{cuerpo.clave}")
+        return {"ok": True}
+
     @app.get(P + "/cerebro/config")
     def config_cerebro(p: NucleoPersonaje = Depends(cerebro_)):
         """Modelo, precios, topes y memoria: no son secretos y el trabajador no necesita el paquete."""
