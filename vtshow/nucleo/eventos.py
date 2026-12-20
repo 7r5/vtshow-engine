@@ -100,13 +100,18 @@ def _alerta(p: "NucleoPersonaje", ev: Evento, persona_id: int, interaccion_id: i
     # Los cheers son un evento, no un mensaje: «<nombre> donó N bits», por nombre y en corto.
     prioridad = PRIORIDAD_ALERTA[ev.tipo]
     if ev.tipo == "sub" and "sub" in p.paquete.recetas:
-        # Un regalo de subs se agradece CON su total: la cantidad viaja a la
-        # receta (y a su frase de respaldo) cuando `es_regalo`; una sub suelta
-        # lleva la cantidad vacía, para que la plantilla pueda usarla sin
-        # romperse. Sin esto, un regalo de 5 sonaba igual que una sub suelta.
+        # Un regalo de subs NO es una sub suelta: quien regala no se
+        # suscribió. Por eso tiene receta y frase de respaldo propias
+        # (`sub_regalo`, con {nombre} y {cantidad} = el total regalado): la
+        # frase `sub` no puede llevar {cantidad}, porque en una sub suelta
+        # llega vacía y el respaldo sonaba «gracias por la sub» también para
+        # un regalo de 5. Sin receta `sub_regalo`, el regalo cae a la de
+        # `sub` con la cantidad en las variables, como antes.
+        es_regalo = bool(ev.datos.get("es_regalo"))
+        receta = "sub_regalo" if es_regalo and "sub_regalo" in p.paquete.recetas else "sub"
         variables = {"nombre": nombre,
-                     "cantidad": ev.datos.get("cantidad", "") if ev.datos.get("es_regalo") else ""}
-        tarea_id = p.encolar_receta("sub", tipo="alerta", prioridad=prioridad, clave=f"alerta-{ev.red}-{ev.mensaje_id}",
+                     "cantidad": ev.datos.get("cantidad", "") if es_regalo else ""}
+        tarea_id = p.encolar_receta(receta, tipo="alerta", prioridad=prioridad, clave=f"alerta-{ev.red}-{ev.mensaje_id}",
                                     variables=variables, origen="alerta", payload=p.voz_de("alerta"))
     elif ev.tipo in ("raid", "canje") and ev.tipo not in p.paquete.frases:
         # Raids y canjes se agradecen por nombre (#33), pero un personaje sin

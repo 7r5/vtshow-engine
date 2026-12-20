@@ -367,3 +367,63 @@ def test_la_raid_y_el_canje_se_agradecen_por_nombre(p, reloj, tmp_path):
         "SELECT texto FROM tareas WHERE tipo = 'alerta' ORDER BY id")]
     assert any("CanalVecino" in (x or "") and "42" in (x or "") for x in textos), textos
     assert any("Ana" in (x or "") for x in textos), textos
+
+
+# ── re-review del #106 (16:30): el respaldo del regalo y la validación de
+#    las frases raid/canje ─────────────────────────────────────────────
+
+
+def test_el_respaldo_del_regalo_es_su_frase_propia(p, reloj, tmp_path):
+    """Si el Cerebro no llega a tiempo, un regalo suena con la frase
+    `sub_regalo` («gracias por regalar 5 subs»), no con la de la sub suelta
+    («gracias por la sub»): quien regala no se suscribió."""
+    en_vivo(p, reloj)
+    cruda = _notificacion_cruda("channel.subscription.gift", {
+        "user_id": "999", "user_login": "ana", "user_name": "Ana",
+        "broadcaster_user_id": "111", "total": 5, "tier": "1000",
+        "cumulative_total": 5, "is_anonymous": False}, "meta-regalo-2")
+    ad = _adaptador_con(p, tmp_path, [cruda])
+    ad.bucle_entrada(max_mensajes=2)
+    filas = p.db.todos("SELECT id FROM tareas WHERE tipo = 'alerta'")
+    assert len(filas) == 1
+    textos = [f["texto"] or "" for f in p.db.todos(
+        "SELECT texto FROM pasos WHERE tarea_id = ?", (filas[0]["id"],))]
+    assert any("Ana" in x and "regalar 5 subs" in x for x in textos), textos
+    assert not any("gracias por la sub" in x for x in textos), textos
+
+
+def test_el_respaldo_de_la_sub_suelta_sigue_siendo_el_de_sub(p, reloj, tmp_path):
+    """La sub suelta no usa la frase del regalo: su respaldo es el de siempre
+    y no lleva cantidad."""
+    en_vivo(p, reloj)
+    cruda = _notificacion_cruda("channel.subscribe", {
+        "user_id": "999", "user_login": "ana", "user_name": "Ana",
+        "broadcaster_user_id": "111", "tier": "1000", "is_gift": False}, "meta-sub-1")
+    ad = _adaptador_con(p, tmp_path, [cruda])
+    ad.bucle_entrada(max_mensajes=2)
+    filas = p.db.todos("SELECT id FROM tareas WHERE tipo = 'alerta'")
+    assert len(filas) == 1
+    textos = [f["texto"] or "" for f in p.db.todos(
+        "SELECT texto FROM pasos WHERE tarea_id = ?", (filas[0]["id"],))]
+    assert any("Ana" in x and "gracias por la sub" in x for x in textos), textos
+    assert not any("regalar" in x for x in textos), textos
+
+
+def test_una_frase_raid_o_canje_con_variable_mala_no_pasa_validar(personajes_dir):
+    """`raid` y `canje` no son obligatorias, pero si existen se validan sus
+    variables: una mal escrita (`{viewers}`) pasaba `validar` y en vivo el
+    `.format` reventaba con KeyError en la primera raid, matando
+    `bucle_entrada` sin dejar alerta."""
+    import yaml
+
+    from vtshow.personajes.paquete import validar
+
+    assert validar(personajes_dir / "pixela") == []
+    ruta = personajes_dir / "pixela" / "frases.yaml"
+    frases = yaml.safe_load(ruta.read_text(encoding="utf-8"))
+    frases["raid"] = ["¡{nombre}, gracias por esa raid con {viewers} personas!"]
+    frases["canje"] = ["¡{nombre}, gracias por tu canje de {recompensa}!"]
+    ruta.write_text(yaml.safe_dump(frases, allow_unicode=True), encoding="utf-8")
+    problemas = validar(personajes_dir / "pixela")
+    assert any("raid" in x and "viewers" in x for x in problemas), problemas
+    assert any("canje" in x and "recompensa" in x for x in problemas), problemas
