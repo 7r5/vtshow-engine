@@ -151,6 +151,14 @@ class Fila:
             filtro = ""
             if "solo_ordenes" in frenos:
                 filtro = " AND origen IN (" + ",".join(f"'{o}'" for o in ORIGENES_ORDENES) + ")"
+            if s.get("espera_al_aire_en") is not None and s.get("abierta_en") is None:
+                # Al aire en la escena de espera, pero el show aún no abrió
+                # (#27): el Conductor solo puede tomar la tarea que pone la
+                # escena ESPERA. Saludos, alertas y líneas del Cerebro esperan
+                # a la apertura, para que no se gasten antes de abrir ni una
+                # tarea interrumpida devuelva la escena a EN VIVO a destiempo
+                # (review de #104).
+                filtro += f" AND clave_idempotencia = 'espera-{s['id']}'"
             fila = self.db.uno(
                 "SELECT id, payload, tomada_en FROM tareas WHERE sesion_id = ? AND estado = 'pendiente'" + filtro +
                 " ORDER BY prioridad, encolada_en, id LIMIT 1", (s["id"],))
