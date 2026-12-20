@@ -7,19 +7,27 @@ el #57).
 
 ## Cómo se midió
 
-- **BPM reportado:** el que la cocina guardó al entregar. Hay 36 canciones
-  entregadas con BPM en la base de entregas del sistema anterior, y la prueba
-  de la cocina actual con «Amor eterno» (reportó 172).
+- **BPM reportado:** el que la cocina guardó al entregar. Son dos fuentes
+  distintas, y conviene no mezclarlas: 36 canciones entregadas con BPM en la
+  base de entregas del sistema anterior, y aparte la prueba de la cocina
+  actual con «Amor eterno» (reportó 172).
 - **BPM de referencia:** valores publicados del tema original (bases públicas
   de tempo y partituras), que el criterio del issue acepta como «valor
   conocido». La mezcla cocinada conserva el tempo del original, así que la
   comparación es válida. Sin audio y sin letras.
-- **El detector:** la cocina clásica mide con `librosa.beat.beat_track` sobre
-  la mezcla completa (mono, 22050 Hz) y normaliza el resultado a la banda
-  60–180 dividiendo o multiplicando por 2. Esa normalización recorta
-  extremos, pero no puede resolver la octava: si el estimador crudo cae en
-  344, entrega 172 aunque el pulso real sea 86; si cae en 63, lo deja en 63
-  aunque el real sea 127.
+- **El detector:** esta descripción viene del código de la cocina externa
+  (`cocina_completa.py`), que no vive en este repo, así que aquí no se puede
+  comprobar. Según ese código, la cocina clásica mide con
+  `librosa.beat.beat_track` sobre la mezcla completa (mono, 22050 Hz) y
+  normaliza el resultado a la banda 60–180 dividiendo o multiplicando por 2.
+  Esa normalización recorta extremos, pero no puede resolver la octava: si
+  el estimador crudo cae en 344, entrega 172 aunque el pulso real sea 86; si
+  cae en 63, lo deja en 63 aunque el real sea 127. En este repo lo único que
+  hay del BPM es la banda que acepta la base, `BPM_MIN/BPM_MAX = 40, 250`
+  (`vtshow/cocina/adaptador.py`), que no es la banda 60–180 del detector. Y
+  no consta en este repo que el sistema anterior (las 36 entregas) y la
+  cocina actual («Amor eterno») usen exactamente el mismo detector con la
+  misma configuración: la comparación se lee con esa cautela.
 
 ## La tabla (8 canciones)
 
@@ -51,14 +59,23 @@ de esas tres no se puede afirmar el error caso por caso.
 - 4 correctos (cociente 0.98–1.00) y 1 cercano sin error de octava (0.96).
 - 1 error ×½ confirmado (Waka Waka: reportó la mitad del real).
 - 2 con la octava genuinamente dudosa, donde hasta las fuentes publicadas
-  se parten ×2: «Amor eterno» (la cocina cayó en la octava alta: 172 contra
-  el 88 publicado de la misma pista) y «Corazón partío» (cayó en la baja si
-  el pulso se cuenta a negras: 76 contra 160).
+  se parten ×2: «Amor eterno» (si el bueno es el 88 publicado de la misma
+  pista, la cocina cayó en la octava alta con su 172; si el bueno es 172,
+  acertó) y «Corazón partío» (cayó en la baja si el pulso se cuenta a
+  negras: 76 contra 160).
 
-El error, cuando aparece, va **en ambos sentidos** (×2 y ×½) y se concentra
-en canciones de pulso ambiguo: balada con acompañamiento ternario, tiempo
-cortado, dance con el acento corrido. Con pulso claro de 4/4 (pop, rock,
-bachata) el detector acierta dentro de ±4 %.
+El único error confirmado va en un solo sentido: **×½** (Waka Waka). El
+**×2 es una sospecha sin confirmar**: su único candidato es «Amor eterno»,
+que sigue marcado como octava dudosa a la espera del oído del manager. Con
+estos datos no se puede afirmar que el error vaya en ambos sentidos.
+
+**Hipótesis, no conclusión (muy pocos casos):** los errores o las dudas de
+octava parecen juntarse en canciones de pulso ambiguo — balada con
+acompañamiento ternario, tiempo cortado, dance con el acento corrido — y
+con pulso claro de 4/4 (pop, rock, bachata) el detector acertó dentro de
+±4 % en esta muestra. Pero son solo 8 canciones, hay un solo error
+confirmado, y la propia tabla trae un contraejemplo: «Tu falta de querer»,
+una balada en 3/4, salió bien (86 contra 86–87).
 
 Para el #57 esto descarta la corrección ciega («si pasa de X, divide entre
 2»): rompería los casos correctos, que son la mayoría. La corrección
@@ -72,4 +89,6 @@ confirmación en los casos dudosos.
 - De propina, confirmar «Waka Waka» a oído: lo publicado dice 127 y la
   cocina dijo 63.
 
-Con esos dos veredictos, la tabla queda cerrada y el #57 puede diseñarse.
+Con esos dos veredictos, la tabla queda cerrada; recién entonces se cierra
+el #56 (por eso este PR va con «Refs #56» y no «Closes #56») y el #57 puede
+diseñarse.

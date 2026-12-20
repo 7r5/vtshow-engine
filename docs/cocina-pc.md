@@ -4,6 +4,9 @@ El adaptador (`vtshow cocina servir`) es el lado de la PC de la cocina de cancio
 `cocina_completa.py` (no la reemplaza ni la importa): le toma trabajos a la API, la corre una a la vez,
 la vigila y, antes de reportar «lista», verifica lo que entregó.
 
+Los datos medidos del BPM que reporta la cocina — si sale al doble, cuándo sí y cuándo no — están en
+[`bpm-cocina.md`](bpm-cocina.md).
+
 ```text
 API (NAS)  ──tomar──▶  adaptador  ──▶  cocina_completa.py  (yt-dlp → Demucs → RVC → mezcla → BPM → letra)
    ▲                      │ latidos (mientras la cocina avanza)
