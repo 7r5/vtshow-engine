@@ -34,17 +34,23 @@ def cmd_cortar(args) -> int:
     """El corte directo en el propio pod: deja el archivo `corte` y el supervisor detiene la salida.
 
     No habla con el Núcleo ni con el Conductor: es el corte que queda cuando ellos no responden.
-    El tiempo que FFmpeg tarda en detenerse queda medido en el estado (`corte_ms` de pod.json)."""
-    from .arranque import pedir_corte
-    from .config import Config, ConfigPodInvalida
-    try:
-        c = Config.desde_entorno()
-    except ConfigPodInvalida as e:
-        print(f"[pod] configuración inválida: {e.detalle or e}", file=sys.stderr)
-        return 3
+    El tiempo que FFmpeg tarda en detenerse queda medido en el estado (`corte_ms` de pod.json).
+    Solo necesita la carpeta de ejecución: un botón de emergencia no depende de que el resto
+    de la configuración del pod valide."""
+    from .arranque import config_solo_ejecucion, pedir_corte
+    c = config_solo_ejecucion()
     ruta = pedir_corte(c)
     print(f"corte pedido en {ruta}: el pod detendrá la salida en su siguiente vuelta (1 s); "
           f"el estado y el tiempo del corte quedan en {c.ruta_estado}")
+    return 0
+
+
+def cmd_reanudar(args) -> int:
+    """Quita el corte pedido: el pod vuelve a poder transmitir en su siguiente arranque."""
+    from .arranque import config_solo_ejecucion, quitar_corte
+    c = config_solo_ejecucion()
+    ruta = quitar_corte(c)
+    print(f"corte quitado ({ruta}): el pod podrá transmitir en su siguiente arranque")
     return 0
 
 
@@ -146,6 +152,8 @@ def registrar(sub) -> None:
     s.set_defaults(f=cmd_salud)
     s = pod.add_parser("cortar", help="corta la salida del pod en marcha, ahí mismo, sin pasar por el Núcleo ni el Conductor")
     s.set_defaults(f=cmd_cortar)
+    s = pod.add_parser("reanudar", help="quita el corte pedido: el pod vuelve a poder transmitir en su siguiente arranque")
+    s.set_defaults(f=cmd_reanudar)
 
     s = pod.add_parser("medir", help="mide el pod en marcha (dentro del contenedor) y escribe el informe")
     g = s.add_mutually_exclusive_group()

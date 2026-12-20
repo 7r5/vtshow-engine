@@ -29,7 +29,9 @@ services:
       args:
         BASE: ${VTSHOW_PYTHON_BASE:-python:3.12-slim-bookworm}
     image: vtshow-pod:2.0.0a1
-    restart: unless-stopped
+    # on-failure, no unless-stopped: una salida 0 es un corte o un apagado pedido y NO debe
+    # revivir sola (con unless-stopped, Docker revivía el pod tras su propio corte, #47).
+    restart: on-failure
     depends_on:
       - mediamtx
     shm_size: "1gb"          # Chromium usa /dev/shm; con los 64 MB de Docker se cae al pintar escenas pesadas

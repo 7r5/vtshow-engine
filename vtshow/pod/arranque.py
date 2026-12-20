@@ -24,7 +24,11 @@ El corte directo (issue #47): si aparece el archivo `corte` en la carpeta de eje
 `vtshow pod cortar`), el supervisor detiene el pod entero en su siguiente vuelta — es el corte que queda
 cuando el Conductor o el NAS no responden, porque no pasa por ninguno de los dos. El estado en disco
 anota cuándo se pidió y cuánto tardó FFmpeg en detenerse (`corte_ms`): el corte se mide, no se supone.
-Un archivo `corte` que ya estaba al arrancar es de otra corrida y se descarta: un corte no hereda.
+El corte SOBREVIVE a los reinicios: un archivo `corte` presente al arrancar impide transmitir (el pod
+sale con 0 sin arrancar ninguna pieza) hasta que el manager lo quite (`vtshow pod reanudar`). Sin esto,
+Docker (`restart: unless-stopped`) revivía el pod tras su propio corte y volvía a transmitir. Por la
+misma razón el servicio del pod en compose usa `restart: on-failure`: una salida 0 (corte o apagado
+pedido) no se reinicia sola; una caída (código distinto de cero) sí.
 """
 from __future__ import annotations
 
@@ -290,7 +294,12 @@ class Pod:
     def detener(self) -> None:
         if self.fase != "caido":
             self.fase = "parando"
-        for s in reversed(self.servicios):
+        # En un corte, FFmpeg va PRIMERO: detener antes al Conductor (con su gracia) dejaba la
+        # salida mandando segundos de más. En el resto de paradas manda el orden inverso de siempre.
+        orden = list(reversed(self.servicios))
+        if self._cortado:
+            orden.sort(key=lambda s: s.nombre != "ffmpeg")
+        for s in orden:
             codigo = s.detener(self.dormir, self.ahora)
             if s.nombre == "ffmpeg":
                 self._ffmpeg_detenido_en = self.reloj()   # la salida ya no manda nada: aquí se mide el corte
@@ -373,11 +382,17 @@ class Pod:
         return None
 
     def correr(self) -> int:
-        if self.cfg.ruta_corte.exists():
-            # Un corte es de ESTA corrida: el archivo que quedó de la anterior no mata a un pod
-            # recién nacido (el contenedor se reinicia solo y nadie lo dejó ahí a propósito).
-            self.cfg.ruta_corte.unlink(missing_ok=True)
-            _registrar("había un corte pedido de otra corrida: se descarta")
+        corte_previo = self._corte_pedido()
+        if corte_previo is not None:
+            # El corte sobrevive a los reinicios: con el archivo presente el pod NO transmite.
+            # Sale con 0 (y compose no lo reinicia: `restart: on-failure`) hasta que el manager
+            # quite el corte con `vtshow pod reanudar`.
+            self._corte_en, self._cortado = corte_previo, True
+            self.fase = "cortado"
+            self.motivo = "hay un corte pedido sin quitar: no se transmite"
+            _registrar("hay un corte pedido sin quitar: el pod no arranca la salida")
+            self.escribir_estado()
+            return SALIDA_OK
         try:
             self.arrancar()
         except ErrorArranque as e:
@@ -568,19 +583,34 @@ def construir_servicios(c: Config, estado: EstadoPod) -> list[Servicio]:
     return servicios
 
 
+def config_solo_ejecucion() -> Config:
+    """La configuración mínima para pedir/quitar un corte: solo la carpeta de ejecución.
+
+    Un botón de emergencia no depende de que el resto de la configuración del pod valide
+    (destino, Conductor, token…): con la carpeta basta para saber dónde va el archivo."""
+    return Config(ejecucion=os.environ.get("VTSHOW_POD_EJECUCION") or Config.__dataclass_fields__["ejecucion"].default)
+
+
 def pedir_corte(c: Config | None = None, ahora: Callable[[], float] = time.time) -> Path:
     """Deja pedido el corte directo de la salida y regresa la ruta del archivo.
 
     El supervisor lo ve en su siguiente vuelta (1 s) y detiene el pod entero; cuánto tardó
     FFmpeg en detenerse queda medido en el estado (`corte_ms` de `pod.json`). Escribir el
     archivo es todo lo que hace falta: ni Núcleo, ni Conductor, ni red."""
-    c = c or Config.desde_entorno()
+    c = c or config_solo_ejecucion()
     ruta = c.ruta_corte
     ruta.parent.mkdir(parents=True, exist_ok=True)
     tmp = ruta.with_suffix(".tmp")
     tmp.write_text(f"{ahora():.3f}", "utf-8")
     os.replace(tmp, ruta)
     return ruta
+
+
+def quitar_corte(c: Config | None = None) -> Path:
+    """Quita el corte pedido: es la única vía para que el pod vuelva a transmitir tras un corte."""
+    c = c or config_solo_ejecucion()
+    c.ruta_corte.unlink(missing_ok=True)
+    return c.ruta_corte
 
 
 def servir(c: Config | None = None) -> int:

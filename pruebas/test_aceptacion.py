@@ -53,8 +53,8 @@ def test_el_corte_del_manager_se_mide_y_no_deja_nada_a_medias(nucleo_sim):
     assert reporte.ok, reporte.problemas
     corte = reporte.metricas["corte"]
     assert corte is not None and corte["voz_desde_corte_ms"] is not None
-    assert corte["voz_desde_corte_ms"] < MINUTO, f"la voz siguió {corte['voz_desde_corte_ms']} ms tras el corte"
-    # La sesión cierra tras la pausa de la escena DESPEDIDA que pide la receta (120 s en pixela).
+    assert 0 < corte["voz_desde_corte_ms"] < MINUTO, f"la voz siguió {corte['voz_desde_corte_ms']} ms tras el corte"
+    # La sesión cierra tras la pausa de la escena de despedida que pide la receta de cierre.
     assert corte["desde_el_corte_ms"] < 3 * MINUTO
     assert corte["ultima_voz_fin_ms"] <= corte["sesion_terminada_en_ms"]
     despedida = sim.voz.registro[-1]
