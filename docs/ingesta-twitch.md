@@ -31,12 +31,14 @@ contesta.
   `mensaje_id`). Y si el Núcleo no responde un momento, la entrega se
   reintenta en el adaptador con backoff acotado: EventSub no reentrega a
   una sesión nueva lo que no se entregó.
-- **Salida a lo más una vez.** El id del mensaje se marca «en vuelo» antes
-  de llamar a Helix y queda guardado en el registro de enviados
-  (`ingesta-twitch-enviados.json`, en el subdirectorio propio del servicio)
-  antes de avisar `enviado`. Si la respuesta de Helix se pierde o el
-  adaptador se cae entre publicar en Twitch y avisar al Núcleo, al volver
-  ve la marca y solo avisa: no republica.
+- **Salida a lo más una vez.** El id del mensaje se marca «en vuelo» y se
+  guarda en disco (en el mismo registro de enviados,
+  `ingesta-twitch-enviados.json`, en el subdirectorio propio del servicio,
+  con escritura atómica) antes de llamar a Helix, y como enviado en el
+  mismo registro antes de avisar `enviado`. Si la respuesta de Helix se
+  pierde o el adaptador se cae (o el proceso se reinicia) entre publicar
+  en Twitch y avisar al Núcleo, al volver ve la marca — de enviado o de
+  en vuelo — en el archivo y solo avisa: no republica.
 - **Ritmo de Twitch.** A lo más 20 mensajes cada 30 s (el límite de una
   cuenta normal; si el bot es moderador, Twitch permite más, pero el tope
   seguro es este). El limitador espera lo que falte antes de cada envío.
@@ -79,7 +81,17 @@ del adaptador pasan por un filtro que tacha cualquier secreto conocido.
 
 ## En el NAS
 
-Servicio `ingesta-twitch` de `despliegue/compose.yaml`, en su propio perfil:
+Servicio `ingesta-twitch` de `despliegue/compose.yaml`, en su propio perfil.
+Antes de arrancarlo por primera vez hay que crear su subdirectorio en el
+host con el dueño de la imagen (uid 1000): el bind de compose lleva
+`create_host_path: false`, así que si la carpeta no existe el servicio no
+arranca, en vez de que Docker la cree como root y el registro de enviados
+falle con `PermissionError` tras cada publicación:
+
+    mkdir -p <datos>/ingesta && chown 1000:1000 <datos>/ingesta
+
+donde `<datos>` es la ruta de `VTSHOW_DATOS_HOST` en `despliegue/.env`.
+Ya con la carpeta creada:
 
     docker compose -f despliegue/compose.yaml --env-file despliegue/.env --profile ingesta up -d
 

@@ -349,6 +349,53 @@ def test_el_registro_de_enviados_sobrevive_al_proceso(tmp_path):
     assert RegistroEnviados(ruta).ya(8) is False
 
 
+def test_el_registro_en_vuelo_sobrevive_al_proceso(tmp_path):
+    """La marca «en vuelo» se guarda en el mismo JSON ANTES de llamar a Helix:
+    un RegistroEnviados nuevo sobre el mismo archivo (un reinicio del proceso)
+    sigue viendo el id en vuelo, así que no se republica tras la caída."""
+    ruta = tmp_path / "enviados.json"
+    RegistroEnviados(ruta).marcar_en_vuelo(9)
+    nuevo = RegistroEnviados(ruta)
+    assert nuevo.en_vuelo(9) is True
+    assert nuevo.ya(9) is False
+    # El olvido tras un rechazo claro también persiste: no resucita en vuelo.
+    nuevo.olvidar_en_vuelo(9)
+    assert RegistroEnviados(ruta).en_vuelo(9) is False
+    # Y marcar como enviado saca el id de en vuelo en disco, no solo en memoria.
+    RegistroEnviados(ruta).marcar_en_vuelo(10)
+    RegistroEnviados(ruta).marcar(10)
+    ultimo = RegistroEnviados(ruta)
+    assert ultimo.ya(10) is True and ultimo.en_vuelo(10) is False
+
+
+def test_un_envio_sin_respuesta_no_se_republica_tras_un_reinicio(p, reloj, tmp_path):
+    """Como test_un_envio_sin_respuesta_no_se_republica, pero el segundo tomar lo
+    hace un adaptador NUEVO con un registro NUEVO sobre el mismo archivo: la
+    marca en vuelo tiene que venir del disco, no de la memoria del proceso."""
+    mid = _encolar(p, reloj)
+    intentos = []
+
+    def manejar(request):
+        if request.url.path.endswith("/chat/messages"):
+            intentos.append(1)
+            raise httpx.ConnectTimeout("se perdió la respuesta", request=request)
+        return httpx.Response(404, json={})
+
+    cred, ruta = credenciales(tmp_path)
+    helix = Helix(cred, ruta, cliente=httpx.Client(transport=httpx.MockTransport(manejar)))
+    registro = tmp_path / "enviados.json"
+    ad = AdaptadorTwitch(ClienteLocal(p), helix, transporte=TransporteFalso([]),
+                         enviados=RegistroEnviados(registro))
+    assert ad.paso_salida() is True
+    reloj.avanzar(2000)                                       # la pausa mínima entre mensajes del Núcleo
+    ad2 = AdaptadorTwitch(ClienteLocal(p), helix, transporte=TransporteFalso([]),
+                          enviados=RegistroEnviados(registro))   # «reinicio»: registro recreado del disco
+    assert ad2.paso_salida() is True
+    assert len(intentos) == 1                                 # ni un POST más tras el reinicio
+    fila = p.db.uno("SELECT estado FROM mensajes_chat WHERE id = ?", (mid,))
+    assert fila["estado"] == "enviado"
+
+
 def test_un_envio_sin_respuesta_no_se_republica(p, reloj, tmp_path):
     """Helix acepta el mensaje pero la respuesta se pierde (timeout): al volver a
     tomarlo, el adaptador lo avisa enviado SIN mandar un segundo POST a Twitch."""

@@ -157,12 +157,27 @@ services:
     restart: unless-stopped
     depends_on: [nucleo]
     command: ["vtshow", "ingesta", "twitch", "--api", "http://nucleo:8770", "--personaje", "${VTSHOW_PERSONAJE:-}"]
+    # Sin healthcheck propio que valga: el de la imagen mira el API en el 8770
+    # y la ingesta no escucha en ningún puerto, así que heredarlo la dejaría
+    # unhealthy para siempre (la regla que vigila test_despliegue_nas en main).
+    # Se desactiva el heredado en vez de inventarle una señal que no tiene.
+    healthcheck:
+      disable: true
     environment:
       TZ: America/Mexico_City
       VTSHOW_TOKEN_INGESTA: ${VTSHOW_TOKEN_INGESTA:-}
       TWITCH_SECRETOS_FILE: /run/secretos/twitch.yaml
     volumes:
-      - ${VTSHOW_DATOS_HOST}/ingesta:/datos
+      # Sintaxis larga con create_host_path: false a propósito: si la carpeta
+      # ingesta/ no existe en el host, compose se niega a arrancar en vez de
+      # crearla como root (la imagen corre como uid 1000 y el registro de
+      # enviados no podría escribirse). Hay que crearla antes a mano con el
+      # dueño correcto; el paso está en docs/ingesta-twitch.md («En el NAS»).
+      - type: bind
+        source: ${VTSHOW_DATOS_HOST}/ingesta
+        target: /datos
+        bind:
+          create_host_path: false
       - type: bind
         source: ${VTSHOW_DATOS_HOST}/secretos/twitch.yaml
         target: /run/secretos/twitch.yaml
