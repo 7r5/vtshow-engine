@@ -46,7 +46,13 @@ def cmd_cortar(args) -> int:
 
 
 def cmd_reanudar(args) -> int:
-    """Quita el corte pedido: el pod vuelve a poder transmitir en su siguiente arranque."""
+    """Quita el corte pedido: el pod vuelve a poder transmitir en su siguiente arranque.
+
+    Funciona con el contenedor DETENIDO: en el despliegue el archivo `corte` vive en un
+    volumen, así que desde el host se corre en un contenedor de un solo uso que lo comparte
+    (`docker compose run --rm --no-deps pod vtshow pod reanudar`) y luego `docker compose
+    up -d` levanta el pod ya sin corte. `docker exec` no servía: no corre en un contenedor
+    detenido."""
     from .arranque import config_solo_ejecucion, quitar_corte
     c = config_solo_ejecucion()
     ruta = quitar_corte(c)

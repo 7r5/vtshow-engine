@@ -20,15 +20,16 @@ estado — hasta `conductor_max_reinicios` veces; si no lo puede reponer, el pod
 y `salud` lo reporta. Las piezas que pintan o suenan no se reponen así: una escena «reiniciada» a media
 canción sería peor que un pod caído.
 
-El corte directo (issue #47): si aparece el archivo `corte` en la carpeta de ejecución (lo deja
+El corte directo (issue #47): si aparece el archivo `corte` en la carpeta del corte (lo deja
 `vtshow pod cortar`), el supervisor detiene el pod entero en su siguiente vuelta — es el corte que queda
 cuando el Conductor o el NAS no responden, porque no pasa por ninguno de los dos. El estado en disco
 anota cuándo se pidió y cuánto tardó FFmpeg en detenerse (`corte_ms`): el corte se mide, no se supone.
 El corte SOBREVIVE a los reinicios: un archivo `corte` presente al arrancar impide transmitir (el pod
-sale con 0 sin arrancar ninguna pieza) hasta que el manager lo quite (`vtshow pod reanudar`). Sin esto,
-Docker (`restart: unless-stopped`) revivía el pod tras su propio corte y volvía a transmitir. Por la
-misma razón el servicio del pod en compose usa `restart: on-failure`: una salida 0 (corte o apagado
-pedido) no se reinicia sola; una caída (código distinto de cero) sí.
+sale con 0 sin arrancar ninguna pieza) hasta que el manager lo quite (`vtshow pod reanudar`). En el
+despliegue la carpeta del corte es un volumen de Docker (`VTSHOW_POD_CORTE_DIR`): el archivo sobrevive
+al contenedor detenido, `reanudar` se puede correr con el pod parado vía `docker compose run` (que
+comparte el volumen) y el servicio puede usar `restart: unless-stopped` — tras reiniciar la PC el pod
+vuelve solo, y si hay un corte pedido, arranca, lo ve y sale con 0 sin transmitir.
 """
 from __future__ import annotations
 
@@ -584,11 +585,15 @@ def construir_servicios(c: Config, estado: EstadoPod) -> list[Servicio]:
 
 
 def config_solo_ejecucion() -> Config:
-    """La configuración mínima para pedir/quitar un corte: solo la carpeta de ejecución.
+    """La configuración mínima para pedir/quitar un corte: solo las carpetas.
 
     Un botón de emergencia no depende de que el resto de la configuración del pod valide
-    (destino, Conductor, token…): con la carpeta basta para saber dónde va el archivo."""
-    return Config(ejecucion=os.environ.get("VTSHOW_POD_EJECUCION") or Config.__dataclass_fields__["ejecucion"].default)
+    (destino, Conductor, token…): con las carpetas basta para saber dónde va el archivo.
+    La carpeta del corte cuenta: en el despliegue es un volumen aparte
+    (`VTSHOW_POD_CORTE_DIR`) y pedir/quitar el corte tiene que caer en el mismo archivo
+    que vigila el supervisor, también desde un contenedor de un solo uso."""
+    return Config(ejecucion=os.environ.get("VTSHOW_POD_EJECUCION") or Config.__dataclass_fields__["ejecucion"].default,
+                  corte_dir=os.environ.get("VTSHOW_POD_CORTE_DIR") or "")
 
 
 def pedir_corte(c: Config | None = None, ahora: Callable[[], float] = time.time) -> Path:

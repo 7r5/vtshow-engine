@@ -171,6 +171,48 @@ def test_el_corte_interrumpe_lo_que_suena_y_suspende_la_autorizacion(nucleo, p, 
         "la autorización del turno siguió vigente tras el corte: el relé seguiría mandando"
 
 
+def test_el_corte_suspende_solo_el_turno_y_no_la_semana(nucleo, p, reloj):
+    """Re-review del #112: `revocar(slug)` revocaba TODAS las autorizaciones vigentes
+    (7 días por defecto): tras un corte, los turnos siguientes ya no abrían. El corte
+    suspende solo el turno cortado: la autorización se parte alrededor del turno, el
+    resto de la semana sigue vigente y la suspensión queda registrada como señal
+    explícita de «cortada» (distinta de «sin autorización» o de un fallo de red)."""
+    desde = reloj.ahora() - HORA
+    hasta = reloj.ahora() + 7 * 24 * HORA
+    nucleo.anfitrion.autorizar("pixela", desde=desde, hasta=hasta)
+    en_vivo(p, reloj)   # turno: ahora .. ahora + 2 h
+    r = nucleo.comandos["pixela"].recibir(clave="corte", comando="cortar_stream")
+    nucleo.comandos["pixela"].confirmar(r["id"])
+    assert not nucleo.anfitrion.autorizacion_vigente("pixela", reloj.ahora(), reloj.ahora() + HORA), \
+        "el turno cortado siguió autorizado: el relé seguiría mandando"
+    assert nucleo.anfitrion.suspension_actual("pixela") is not None, \
+        "el corte no quedó registrado como suspensión explícita del turno"
+    # La semana NO se apagó: un turno de mañana y uno de dentro de 3 días siguen autorizados.
+    assert nucleo.anfitrion.autorizacion_vigente("pixela", reloj.ahora() + 26 * HORA, reloj.ahora() + 27 * HORA)
+    assert nucleo.anfitrion.autorizacion_vigente("pixela", reloj.ahora() + 74 * HORA, reloj.ahora() + 75 * HORA)
+    # Y revocar de verdad (el comando del manager) sigue apagándolo todo.
+    assert nucleo.anfitrion.revocar("pixela") >= 1
+    assert not nucleo.anfitrion.autorizacion_vigente("pixela", reloj.ahora() + 26 * HORA, reloj.ahora() + 27 * HORA)
+
+
+def test_el_tope_del_corte_se_lee_de_la_base_tras_un_reinicio(nucleo, p, reloj):
+    """Re-review del #112: el instante del corte vivía solo en memoria (`_cortes`): si el
+    Núcleo se reiniciaba a media despedida, el tope de 15 min volvía a contar desde el fin
+    programado. Ahora se toma del `creada_en` de la suspensión del turno en la base: un
+    Programador nuevo (memoria vacía) termina la sesión a los 15 min DEL CORTE."""
+    from vtshow.nucleo.programador import CIERRE_MAXIMO_MS, Programador
+    en_vivo(p, reloj)   # fin programado: ahora + 2 h
+    r = nucleo.comandos["pixela"].recibir(clave="corte", comando="cortar_stream")
+    nucleo.comandos["pixela"].confirmar(r["id"])
+    nucleo.programador = Programador(nucleo)   # «reinicio»: la memoria de cortes nace vacía
+    assert nucleo.programador._cortes == {}
+    reloj.avanzar(CIERRE_MAXIMO_MS + SEGUNDO)
+    nucleo.programador.tick()
+    assert p.fila.sesion_activa() is None, \
+        "tras el reinicio el tope volvió a contar desde el fin programado, no desde el corte"
+    assert p.sesion(p.db.valor("SELECT MAX(id) FROM sesiones"))["estado"] == "terminada"
+
+
 def test_el_tope_del_corte_cuenta_desde_el_corte_no_desde_el_fin(nucleo, p, reloj):
     """Review del #112: corte a los 10 min de un show de 2 h con la despedida atorada: la
     sesión se termina a los 15 min DEL CORTE, no 15 min después del fin programado."""

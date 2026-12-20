@@ -716,6 +716,22 @@ def test_cortar_no_depender_de_que_el_resto_de_la_configuracion_valide(tmp_path,
     assert (tmp_path / "run" / "corte").exists()
 
 
+def test_el_corte_vive_en_su_carpeta_si_hay_una_declarada(tmp_path, monkeypatch):
+    """Re-review del #112: el archivo `corte` va a un volumen (`VTSHOW_POD_CORTE_DIR`)
+    para poder quitarlo con el contenedor detenido. Pedir y quitar el corte con solo
+    las carpetas del entorno tiene que caer en ESE archivo, no en el de ejecución."""
+    from vtshow.pod import arranque, cli
+    monkeypatch.setenv("VTSHOW_POD_EJECUCION", str(tmp_path / "run"))
+    monkeypatch.setenv("VTSHOW_POD_CORTE_DIR", str(tmp_path / "volumen"))
+    c = arranque.config_solo_ejecucion()
+    assert c.ruta_corte == tmp_path / "volumen" / "corte"
+    assert cli.cmd_cortar(None) == 0
+    assert (tmp_path / "volumen" / "corte").exists()
+    assert not (tmp_path / "run" / "corte").exists()
+    assert cli.cmd_reanudar(None) == 0
+    assert not (tmp_path / "volumen" / "corte").exists()
+
+
 def test_el_comando_cortar_deja_el_archivo(tmp_path, monkeypatch):
     """`vtshow pod cortar`: deja el archivo con el epoch y no habla con nadie más."""
     from vtshow.pod import cli
