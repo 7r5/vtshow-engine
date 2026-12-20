@@ -30,6 +30,7 @@
     vtshow cerebro llave [--proveedor meta]
     vtshow cerebro probar --personaje <slug> [--completo] [--perfil <nombre> | --todos]
     vtshow voz estado | decir "<texto>" | probar
+    vtshow boca calibrar --guia <voz-guia.wav> --mezcla <cancion.mp3>
     vtshow pod servir | salud | medir | informe | anfitrion
 
 Las rutas por defecto salen de VTSHOW_DATOS (./datos) y VTSHOW_PERSONAJES (./personajes).
@@ -878,6 +879,8 @@ def crear_parser() -> argparse.ArgumentParser:
 
     from .voz.cli import registrar as registrar_voz
     registrar_voz(sub, _datos, _personajes)
+    from .avatar.cli import registrar as registrar_boca
+    registrar_boca(sub)
     from .pod.cli import registrar as registrar_pod
     registrar_pod(sub)
     return ap

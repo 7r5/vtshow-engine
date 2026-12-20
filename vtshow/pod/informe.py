@@ -381,6 +381,29 @@ def _pagina(muestras: list[dict]) -> dict | None:
             "ultima_error": ultima.get("error")}
 
 
+def _descriptores(muestras: list[dict], t0: float, u: Umbrales) -> dict | None:
+    """Los descriptores abiertos del renderer de Chromium a lo largo de la medición: inicio, fin, cuánto crecen por hora y de qué tipo son al final.
+
+    Informativo: no cambia el veredicto. Es el registro que pide la revisión del #115 para que la fuga
+    del #19 se note en el informe: el renderer abre ~250/min y no los suelta, y el `ulimits` del compose
+    solo mitiga esa fuga (con 1 048 576 el tope se agota en ~70 h), no la corrige. Mediciones viejas,
+    sin este dato en sus muestras, regresan None.
+    """
+    pts = [((m["epoch_ms"] / 1000 - t0) / 3600, (m["procesos"]["chromium"] or {}).get("descriptores_renderer"))
+           for m in muestras if (m.get("procesos") or {}).get("chromium")]
+    pts = [(x, y) for x, y in pts if isinstance(y, (int, float))]
+    if not pts:
+        return None
+    por_tipo = {}
+    for m in reversed(muestras):
+        por_tipo = ((m.get("procesos") or {}).get("chromium") or {}).get("descriptores_renderer_por_tipo") or {}
+        if por_tipo:
+            break
+    return {"inicio": pts[0][1], "fin": pts[-1][1], "max": max(y for _, y in pts),
+            "pendiente_por_h": pendiente([x for x, _ in pts], [y for _, y in pts]) if len(pts) >= 2 else None,
+            "por_tipo_fin": por_tipo, "muestras": len(pts)}
+
+
 def _capturas(carpeta: Path) -> dict:
     archivos = sorted((carpeta / "capturas").glob("*.jpg"))
     hashes = [hashlib.sha256(a.read_bytes()).hexdigest() for a in archivos]
@@ -416,6 +439,7 @@ def resumir(carpeta: Path, *, hilos_maquina: float = 16.0, umbrales: Umbrales = 
     r["perfil_stream"] = _perfil(sondas, meta, umbrales)
     r["bitrate"] = _bitrate(muestras)
     r["pagina"] = _pagina(muestras)
+    r["descriptores"] = _descriptores(muestras, t0, umbrales)
     r["capturas"] = _capturas(carpeta)
     r["cocina"] = _cocina(cargar_cocina(cocina_csv), t0, t1, umbrales, desde) if cocina_csv else None
     ultima = (muestras[-1].get("pod") or {})
@@ -545,6 +569,20 @@ def a_markdown(r: dict, v: Veredicto, u: Umbrales) -> str:
     else:
         L += ["## Página de escenas (informativo; no cambia el veredicto)", "",
               "Esta medición no trae la salud de la página en sus muestras (se agregó después, #65): no se sabe si reportó fresca todo el rato.", ""]
+    if r.get("descriptores"):
+        d = r["descriptores"]
+        L += ["## Descriptores del renderer de Chromium (informativo; no cambia el veredicto)", "",
+              f"Descriptores abiertos del renderer: {d['inicio']:.0f} al empezar → {d['fin']:.0f} al terminar "
+              f"(máximo {d['max']:.0f})" + (f", creciendo {d['pendiente_por_h']:+.0f} por hora" if d.get("pendiente_por_h") is not None else "") + ".", ""]
+        if d.get("por_tipo_fin"):
+            L += ["Al final, por tipo: " + ", ".join(f"{k} {v}" for k, v in sorted(d["por_tipo_fin"].items(), key=lambda kv: -kv[1])) + ".", ""]
+        L += ["El `ulimits` del compose mitiga la fuga que esto registra y no la corrige: a ~250 descriptores "
+              "por minuto el tope de 1 048 576 se agota en ~70 h de Chromium continuo y el show vuelve a caer "
+              "con el mismo SIGTRAP (issue #19); la fuga se busca en el issue #116.", ""]
+    else:
+        L += ["## Descriptores del renderer de Chromium (informativo; no cambia el veredicto)", "",
+              "Esta medición no trae los descriptores del renderer en sus muestras (se agregó después, #115): "
+              "no se sabe si la fuga del #19 creció durante la medición.", ""]
     if r.get("cocina"):
         c = r["cocina"]
         L += [f"Registro de la PC ({c['muestras']} muestras): CPU total media {c['cpu_total_media_pct']:.0f} %, cocina {c['cpu_media_pct']:.1f} %"
@@ -570,6 +608,7 @@ def a_markdown(r: dict, v: Veredicto, u: Umbrales) -> str:
           f"después de {max(u.memoria_calentamiento_s, r.get('evaluar_desde_s') or 0):g} s de calentamiento.",
           "- Desfase: destello y pitido de la página de escena, leídos en el stream (ver `vtshow/pod/desfase.py`); resolución ±20 ms.",
           "- Página de escenas: en cada muestra se lee su `/v1/salud` (`pagina_viva` y `edad_ms`, #65); por ahora es informativo y no cambia el veredicto.",
+          "- Descriptores del renderer: en cada muestra se cuentan los de `/proc/<pid>/fd` de los procesos de Chromium con `--type=renderer`, con su tipo (memfd/shm, sockets, archivos…); informativo, no cambia el veredicto (#115).",
           "- La página de escena de la prueba es mínima: un avatar de relleno y un audio en bucle. El avatar real puede gastar más.", ""]
     return "\n".join(L)
 

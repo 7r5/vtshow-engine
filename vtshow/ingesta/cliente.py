@@ -28,6 +28,7 @@ class ClienteIngesta(Protocol):
     def latido(self, detalle: str | None = None) -> dict: ...
     def alarma(self, severidad: str, mensaje: str, clave: str | None = None) -> dict: ...
     def resolver_alarma(self, clave: str) -> dict: ...
+    def audiencia(self, red: str, espectadores: int) -> dict: ...
 
 
 class ClienteHttp:
@@ -78,6 +79,9 @@ class ClienteHttp:
     def resolver_alarma(self, clave):
         return self._post("/ingesta/alarmas/resolver", {"clave": clave})
 
+    def audiencia(self, red, espectadores):
+        return self._post("/audiencia", {"red": red, "espectadores": espectadores})
+
 
 class ClienteLocal:
     """Llama directo al Núcleo (pruebas y simulaciones)."""
@@ -114,4 +118,9 @@ class ClienteLocal:
 
     def resolver_alarma(self, clave):
         self.p.salud.resolver(f"ingesta-{clave}")
+        return {"ok": True}
+
+    def audiencia(self, red, espectadores):
+        from ..nucleo import ritmo
+        ritmo.registrar_audiencia(self.p, red, espectadores)
         return {"ok": True}
