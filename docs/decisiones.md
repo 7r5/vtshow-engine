@@ -728,9 +728,11 @@ verdad. Aquí todo corre contra un Núcleo de mentira por HTTP (`pruebas/test_po
 4. **La autorización es la tabla `autorizaciones`, no un JSON a mano.** El Núcleo expone
    `GET /v1/personajes/<slug>/autonomia` (alcance de solo lectura `autonomia` —lo trae el token del
    Conductor y el del cliente `pod`; `observar` sigue valiendo para el manager—) sobre
-   `Anfitrion.autorizacion_actual`; el relé la exige para arrancar y la revigila cada 30 s: revocada
-   o vencida, corta y registra el motivo, pero solo tras 3 fallos seguidos de la consulta (un
-   tropiezo de red no tumba un stream). La de otro personaje no sirve.
+   `Anfitrion.autorizacion_actual`; el relé la exige para arrancar y la revigila cada 30 s: si la
+   consulta contesta bien `vigente: false` (revocada o vencida), corta en esa misma revisión y
+   registra el motivo; los 3 fallos seguidos son solo para consultas que no se pudieron hacer
+   (red, token o respuesta sin `vigente`), para que un tropiezo de red no tumbe un stream. La de
+   otro personaje no sirve.
 5. **El relé es una pieza más del supervisor** (`rele-twitch`, un proceso `python -m vtshow.pod.twitch`
    con solo rutas de secretos en su argv), antes de FFmpeg y sin reinicios silenciosos: si cae, cae el
    pod, como las demás piezas que pintan o suenan.
