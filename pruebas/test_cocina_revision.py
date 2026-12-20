@@ -1,4 +1,5 @@
 """`vtshow cocina revisar`: lo que se ve antes de la primera canción real."""
+import subprocess
 import sys
 
 import pytest
@@ -255,11 +256,11 @@ def test_revisar_prueba_tambien_la_busqueda_de_la_letra_con_la_duracion_del_vide
 
 
 class DesafiosFalsos:
-    """Los desafíos de YouTube de mentiras: regresa las líneas dadas y anota qué python le pidieron."""
+    """Los desafíos de YouTube de mentiras: regresa las líneas dadas y anota qué python y qué yt-dlp le pidieron."""
     def __init__(self, lineas):
         self.lineas, self.pedidos = lineas, []
-    def comprobar(self, python):
-        self.pedidos.append(python)
+    def comprobar(self, python, yt_dlp=None):
+        self.pedidos.append((python, yt_dlp))
         return list(self.lineas)
 
 
@@ -267,7 +268,7 @@ def test_revisar_comprueba_los_desafios_de_youtube_en_el_python_de_la_cocina(pc)
     cfg = config(pc, yt_dlp=sys.executable, ffprobe=sys.executable)
     falsos = DesafiosFalsos([(True, "yt-dlp-ejs está en el python de la cocina"), (True, "node responde: v24.0.0")])
     todo = textos(revisar(cfg, None, None, desafios=falsos))
-    assert falsos.pedidos == [cfg.python], "se comprueba en el python de la configuración, no en otro"
+    assert falsos.pedidos == [(cfg.python, cfg.yt_dlp)], "se comprueba contra el yt-dlp y el python de la configuración, no otros"
     assert any(t.startswith("✓ yt-dlp-ejs está") for t in todo) and any(t.startswith("✓ node responde") for t in todo)
     faltan = DesafiosFalsos([(False, "falta yt-dlp-ejs en el python de la cocina"), (False, "falta Node")])
     todo = textos(revisar(cfg, None, None, desafios=faltan))
@@ -277,15 +278,28 @@ def test_revisar_comprueba_los_desafios_de_youtube_en_el_python_de_la_cocina(pc)
 
 
 def _correr_falso(resultados):
-    """Un subprocess.run de mentiras: decide por el comando (ejs si el código menciona yt_dlp_ejs, node si no)."""
+    """Un subprocess.run de mentiras: decide por el comando (`yt-dlp -v`, el código de ejs, o node).
+
+    Cada resultado es (código, stdout) o (código, stdout, stderr): la salida `-v` de yt-dlp va a stderr."""
     def correr(cmd, **kw):
         class R:
             returncode, stdout, stderr = 0, "", ""
         r = R()
-        clave = "ejs" if "yt_dlp_ejs" in " ".join(map(str, cmd)) else "node"
-        r.returncode, r.stdout = resultados[clave]
+        if "-v" in cmd:
+            clave = "ytdlp"
+        elif "yt_dlp_ejs" in " ".join(map(str, cmd)):
+            clave = "ejs"
+        else:
+            clave = "node"
+        datos = resultados[clave]
+        r.returncode, r.stdout = datos[0], datos[1]
+        r.stderr = datos[2] if len(datos) > 2 else ""
         return r
     return correr
+
+
+SALIDA_V = ("[debug] Optional libraries: certifi-2024.01, yt_dlp_ejs-0.3.2\n"
+            "[debug] JS runtimes: node-24.13.0\n")
 
 
 def test_desafios_js_dice_si_falta_el_paquete_o_node():
@@ -299,6 +313,83 @@ def test_desafios_js_dice_si_falta_el_paquete_o_node():
     sin_node = DesafiosJS(correr=_correr_falso({"ejs": (0, ""), "node": (0, "")}), cual=lambda n: None)
     malas = [t for ok, t in sin_node.comprobar(sys.executable) if not ok]
     assert malas == ["falta Node: yt-dlp-ejs lo necesita para resolver los desafíos de YouTube"]
+
+
+def test_desafios_js_pregunta_al_yt_dlp_real_y_no_al_python_ni_al_path():
+    """Review del PR #95 (1 y 2): la verdad es la salida `-v` del binario `cfg.yt_dlp`, no `cfg.python` ni el PATH."""
+    from vtshow.cocina.revision import DesafiosJS
+    # El python de la cocina NO tiene ejs y node SÍ está en el PATH, pero el yt-dlp real sí ve ejs y a node:
+    # manda lo que dice yt-dlp (la descarga puede correr en otro intérprete/binario que ese python).
+    d = DesafiosJS(correr=_correr_falso({"ejs": (1, ""), "node": (0, "v24.13.0\n"), "ytdlp": (2, "", SALIDA_V)}),
+                   cual=lambda n: "/usr/bin/node")
+    lineas = d.comprobar("python-equivocado", "yt-dlp-real")
+    assert lineas[0] == (True, "yt-dlp-ejs 0.3.2 según el yt-dlp real (yt-dlp-real -v)"), lineas
+    assert lineas[1][0] and "node-24.13.0" in lineas[1][1], lineas
+    assert lineas[2] == (True, "node responde: v24.13.0"), lineas
+    # Y al revés: python con ejs y node en el PATH no salvan a un yt-dlp que no ve ni ejs ni runtime
+    # («JS runtimes: none» es el falso positivo que la review señala: yt-dlp no usa node solo por estar en el PATH).
+    sin = "[debug] Optional libraries: certifi-2024.01\n[debug] JS runtimes: none\n"
+    d2 = DesafiosJS(correr=_correr_falso({"ejs": (0, ""), "node": (0, "v24.13.0\n"), "ytdlp": (2, "", sin)}),
+                    cual=lambda n: "/usr/bin/node")
+    lineas2 = d2.comprobar(sys.executable, "yt-dlp-real")
+    assert not lineas2[0][0] and "no lista yt-dlp-ejs" in lineas2[0][1], lineas2
+    assert not lineas2[1][0] and "no ve ningún runtime JS" in lineas2[1][1], lineas2
+    # Un runtime presente pero «unsupported» tampoco vale.
+    viejo = SALIDA_V.replace("node-24.13.0", "node-20.18.1 (unsupported)")
+    d3 = DesafiosJS(correr=_correr_falso({"ejs": (0, ""), "node": (0, "v24.13.0\n"), "ytdlp": (0, "", viejo)}),
+                    cual=lambda n: "/usr/bin/node")
+    lineas3 = d3.comprobar(sys.executable, "yt-dlp-real")
+    assert not lineas3[1][0] and "ninguno soportado" in lineas3[1][1], lineas3
+
+
+def test_desafios_js_exige_node_20_o_mayor_leyendo_la_version():
+    """Review del PR #95 (3): cualquier salida de `--version` ya no pasa; se lee vMAYOR y se exige ≥ 20."""
+    from vtshow.cocina.revision import DesafiosJS
+    viejo = DesafiosJS(correr=_correr_falso({"ejs": (0, ""), "node": (0, "v18.19.0\n")}), cual=lambda n: "/usr/bin/node")
+    malas = [t for ok, t in viejo.comprobar(sys.executable) if not ok]
+    assert len(malas) == 1 and "v18.19.0" in malas[0] and "Node 20 o mayor" in malas[0], malas
+    justo = DesafiosJS(correr=_correr_falso({"ejs": (0, ""), "node": (0, "v20.0.0\n")}), cual=lambda n: "/usr/bin/node")
+    assert justo.comprobar(sys.executable)[-1] == (True, "node responde: v20.0.0")
+    raro = DesafiosJS(correr=_correr_falso({"ejs": (0, ""), "node": (0, "¿qué?\n")}), cual=lambda n: "/usr/bin/node")
+    malas = [t for ok, t in raro.comprobar(sys.executable) if not ok]
+    assert len(malas) == 1 and "no puedo leer su versión" in malas[0], malas
+
+
+def test_desafios_js_en_windows_todo_va_sin_ventana(monkeypatch):
+    """Review del PR #95 (4): en ejecución (no solo la guarda AST), cada llamada de DesafiosJS lleva
+    creationflags == CREATE_NO_WINDOW: la de ejs/`yt-dlp -v` y la de node."""
+    from vtshow.cocina import sinventana
+    from vtshow.cocina.revision import DesafiosJS
+    monkeypatch.setattr(sinventana, "ES_WINDOWS", True)
+    llamadas = []
+
+    def correr(cmd, **kw):
+        llamadas.append((cmd, kw))
+        return _correr_falso({"ejs": (0, ""), "node": (0, "v24.13.0\n"), "ytdlp": (0, "", SALIDA_V)})(cmd, **kw)
+
+    d = DesafiosJS(correr=correr, cual=lambda n: "/usr/bin/node")
+    d.comprobar(sys.executable)                       # python (ejs) + node
+    d.comprobar(sys.executable, "yt-dlp-real")        # yt-dlp -v + node
+    assert len(llamadas) == 4, llamadas
+    assert all(kw.get("creationflags") == sinventana.CREATE_NO_WINDOW for _, kw in llamadas), llamadas
+
+
+def test_desafios_js_aguanta_timeout_y_oserror_de_correr():
+    """Review del PR #95 (4): las ramas TimeoutExpired y OSError de `correr` se dicen como líneas ✗, sin tumbarse."""
+    from vtshow.cocina.revision import DesafiosJS
+
+    def a_tiempo(cmd, **kw):
+        raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 30))
+
+    def roto(cmd, **kw):
+        raise OSError("no existe")
+
+    for correr, marca in ((a_tiempo, "timed out"), (roto, "no existe")):
+        lineas = DesafiosJS(correr=correr, cual=lambda n: "/usr/bin/node").comprobar(sys.executable)
+        assert len(lineas) == 2 and all(not ok for ok, _ in lineas) and all(marca in t for _, t in lineas), lineas
+        lineas = DesafiosJS(correr=correr, cual=lambda n: "/usr/bin/node").comprobar(sys.executable, "yt-dlp-real")
+        assert len(lineas) == 3 and all(not ok for ok, _ in lineas), lineas
+        assert "no puedo preguntarle al yt-dlp" in lineas[0][1] and "no puedo correr node" in lineas[-1][1], lineas
 
 
 def test_la_letra_por_internet_viene_prendida_y_el_cli_la_apaga_con_la_configuracion(pc):

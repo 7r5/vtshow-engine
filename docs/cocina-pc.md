@@ -64,10 +64,26 @@ copy despliegue\cocina-pc.ejemplo.yaml <carpeta de la cocina>\vtshow\cocina-pc.y
 vtshow cocina revisar --config <carpeta de la cocina>\vtshow\cocina-pc.yaml --buscar "Amor eterno" --artista "Rocío Dúrcal"
 ```
 
-`revisar` comprueba rutas y permisos, `yt-dlp` y `ffprobe`, que `yt-dlp-ejs` esté en el python de la cocina
-y que Node responda (sin eso YouTube da 403 al bajar: #58), el candado, que no haya cocinas vivas, que la API
-reconozca el token con alcance de cocina y, con `--buscar`, qué versión elegiría (la ves tú antes de cocinar).
-El paquete se instala en ese mismo python: `python -m pip install yt-dlp-ejs` (y Node, en el PATH).
+`revisar` comprueba rutas y permisos, `yt-dlp` y `ffprobe`, los desafíos JS de YouTube (sin eso YouTube da
+403 al bajar: #58), el candado, que no haya cocinas vivas, que la API reconozca el token con alcance de cocina
+y, con `--buscar`, qué versión elegiría (la ves tú antes de cocinar).
+
+**Los desafíos JS se le preguntan al yt-dlp real, no al python ni al PATH.** `revisar` corre el binario de
+`yt_dlp` de la configuración con `-v` y lee su salida: la línea de bibliotecas opcionales dice si ese yt-dlp
+ve `yt-dlp-ejs` y en qué versión (la que va a usar, sea un `yt-dlp.exe` suelto o los Scripts de otro
+intérprete; revisar el python de la cocina no sirve si la descarga corre en otro lado), y la línea
+«JS runtimes» dice qué runtime detectó. Que Node esté en el PATH **no** prueba que yt-dlp lo use: desde
+2025.11 yt-dlp solo activa Deno por defecto y usa Node solo si se le pide (`--js-runtimes node` o su archivo
+de configuración). Además se comprueba Node aparte: se lee su versión (`vMAYOR…`) y hace falta **Node 20 o
+mayor**. El paquete se instala junto a ese yt-dlp, en su mismo intérprete o carpeta:
+`python -m pip install yt-dlp-ejs` solo vale si ese python es el de ese yt-dlp.
+
+**El PATH que cuenta es el que ve la cocina programada, no el de tu terminal.** `which("node")` y el `-v` de
+yt-dlp se resuelven con el PATH del proceso que corre `revisar`. Si lo corres por SSH o en una terminal y la
+cocina corre como tarea programada (posiblemente otra sesión, otra cuenta o un gestor de versiones por
+usuario, p. ej. nvm o fnm), cada uno puede ver un PATH distinto y `revisar` puede dar bien donde la cocina
+luego falla, o al revés. Corre `revisar` desde el mismo contexto que la tarea programada de la cocina (misma
+sesión y misma cuenta) o deja Node y yt-dlp en un PATH de sistema, visible para ambas.
 
 **Prueba completa sin el NAS** (la primera, y la que sirve para afinar la búsqueda y la guía): cocina UNA canción
 de verdad —la cocina real de tu PC, ~15–20 min— con un Núcleo efímero en una carpeta temporal:
