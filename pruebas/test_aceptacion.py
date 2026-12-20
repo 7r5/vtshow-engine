@@ -151,6 +151,10 @@ def test_un_personaje_desde_plantilla_simula_con_voz_local(datos, personajes_dir
     reporte = sim.correr()
     assert reporte.ok, reporte.problemas
     assert reporte.metricas["voz"]["tramos_de_sonidero"] == 0
+    # Ni recibido ni rechazado: ningún comando sonidero llegó al Núcleo. Sin esto, agendar
+    # siempre pasaba en verde porque el rechazo «sin_receta» dejaba 0 == 0 (review del #102).
+    assert sim.p.db.valor("SELECT COUNT(*) FROM comandos WHERE comando = 'saludo_sonidero'") == 0
+    assert not reporte.metricas["comandos_sonidero"]
 
 
 def test_pixela_con_voz_local_sigue_exigiendo_sus_tramos_de_sonidero(nucleo_sim, tmp_path):
@@ -162,6 +166,23 @@ def test_pixela_con_voz_local_sigue_exigiendo_sus_tramos_de_sonidero(nucleo_sim,
     reporte = sim.correr()
     assert reporte.ok, reporte.problemas
     assert reporte.metricas["voz"]["tramos_de_sonidero"] == 2
+
+
+def test_pixela_con_receta_sonidero_sin_filtro_igual_simula_sus_tramos(datos, personajes_dir, tmp_path):
+    """Receta «sonidero» cuyos tramos se dicen con voz normal (sin filtro): la simulación
+    igual la agenda y cuenta los tramos por su texto, no la salta (review del #102)."""
+    receta = personajes_dir / "pixela" / "recetas" / "sonidero.md"
+    receta.write_text(receta.read_text(encoding="utf-8").replace(" [voz: sonidera]", ""), encoding="utf-8")
+    n = Nucleo(datos=datos, personajes_dir=personajes_dir, reloj=RelojFalso())
+    n.alta_personaje("pixela")
+    sim = Simulacion(n, "pixela", Escenario(duracion_ms=HORA, personas=10, mensajes=60, canciones=2,
+                                            pedido_sin_encontrar=False, saludos_sonidero=1),
+                     voz=_voz_local(n, tmp_path))
+    assert sim.tiene_receta_sonidero() and sim.filtro_sonidero() is None
+    reporte = sim.correr()
+    assert reporte.ok, reporte.problemas
+    assert reporte.metricas["voz"]["tramos_de_sonidero"] == 2
+    assert reporte.metricas["comandos_sonidero"] == {"hecho": 1}
 
 
 def test_forzar_el_sonidero_a_un_personaje_que_no_lo_define_falla(datos, personajes_dir, tmp_path, monkeypatch):
