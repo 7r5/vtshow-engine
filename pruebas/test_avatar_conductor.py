@@ -34,6 +34,9 @@ class EscenaConAvatarWeb(EscenaFalsa):
         super().__init__(*a, **kw)
         self.web = web
 
+    def precargar(self, clave, plan):
+        self.web.precargar(clave, plan)
+
     def cantar(self, clave, plan):
         self.web.cantar(clave, plan)
 

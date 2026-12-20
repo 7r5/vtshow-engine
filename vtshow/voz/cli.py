@@ -79,6 +79,8 @@ def _sonar(dicho, sonido: bool) -> None:
 def cmd_estado(args, datos_de, personajes_de) -> int:
     servicio, _ = _servicio(args, datos_de, personajes_de)
     print(_describir(servicio))
+    print("ffmpeg: disponible" if servicio.estado()["ffmpeg"] else
+          "ffmpeg: falta — sin ffmpeg no se puede decodificar el MP3 de ElevenLabs (instálalo)")
     print(f"caché: {servicio.cache.carpeta}")
     return 0
 

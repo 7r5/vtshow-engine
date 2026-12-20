@@ -88,7 +88,8 @@ def servir(*, datos: Path, api: str, slug: str, token_archivo: str | None = None
         return 2
     _logs(llave)
     cliente = CLIENTES[proveedor](llave, espera_max_s=config["espera_max_s"])
-    cerebro = Cerebro(backend, cliente, RelojReal(), llave=llave, slug=slug)
+    latido = Path(entorno.get("VTSHOW_CEREBRO_LATIDO", "/tmp/vtshow-cerebro-latido"))
+    cerebro = Cerebro(backend, cliente, RelojReal(), llave=llave, slug=slug, latido=latido)
     parar = threading.Event()
     for senal in (signal.SIGTERM, signal.SIGINT):
         signal.signal(senal, lambda *_: parar.set())

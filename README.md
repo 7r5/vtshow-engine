@@ -253,6 +253,13 @@ aceptar nunca un audio cortado. `vtshow/adaptadores/voz.py` es el puerto `Voz` d
 `ELEVENLABS_API_KEY`) y el id de la voz en `datos/secretos/<slug>.yaml` bajo la clave que dice
 `voz.secreto_voz_id` de `personaje.yaml` (`elevenlabs_voz_id`). Nunca en el repo.
 
+**Requisito — ffmpeg:** la voz real llega como MP3 (`mp3_44100_128`) y se decodifica a PCM con
+`ffmpeg`, así que hace falta tenerlo instalado en la máquina que corre el Núcleo
+(`apt install ffmpeg`; la imagen de Docker del Núcleo ya lo trae). Sin ffmpeg no se elige
+ElevenLabs: suena la voz de pruebas, no se hace ninguna petición pagada al proveedor y
+`vtshow voz estado` lo dice («ffmpeg: falta» y el motivo). Si un `ElevenLabs` construido a mano
+se usa sin ffmpeg, `sintetizar` falla sin reintentar con el código `voz_sin_ffmpeg`.
+
 **Receta de la voz** (`voz.ajustes` en `personaje.yaml`): estabilidad, similitud, estilo, potenciar hablante y
 velocidad viajan como `voice_settings`. Pixela trae los que fijó el manager (Flash, español, similitud 0.90, sin
 pitch ni ecualizador). **Pronunciación** (`voz.pronunciaciones`): «stream» se dice «strim», pero solo para la voz,

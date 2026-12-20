@@ -133,10 +133,28 @@ def test_el_compose_de_las_escenas_solo_toca_al_pod():
 
 def verificar_personajes_y_arte_entran_solo_de_lectura_y_deben_existir():
     montajes = ESCENAS["services"]["pod"]["volumes"]
-    assert {m["target"] for m in montajes} == {"/app/personajes", "/datos/arte", "/datos/personajes/${VTSHOW_PERSONAJE}/canciones"}
+    assert {m["target"] for m in montajes} == {"/app/personajes", "/datos/arte", "/datos/personajes/${VTSHOW_PERSONAJE}/canciones",
+                                               "/datos/personajes/${VTSHOW_PERSONAJE}/voz"}
     for m in montajes:
+        if m["target"].endswith("/voz"):
+            continue        # la carpeta de la voz del Conductor es de escritura a propósito: la cuida su propia verificación
         assert m["type"] == "bind" and m["read_only"] is True, m
         assert m["bind"] == {"create_host_path": False}, "una ruta que falta no debe crearse vacía: el pod saldría con la escena a medias"
+
+
+def verificar_la_voz_del_conductor_entra_por_su_carpeta_y_es_de_escritura():
+    """El Conductor deja el WAV de cada línea en `<personaje>/voz/` y la página del avatar lo sirve en
+    `/audio/voz/…`: es la única carpeta de escritura del pod, es solo esa (ni `datos/` ni la del personaje
+    entera) y nace vacía a propósito, porque es una salida y no un insumo del show."""
+    montajes = {m["target"]: m for m in ESCENAS["services"]["pod"]["volumes"]}
+    m = montajes["/datos/personajes/${VTSHOW_PERSONAJE}/voz"]
+    assert m["type"] == "bind" and not m.get("read_only"), "si la voz entrara en solo lectura, el Conductor no podría decir ni una línea"
+    assert m["bind"] == {"create_host_path": True}
+    assert m["source"].startswith("${VTSHOW_VOZ_HOST:-"), "su carpeta se puede mover con VTSHOW_VOZ_HOST, con un defecto junto al compose"
+
+
+def test_la_voz_del_conductor_entra_por_su_carpeta_y_es_de_escritura():
+    verificar_la_voz_del_conductor_entra_por_su_carpeta_y_es_de_escritura()
 
 
 def test_personajes_y_arte_entran_solo_de_lectura_y_deben_existir():

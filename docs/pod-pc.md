@@ -170,7 +170,75 @@ carpeta de Windows montada en Docker Desktop (el show manda `Cache-Control: no-s
 música al cambiar de escena); que el Chromium de la imagen reproduzca los medios del arte real (el CI comprueba webm, mp3 y mp4 con H.264 y
 AAC); y la letra del karaoke con la tipografía de verdad del personaje (`fuente_letra` de `escenario.yaml`, #29: el mecanismo
 está probado en Chromium con una fuente generada por la prueba; falta verla dentro del pod con el arte real). Tampoco está nada que mande órdenes al show
-desde fuera: las canciones ya entran al pod por su carpeta, pero quien las manda a cantar es el Conductor, y todavía no corre dentro del pod.
+desde fuera: las canciones ya entran al pod por su carpeta, pero quien las manda a cantar es el Conductor (ver la sección siguiente).
+
+## El Conductor dentro del pod (issue 26)
+
+El pod transmite el show, pero quien lo **conduce** — toma la fila, dice las líneas, cambia de escena y canta —
+es el Conductor. Con `VTSHOW_POD_CONDUCTOR=1` el supervisor lo suma como una pieza más, la última en arrancar
+(el show ya tiene que estar sirviendo: escenas en `127.0.0.1:8773` y avatar en `127.0.0.1:8772`, sin publicar
+ningún puerto):
+
+```text
+vtshow conductor --api <URL del Núcleo> --personaje <slug> --token-archivo /run/secrets/token_conductor
+```
+
+- **Qué arma:** `ClienteHttp` contra la API del Núcleo (la fila) + `VozReal` con `ClienteVoz` (el audio se pide
+  al Núcleo, `voz/audio`) y un `ReproductorPod`: deja el WAV de cada línea en `<personaje>/voz/` — la carpeta
+  que la página del avatar sirve en `/audio/<ref>` — y le manda `hablar` con la `ref` y el SHA-256 de lo
+  escrito; que la línea terminó se lee del estado de la página, no de un reloj. Las escenas y el avatar se
+  manejan con `EscenaWeb`/`AvatarWeb` contra los servidores del propio pod.
+- **El token `conductor`** (alcances `fila` y `voz`) se crea en el NAS con
+  `vtshow token nuevo --cliente conductor --personaje <slug>` y entra al pod **como secreto montado (un
+  archivo)**: nunca en la imagen, en una variable con el token mismo, en `ps` (el comando solo lleva la ruta)
+  ni en los registros (el servicio tapa el token si algo lo trae en un mensaje). El compose de las escenas ya
+  deja la ruta puesta (`/run/secrets/token_conductor`); el montaje se hace con un compose propio del despliegue,
+  para que el archivo del token ni su ruta de la máquina vivan en este repo:
+
+  ```yaml
+  # despliegue/pod/compose.token.yaml (no se commitea con la ruta real rellena: se deja en la máquina)
+  services:
+    pod:
+      volumes:
+        - type: bind
+          source: ${VTSHOW_CONDUCTOR_TOKEN_HOST:?define la ruta del archivo del token del Conductor}
+          target: /run/secrets/token_conductor
+          read_only: true
+          bind:
+            create_host_path: false
+  ```
+
+  y se suma a los demás: `docker compose -f despliegue/pod/compose.yaml -f despliegue/pod/compose.escenas.yaml -f despliegue/pod/compose.token.yaml up -d`.
+- **La API se alcanza por la red privada** (`VTSHOW_API_URL`): el túnel de Cloudflare solo publica el MCP.
+  El pod se niega a arrancar con el Conductor encendido si la URL no es privada o trae credenciales.
+- **Si el Conductor cae, el supervisor lo repone** (hasta `VTSHOW_POD_CONDUCTOR_MAX_REINICIOS`, 3 por defecto):
+  es la única pieza que se reinicia, porque su estado vive en la fila del Núcleo y un Conductor nuevo retoma
+  la tarea donde quedó. Cada reinicio se registra y se cuenta en el estado (`/run/vtshow/pod.json`). Si no se
+  puede reponer, el pod cae como con cualquier pieza y `vtshow pod salud` lo reporta (nada de «healthy» sin
+  Conductor). Su registro va en `/run/vtshow/logs/conductor.log`.
+- **Al cantar, primero precarga:** el Conductor manda `precargar` al tomar la tarea, por cada paso
+  `cantar` (la página baja la mezcla y verifica su SHA-256 mientras suena la presentación) y espera el
+  arranque de la canción hasta 5 s (`--espera-canto-ms`), no los 3 s de un cambio de escena: medido con
+  la red real queda pendiente de ajustar en la PC/NAS (#31).
+- **Variables:** `VTSHOW_POD_CONDUCTOR` (0 por defecto: un pod de medición sin NAS no lo puede alimentar),
+  `VTSHOW_API_URL`, `VTSHOW_VOZ_HOST` (la carpeta de los WAV de voz; por defecto `./voz-del-pod` junto al
+  compose) y `VTSHOW_POD_CONDUCTOR_MAX_REINICIOS`.
+
+**Poner en marcha el show completo** (en `despliegue/pod/.env`, además de las del hito 3):
+
+```text
+VTSHOW_POD_CONDUCTOR=1
+VTSHOW_API_URL=http://<el NAS en la red privada>:8770
+VTSHOW_CONDUCTOR_TOKEN_HOST=<ruta del archivo con el token «conductor» de este personaje>
+```
+
+**Qué se prueba aquí:** la prueba de punta a punta con un Núcleo de mentira (`pruebas/test_pod_conductor.py`):
+una receta con voz y una canción completa por HTTP — la línea se pide al Núcleo, su WAV queda en la carpeta
+de la voz con el SHA-256 que se mandó, la escena cambia a CANTO, la canción se precarga antes de cantar, la
+letra pasa, la boca es la de la página, el canto cierra limpio con su expresión final y la escena regresa a
+EN VIVO —; que el supervisor repone al Conductor si cae y que, agotados los reinicios, el pod cae y la salud
+lo dice (`pruebas/test_pod_arranque.py`); y que el token no va en el comando ni en el entorno de la pieza.
+La prueba real en la PC y el NAS es la de #31.
 
 ## Contrato con la página de escena (para el avatar web)
 
@@ -198,6 +266,10 @@ figura que respira, un audio en bucle) y las escenas web ([`escenas.md`](escenas
 | `VTSHOW_POD_HILOS_MAQUINA` | 16 | Para el porcentaje del informe |
 | `VTSHOW_POD_ESCENA_URL`, `_ESCENA_CMD`, `_ESCENA_DIR`, `_ESCENA_PUERTO` | página de prueba | La escena (arriba) |
 | `VTSHOW_POD_SILENCIO_FFMPEG_S` | 30 | Si FFmpeg no avanza en tanto tiempo, el pod se declara caído y Docker lo reinicia |
+| `VTSHOW_POD_CONDUCTOR` | 0 | `1` = el pod también corre al Conductor contra el Núcleo (ver «El Conductor dentro del pod») |
+| `VTSHOW_API_URL` | — | La API del Núcleo por la red privada; obligatoria y privada si el Conductor está encendido |
+| `VTSHOW_POD_CONDUCTOR_TOKEN_ARCHIVO` | — | La ruta del secreto montado con el token `conductor` (solo la ruta: el token nunca es una variable) |
+| `VTSHOW_POD_CONDUCTOR_MAX_REINICIOS` | 3 | Caídas del Conductor que el supervisor repone antes de declarar el pod caído |
 
 ## Cómo se comporta
 
@@ -205,6 +277,8 @@ figura que respira, un audio en bucle) y las escenas web ([`escenas.md`](escenas
   sumidero «escena» → servidor de la escena → Chromium pintando → el destino RTMP aceptando → FFmpeg entregando fotogramas.
 - Si **cualquier** pieza muere, o FFmpeg deja de avanzar, el pod entero se detiene con código 1 y Docker lo
   reinicia (`restart: unless-stopped`). Códigos: 0 apagado pedido, 1 una pieza murió, 2 no arrancó, 3 configuración inválida.
+  La excepción es el Conductor (si está encendido): el supervisor lo repone hasta su tope de reinicios, porque
+  su estado vive en la fila del Núcleo; agotado el tope, el pod cae igual y la salud lo reporta.
 - Al apagar, FFmpeg recibe SIGINT primero (cierra el stream limpio), luego el resto en orden inverso.
 - `vtshow pod salud` (el HEALTHCHECK, cada 60 s) dice «sano» solo si el pod transmite y FFmpeg avanzó hace menos de
   20 s. Cada llamada gasta ~0.5 s de CPU: entra en la medición, y es una fracción de milésima de la máquina.

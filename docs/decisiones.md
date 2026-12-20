@@ -288,14 +288,21 @@ guía de uso y de medición: `docs/pod-pc.md`; imagen y compose: `despliegue/pod
 | Sin tope de CPU | El pod no lleva `cpus` ni `mem_limit` en el compose | Un tope falsearía el criterio; los límites de la máquina van en `.wslconfig` |
 | MediaMTX | Imagen fija `1.22.1`, solo RTMP; la API (9997) abierta a la red de Docker, sin publicar | Por defecto MediaMTX solo deja usar su API desde 127.0.0.1: el medidor corre en otro contenedor y recibía 401 (se comprobó con una IP no local) |
 
-**«Sostenida» y «estable» son definiciones mías** (el documento dice «CPU sostenida del pod ≤ 25 %» y «memoria
-estable, sin crecer hora tras hora»): sostenida = la **peor ventana de 5 min**, no el promedio (un promedio de 2 h
-esconde un tramo de una hora a 44 %); estable = pendiente de mínimos cuadrados ≤ 5 % por hora después de 10 min de
-calentamiento. Las dos son ajustables (`--cpu-max`, `--memoria-max-pct-h`, `Umbrales`).
-**Condiciones que agregué** a los cuatro umbrales, porque sin ellas un número no prueba nada: 2 h completas, sin
-reinicios, la cocina activa (≥ 5 % de CPU de la máquina durante ≥ 50 % del tiempo, según el registro de la PC) y el
-perfil del stream. Si falta alguna el resultado es «no concluyente», y **nunca se aprueba por falta de datos**.
-Por confirmar con el manager: esas definiciones, los 16 hilos por defecto (`VTSHOW_POD_HILOS_MAQUINA`) y los umbrales de «cocina activa».
+**«Sostenida» y «estable» las propuso Claude y las confirmó el manager el 2026-12-18** (issue 16; son las que ya
+usaron las mediciones aprobadas del 2026-12-17, sin cambios, así que `vtshow/pod/criterio.py` no se tocó). El
+documento dice «CPU sostenida del pod ≤ 25 %» y «memoria estable, sin crecer hora tras hora»: sostenida = la
+**peor ventana de 5 min**, no el promedio (un promedio de 2 h esconde un tramo de una hora a 44 %); estable =
+pendiente de mínimos cuadrados ≤ 5 % por hora sobre la ventana evaluada, tras el calentamiento (10 min, o el declarado si es más largo). Las dos son
+ajustables (`--cpu-max`, `--memoria-max-pct-h`, `Umbrales`).
+**El calentamiento se declara antes de medir** y no se ajusta después de ver los datos (en las corridas aprobadas:
+3 h totales, 1 h de calentamiento, se evalúan las últimas 2 h). El escalón único de FFmpeg (+~135 MB a los ~50 min,
+luego plano): si cae dentro del calentamiento declarado no cuenta; si cae ya en la ventana evaluada cuenta contra
+la pendiente — la regla no se afloja para que pase (esto cierra la alternativa que el issue 15 dejaba abierta).
+**Condiciones que agregué** a los cuatro umbrales, porque sin ellas un número no prueba nada, también confirmadas:
+2 h completas, sin reinicios, la cocina activa (≥ 5 % de CPU de la máquina en promedio en ≥ 50 % de las ventanas de
+10 min, según el registro de la PC) y el perfil del stream. Si falta alguna el resultado es «no concluyente», y
+**nunca se aprueba por falta de datos**. Los 16 hilos por defecto (`VTSHOW_POD_HILOS_MAQUINA`) son los de la PC del
+manager y quedan como están.
 
 **El reposo.** Si FFmpeg empieza a capturar mientras Chromium todavía abre la escena, el desfase de audio y video
 queda en ≈ −770 ms (el audio sale antes que la imagen) y los primeros segundos duplican o descartan ~20 fotogramas.
@@ -390,15 +397,14 @@ del documento de diseño, con estas cifras:
   `thp_collapse_alloc`, `fallos` = `thp_fault_alloc`), y en `meta.json` el modo de THP y el ritmo de `khugepaged`; el informe
   trae la sección «Páginas enormes (THP) y el escalón de FFmpeg», que dice el mayor salto de FFmpeg y qué parte de él son
   páginas enormes. Es informativa: no cambia el veredicto, ni la regla de memoria ni el pod. Falta una corrida con esta versión
-  (puede ser la de la página real, issue 19) y, si se confirma, decidir entre evitar el escalón (`PR_SET_THP_DISABLE` en FFmpeg,
-  medido antes y después) o que `memoria_estable` distinga escalón único de fuga (necesita el visto bueno del manager, issue 16).
+  (puede ser la de la página real, issue 19) y, si se confirma, solo queda evitar el escalón.
 - **El desfase final fue la peor lectura de la serie** (−48 ms; 6 de 7 pares, con 69 ms de dispersión): pasa, pero
   conviene medir más pares al final en la próxima. **Hecho (issue 17):** la lectura final dura 26 s (~12 pares) y va marcada
   `final` en `desfases.jsonl`; el informe muestra mediana, rango y dispersión. Una lectura final con más de 40 ms de
   dispersión entre pares (lo que explica la resolución de ±20 ms) no puede ser el único respaldo del veredicto: se exige también
   que la mediana de las últimas 3 lecturas pase, y si no hay otras lecturas queda «no concluyente». Nunca afloja nada: la
   lectura final sola ya tiene que pasar. Con los datos de esta corrida (−48 ms, 69 ms de dispersión) el respaldo sale −12 ms y sigue aprobado.
-- Siguen siendo definiciones mías: «sostenida» = peor ventana de 5 min y «estable» = pendiente de toda la ventana ≤ 5 %/h.
+- En su momento eran definiciones mías: «sostenida» = peor ventana de 5 min y «estable» = pendiente de toda la ventana ≤ 5 %/h. El manager las confirmó tal cual el 2026-12-18 (issue 16; ver «Pod de stream» arriba).
 
 ### Resultado de la medición de 3 h con la página real (2026-12-17): aprobada con salvedad
 
@@ -563,13 +569,14 @@ Hito 3, la voz: ElevenLabs con caché, y una voz local para probar sin keys. Có
 | Tema | Decisión | Por qué |
 |---|---|---|
 | Dónde se sintetiza | En el Núcleo (rutas `voz/*`, alcance `voz` del Conductor); quien reproduce recibe el WAV ya hecho | Lo decidido en el hito 1: la caché vive en un solo lugar y el pod queda tonto |
-| Formato | ElevenLabs `pcm_22050` (mono, 16 bits, 22.05 kHz), sin decodificadores | Es lo que usa el sistema actual y no necesita ffmpeg ni pagar más |
+| Formato | ElevenLabs `mp3_44100_128` (MP3, 44.1 kHz, 128 kbps), decodificado a PCM al entrar con ffmpeg (la imagen del Núcleo lo trae instalado) | Decisión del manager en el #22 (2026-12-19): comparación ciega de 3 frases, 2 de 3 por el MP3, y cierre por lo técnico — pesa ~3× menos que el `pcm_22050`, cuesta lo mismo por carácter y no corta los agudos en ~11 kHz. Sin normalización de volumen: nadie oyó diferencia y la voz limpia sigue saliendo tal cual la entrega el proveedor |
 | Modelo | `flash` es `eleven_flash_v2_5`, con `language_code` = `es` (multilingual_v2 no lo acepta y no se manda) | Es el modelo que hoy transmite |
 | Voz por defecto | Sin key de ElevenLabs, sin el id de la voz o con `VTSHOW_VOZ=local`: voz local de pruebas (`espeak-ng` si está, si no un murmullo). Nunca sale a la red | Lo pidió el manager para probar en local sin keys |
 | Que se note | La voz de pruebas viaja marcada (`de_pruebas`): cabecera, `voz estado`, y una alarma `aviso` `voz_de_pruebas` la primera vez que suena en el Núcleo | Que no se transmita con la voz chafa sin saberlo |
 | Dónde viven los secretos | `datos/secretos/elevenlabs.yaml` (`api_key`) o `ELEVENLABS_API_KEY`; el id de la voz en `datos/secretos/<slug>.yaml` (`voz.secreto_voz_id`) | La key es de la cuenta y la voz es del personaje; ninguna entra al repo y `validar` lo revisa |
 | Caché | Dos niveles: «limpio» (lo que entrega el proveedor, lo único que cuesta) y «fx» (esa voz con su filtro). Clave = SHA-256 de proveedor+voz+modelo+texto (y filtro, parámetros y `FX_VERSION`) | Lo ya dicho no se paga dos veces y reajustar un filtro cuesta cero, como en el reproductor de siempre |
 | Caché sin sorpresas | `.wav` + `.json` con SHA-256 y largo; se escribe en archivo temporal y se renombra, el `.json` va al final; lo que no coincide se borra y se pide de nuevo; no guarda el texto; `podar()` borra primero lo que se rehace gratis | Un audio cortado en disco sonaría cortado al aire; en la caché hay nombres de fans |
+| Caché a 44.1 kHz (costo del #22) | El WAV cacheado a 44.1 kHz pesa el doble por segundo que el de 22.05 kHz, así que un mismo `max_cache_bytes` guarda la mitad de voz; el «~3× menos peso» de la fila «Formato» es solo de la descarga (MP3 contra `pcm_22050`), no de la caché. Además, como el formato entra en la `huella`, cada línea ya cacheada se vuelve a sintetizar y pagar **una sola vez** tras el despliegue del #22. **Pendiente (decisión del manager):** subir el tope de la caché — hoy ningún llamador pasa `max_cache_bytes` a `crear_servicio`/`ServicioVoz`, así que no hay un tope vigente que subir sin cablearlo primero; no se sube en este PR. | La caché es WAV decodificado, no el MP3 descargado; anotarlo evita contar el ahorro de descarga como si fuera también de disco |
 | Nada se corta | El proveedor se acepta solo si el audio dura al menos 30 ms por letra y no es silencio (si no, se reintenta); `ClienteVoz` exige que el SHA-256 y la duración que manda el servidor coincidan; `estado()` dice «terminado» hasta el último milisegundo; solo `detener()` interrumpe, y solo lo llama el Conductor al interrumpir una tarea | Regla del manager: ninguna frase ni canto se corta |
 | Una vez por clave | `VozReal.reproducir` no vuelve a empezar una clave que ya suena o ya sonó | Un Conductor que se reinicia pregunta primero (`estado`) y nunca repite una frase |
 | Si ElevenLabs falla | 3 intentos (0.5 s y 1.5 s de espera) para 429, 5xx y red caída; sin reintento para key rechazada o petición inválida. Si no se logra, la línea falla con su código (`voz_proveedor_caido`…) y el Conductor la reintenta o la falla con alarma. **No** se rellena con la voz local | Una voz robótica entre frases de Pixela es peor que reportar el fallo |
@@ -594,9 +601,11 @@ Hito 3, la voz: ElevenLabs con caché, y una voz local para probar sin keys. Có
 4. **30 ms por letra** como piso de un audio completo (una voz normal dice unas 60). Si una voz muy rápida lo
    dispara, se baja en `proveedores.MS_MINIMOS_POR_LETRA`.
 5. **Voz local `es-419`** de `espeak-ng` para `es-MX`.
-6. **Formato `pcm_22050`** en vez del `mp3_44100_128` de la receta. La voz y los ajustes son los mismos; cambia el
-   muestreo (22.05 kHz: sin agudos por arriba de 11 kHz). `pcm_44100` pide el plan Pro de ElevenLabs. Se compara a oído
-   con `muestras/flash-stream-natural.mp3` del paquete de voz con la key real, antes del primer stream.
+6. ~~**Formato `pcm_22050`** en vez del `mp3_44100_128` de la receta.~~ Resuelto por el manager (#22, 2026-12-19):
+   la comparación ciega de 3 frases en los dos formatos salió 2 de 3 para el MP3 y el cierre fue técnico
+   (ver la fila «Formato»). El formato es `mp3_44100_128`; el relleno del codificador MP3 agrega ~25 ms de
+   silencio al inicio y ~20 ms al final (un tono de 1000 ms sale con ~1045 ms en total) y no se recorta,
+   porque ninguna frase se corta. La boca sigue alineada porque su envolvente se mide del búfer real.
 7. **Pronunciación de «7r5».** La tabla del sistema actual dice «siete erre cinco»; se portó tal cual aunque en el aire
    se le dice «manager». Solo suena si alguien escribe ese usuario. Quitarla es borrar tres líneas de `personaje.yaml`.
 8. **Espacios dentro del nombre.** La tabla vieja aceptaba «7 r 5» y «nube canal» con cualquier separador; aquí solo
@@ -656,3 +665,44 @@ primer stream.
    los archivos en `datos/`, como el arte del avatar.
 5. **No se hicieron** la encuesta propia (cancelada), la piñata (de única vez), el dueto con Nube (fuera de los
    hitos), las alertas de StreamElements ni la captura del juego. Ver [`escenas.md`](escenas.md).
+
+## El Conductor dentro del pod (issue 26) (2026-12-18)
+
+1. **Un comando, `vtshow conductor`.** Arma `ClienteHttp` (la fila) + `VozReal` (`ClienteVoz` + un
+   `ReproductorPod`) + `EscenaWeb`/`AvatarWeb` contra el show del propio pod (`127.0.0.1:8773` y `:8772`) y
+   corre el mismo `Conductor` de la simulación: el motor no cambia, cambia el cableado. Vive en
+   `vtshow/conductor/servicio.py`, como el Cerebro vive en `vtshow/cerebro/servicio.py`.
+2. **El reproductor del pod es la página.** `ReproductorPod` deja el WAV de cada línea en
+   `<personaje>/voz/` (la raíz que el servidor del avatar sirve en `/audio/<ref>`, la misma de las canciones)
+   y manda `hablar` con la `ref` y el SHA-256 de lo escrito; el fin de la línea se lee del estado que la
+   página reporta (`voz_estado`), no de un reloj propio. Escritura atómica (tmp + renombrar): la página
+   verifica el SHA-256 al bajar el audio, y un archivo a medias no debe poder sonar.
+3. **El token entra como archivo, y el compose del repo no monta el secreto.** El Conductor solo acepta el
+   token por `--token-archivo` (o `VTSHOW_TOKEN_CONDUCTOR` fuera del pod): el comando del supervisor lleva
+   solo la ruta, el servicio tapa el token en los registros, y el pod no arranca al Conductor si el archivo
+   falta o está vacío. El montaje del archivo (bind de solo lectura a `/run/secrets/token_conductor`) se
+   hace con un compose propio del despliegue documentado en `docs/pod-pc.md`: ni la ruta de la máquina ni el
+   archivo viven en el repo. En `compose.escenas.yaml` solo van las variables que no son el secreto y la
+   carpeta `voz/` — la única de escritura del pod, porque es una salida del Conductor y nace vacía.
+4. **El Conductor es la única pieza que el supervisor repone.** Las demás siguen tirando el pod al caer
+   (una escena reiniciada a media canción sería peor que un pod caído), pero el estado del Conductor vive
+   en la fila del Núcleo — lease, recuperación, «¿ya ocurrió?» — así que un proceso nuevo retoma sin repetir
+   lo que ya sonó. Tope: 3 reinicios (`VTSHOW_POD_CONDUCTOR_MAX_REINICIOS`), cada uno registrado y contado
+   en `pod.json`; agotados, el pod cae y `salud` lo reporta. Por defecto viene **apagado**
+   (`VTSHOW_POD_CONDUCTOR=0`): un pod de medición sin NAS no lo puede alimentar, y un Conductor hambriento
+   no debe tumbar una medición.
+5. **Cantar se precarga y, en el pod, se espera más.** Al tomar la tarea, el Conductor manda
+   `precargar` por cada paso `cantar` (la página baja la mezcla y verifica su SHA-256 mientras suena
+   la presentación): eso es lo que quita el arranque en frío. (Antes se mandaba al empezar el paso
+   `cantar` mismo, y así no adelantaba nada: la descarga era la misma espera, solo que contada como
+   parte del paso.) La espera del arranque queda en la de escena (3 s) salvo que se pida
+   otra con `espera_canto_ms`; el servicio del pod la pone en 5 s (`--espera-canto-ms`), el valor con el
+   que la prueba del avatar ya lo medía, porque su mezcla llega por la red y no de un disco local. El
+   ajuste fino con la red real (pod ↔ NAS) se mide en #31.
+6. **La API solo por la red privada.** `VTSHOW_API_URL` se valida al configurar el pod: esquema http/https,
+   host local, IP privada o nombre de servicio sin puntos, y **sin credenciales en la URL**. El túnel de
+   Cloudflare sigue publicando solo el MCP; el pod no publica ningún puerto nuevo.
+
+**No verificado (es de #31, en la PC y el NAS):** el Conductor real contra el Núcleo real por la red
+privada, el `espera_canto_ms` medido con esa red, y el pod completo conduciendo un show con el arte de
+verdad. Aquí todo corre contra un Núcleo de mentira por HTTP (`pruebas/test_pod_conductor.py`).

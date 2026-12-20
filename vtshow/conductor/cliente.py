@@ -63,6 +63,12 @@ class ClienteLocal:
 _ERRORES = {401: NoAutenticado, 403: SinPermiso, 404: NoEncontrado, 409: InvarianteRota, 422: Rechazado}
 
 
+class ErrorServidor(ErrorVtshow):
+    """El Núcleo respondió 5xx: es un tropiezo suyo (o de la red interna), no un rechazo a esta
+    petición. Reintentar tras una espera tiene sentido; el Conductor lo trata como transitorio."""
+    estado_http = 502
+
+
 class ClienteHttp:
     """Cliente HTTP del Conductor contra la API del Núcleo."""
 
@@ -79,7 +85,7 @@ class ClienteHttp:
             return None
         if r.status_code >= 400:
             datos = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
-            clase = _ERRORES.get(r.status_code, ErrorVtshow)
+            clase = _ERRORES.get(r.status_code) or (ErrorServidor if r.status_code >= 500 else ErrorVtshow)
             raise clase(datos.get("codigo", f"http_{r.status_code}"), datos.get("detalle", r.text))
         return r.json()
 
