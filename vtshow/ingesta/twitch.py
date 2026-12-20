@@ -55,6 +55,14 @@ URL_EVENTSUB = "wss://eventsub.wss.twitch.tv/ws"
 URL_HELIX = "https://api.twitch.tv/helix"
 TIPO_CHAT = "channel.chat.message"
 TIPO_SUSURRO = "user.whisper.message"
+TIPO_FOLLOW = "channel.follow"
+TIPO_SUB = "channel.subscribe"
+TIPO_SUB_REGALO = "channel.subscription.gift"
+TIPO_SUB_MENSAJE = "channel.subscription.message"
+TIPO_BITS = "channel.cheer"
+TIPO_RAID = "channel.raid"
+TIPO_CANJE = "channel.channel_points_custom_reward_redemption.add"
+TIPO_AUTOMOD = "automod.message.hold"
 # Ritmo de salida de Twitch para mandar chat: 20 mensajes cada 30 s (cuenta
 # normal). Si el bot es moderador del canal, Twitch permite 100; el tope de
 # aquí es el seguro, el que vale para cualquier cuenta.
@@ -89,29 +97,102 @@ def es_solo_emotes(evento_twitch: dict) -> bool:
     return not (mensaje.get("text") or evento_twitch.get("message_text") or "").strip()
 
 
-def evento_desde_notificacion(notificacion: dict) -> dict | None:
-    """Una notificación de EventSub → el `EventoIn` del Núcleo, o None si no es chat.
+def _base(ev: dict, *, tipo_nucleo: str, mensaje_id: str, prefijo_usuario: str = "user",
+          texto: str | None = None, ocurrio: str | None = None, datos: dict | None = None) -> dict:
+    return {"red": RED, "tipo": tipo_nucleo, "mensaje_id": str(mensaje_id),
+            "usuario_id": str(ev.get(f"{prefijo_usuario}_id") or ""),
+            "usuario": ev.get(f"{prefijo_usuario}_login") or "",
+            "nombre": ev.get(f"{prefijo_usuario}_name"),
+            "texto": texto, "ocurrio_en": _ms_de_iso(ocurrio),
+            "datos": datos or {}}
 
-    Solo `channel.chat.message` es chat. Un susurro (`user.whisper.message`)
-    es un DM: nunca se convierte, aunque trajera la misma forma.
+
+def evento_desde_notificacion(notificacion: dict, mensaje_id_meta: str | None = None) -> dict | None:
+    """Una notificación de EventSub → el `EventoIn` del Núcleo, o None si no se convierte.
+
+    Se convierten el chat y los eventos de comunidad/dinero del #33: follows,
+    subs (nuevas, de regalo y con mensaje), bits, raids, canjes de puntos y
+    mensajes retenidos por AutoMod. Un susurro (`user.whisper.message`) es un
+    DM: nunca se convierte, aunque trajera la misma forma.
+
+    Idempotencia: el `mensaje_id` del Núcleo es, por orden, el id propio del
+    evento cuando lo trae (el `message_id` del chat y del retenido, el `id`
+    del canje) o el `message_id` de la metadata de EventSub (una reentrega
+    trae el mismo, así que el registro de vistos y el Núcleo deduplican).
+    Sin ninguno de los dos, el evento no se puede deduplicar: no se convierte.
     """
     suscripcion = notificacion.get("subscription") or {}
     tipo = suscripcion.get("type")
     if tipo == TIPO_SUSURRO:
         return None
-    if tipo != TIPO_CHAT:
-        return None
     ev = notificacion.get("event") or {}
-    mensaje_id = ev.get("message_id")
-    if not mensaje_id:
+    if tipo == TIPO_CHAT:
+        mensaje_id = ev.get("message_id")
+        if not mensaje_id:
+            return None
+        mensaje = ev.get("message") or {}
+        return _base(ev, tipo_nucleo="chat", mensaje_id=mensaje_id, prefijo_usuario="chatter_user",
+                     texto=mensaje.get("text") or ev.get("message_text") or "",
+                     ocurrio=ev.get("timestamp"),
+                     datos={"es_emote": es_solo_emotes(ev), "message_type": ev.get("message_type"),
+                            "broadcaster_id": ev.get("broadcaster_user_id")})
+    if tipo == TIPO_AUTOMOD:
+        mensaje_id = ev.get("message_id")
+        if not mensaje_id:
+            return None
+        mensaje = ev.get("message") or {}
+        # En la v2 la categoría vive dentro de `automod` y el motivo en `reason`;
+        # en la v1 la categoría va suelta. Se leen las dos formas.
+        automod = ev.get("automod") or {}
+        return _base(ev, tipo_nucleo="automod_retenido", mensaje_id=mensaje_id,
+                     texto=mensaje.get("text") or "", ocurrio=ev.get("held_at"),
+                     datos={"categoria": ev.get("category") or automod.get("category"),
+                            "motivo": ev.get("reason"),
+                            "broadcaster_id": ev.get("broadcaster_user_id")})
+    if tipo == TIPO_CANJE:
+        canje_id = ev.get("id")
+        if not canje_id:
+            return None
+        recompensa = ev.get("reward") or {}
+        return _base(ev, tipo_nucleo="canje", mensaje_id=canje_id,
+                     texto=ev.get("user_input") or None, ocurrio=ev.get("redeemed_at"),
+                     datos={"recompensa": recompensa.get("title"), "recompensa_id": recompensa.get("id"),
+                            "cantidad": recompensa.get("cost"), "estado": ev.get("status"),
+                            "broadcaster_id": ev.get("broadcaster_user_id")})
+    # El resto no trae id propio: manda el de la metadata de la notificación.
+    if not mensaje_id_meta:
         return None
-    mensaje = ev.get("message") or {}
-    return {"red": RED, "tipo": "chat", "mensaje_id": str(mensaje_id),
-            "usuario_id": str(ev.get("chatter_user_id") or ""), "usuario": ev.get("chatter_user_login") or "",
-            "nombre": ev.get("chatter_user_name"), "texto": mensaje.get("text") or ev.get("message_text") or "",
-            "ocurrio_en": _ms_de_iso(ev.get("timestamp")),
-            "datos": {"es_emote": es_solo_emotes(ev), "message_type": ev.get("message_type"),
-                      "broadcaster_id": ev.get("broadcaster_user_id")}}
+    if tipo == TIPO_FOLLOW:
+        return _base(ev, tipo_nucleo="follow", mensaje_id=mensaje_id_meta,
+                     ocurrio=ev.get("followed_at"),
+                     datos={"broadcaster_id": ev.get("broadcaster_user_id")})
+    if tipo == TIPO_SUB:
+        return _base(ev, tipo_nucleo="sub", mensaje_id=mensaje_id_meta,
+                     datos={"tier": ev.get("tier"), "es_regalo": bool(ev.get("is_gift")),
+                            "broadcaster_id": ev.get("broadcaster_user_id")})
+    if tipo == TIPO_SUB_REGALO:
+        return _base(ev, tipo_nucleo="sub", mensaje_id=mensaje_id_meta,
+                     datos={"tier": ev.get("tier"), "es_regalo": True, "cantidad": ev.get("total"),
+                            "total_acumulado": ev.get("cumulative_total"),
+                            "anonimo": bool(ev.get("is_anonymous")),
+                            "broadcaster_id": ev.get("broadcaster_user_id")})
+    if tipo == TIPO_SUB_MENSAJE:
+        mensaje = ev.get("message") or {}
+        return _base(ev, tipo_nucleo="sub", mensaje_id=mensaje_id_meta,
+                     texto=mensaje.get("text") or None,
+                     datos={"tier": ev.get("tier"), "es_regalo": False,
+                            "meses": ev.get("cumulative_months"), "racha_meses": ev.get("streak_months"),
+                            "broadcaster_id": ev.get("broadcaster_user_id")})
+    if tipo == TIPO_BITS:
+        return _base(ev, tipo_nucleo="bits", mensaje_id=mensaje_id_meta,
+                     texto=ev.get("message") or None,
+                     datos={"cantidad": ev.get("bits"), "anonimo": bool(ev.get("is_anonymous")),
+                            "broadcaster_id": ev.get("broadcaster_user_id")})
+    if tipo == TIPO_RAID:
+        return _base(ev, tipo_nucleo="raid", mensaje_id=mensaje_id_meta, prefijo_usuario="from_broadcaster_user",
+                     datos={"cantidad": ev.get("viewers"),
+                            "broadcaster_id": ev.get("to_broadcaster_user_id")})
+    return None
 
 
 # ── registros (deduplicar y no republicar) ────────────────────────
@@ -276,12 +357,44 @@ class Helix:
             return r
         raise ErrorTwitch("Twitch rechazó el token dos veces seguidas (HTTP 401)")
 
-    def suscribir_chat(self, session_id: str) -> dict:
+    def _suscribir(self, session_id: str, tipo: str, version: str, condicion: dict) -> dict:
         r = self._pedir("POST", "/eventsub/subscriptions", json={
-            "type": TIPO_CHAT, "version": "1",
-            "condition": {"broadcaster_user_id": self.cred.broadcaster_id, "user_id": self.cred.bot_id},
+            "type": tipo, "version": version, "condition": condicion,
             "transport": {"method": "websocket", "session_id": session_id}})
         return r.json()
+
+    def suscribir_chat(self, session_id: str) -> dict:
+        return self._suscribir(session_id, TIPO_CHAT, "1",
+                               {"broadcaster_user_id": self.cred.broadcaster_id,
+                                "user_id": self.cred.bot_id})
+
+    def suscripciones_de_la_sesion(self) -> list[tuple[str, str, dict]]:
+        """Todas las suscripciones de la sesión, con su versión y condición.
+
+        La tabla verificada contra la documentación oficial de EventSub
+        (2026-12-20) vive en `docs/decisiones.md` («Ingesta de Twitch:
+        eventos del #33»). `channel.follow` es versión 2 y pide
+        `moderator_user_id` (el propio canal, que es su moderador);
+        `automod.message.hold` pide también `moderator_user_id`;
+        `channel.raid` se condiciona por el canal que RECIBE la raid.
+        """
+        canal = self.cred.broadcaster_id
+        return [
+            (TIPO_CHAT, "1", {"broadcaster_user_id": canal, "user_id": self.cred.bot_id}),
+            (TIPO_FOLLOW, "2", {"broadcaster_user_id": canal, "moderator_user_id": canal}),
+            (TIPO_SUB, "1", {"broadcaster_user_id": canal}),
+            (TIPO_SUB_REGALO, "1", {"broadcaster_user_id": canal}),
+            (TIPO_SUB_MENSAJE, "1", {"broadcaster_user_id": canal}),
+            (TIPO_BITS, "1", {"broadcaster_user_id": canal}),
+            (TIPO_RAID, "1", {"to_broadcaster_user_id": canal}),
+            (TIPO_CANJE, "1", {"broadcaster_user_id": canal}),
+            (TIPO_AUTOMOD, "2", {"broadcaster_user_id": canal, "moderator_user_id": canal}),
+        ]
+
+    def suscribir_todo(self, session_id: str) -> None:
+        """Crea todas las suscripciones de la sesión sobre el mismo WebSocket."""
+        for tipo, version, condicion in self.suscripciones_de_la_sesion():
+            self._suscribir(session_id, tipo, version, condicion)
 
     def mandar_chat(self, texto: str) -> dict:
         r = self._pedir("POST", "/chat/messages", json={
@@ -380,7 +493,7 @@ class SesionEventSub:
             if not self._suscrito:
                 if not self.session_id:
                     raise ErrorTwitch("la sesión de EventSub llegó sin id; no puedo suscribir el chat")
-                self.helix.suscribir_chat(self.session_id)
+                self.helix.suscribir_todo(self.session_id)
                 self._suscrito = True
             return "welcome"
         if tipo == "session_keepalive":
@@ -393,7 +506,7 @@ class SesionEventSub:
             log.error("EventSub revocó la suscripción %s (%s)", sub.get("type"), sub.get("status"))
             return "otro"
         if tipo == "notification":
-            evento = evento_desde_notificacion(payload)
+            evento = evento_desde_notificacion(payload, metadata.get("message_id"))
             if evento is None:
                 return "otro"
             if not self.vistos.registrar(evento["mensaje_id"]):
