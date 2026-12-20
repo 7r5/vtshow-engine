@@ -21,6 +21,7 @@
     vtshow escenas verificar --personaje <slug>
     vtshow escenas ir "<ESCENA>" [--url http://127.0.0.1:8773]        (cambia la escena del show que ya está sirviendo)
     vtshow memoria importar <MEMORIA-STREAMS.md> --personaje <slug> [--revisar]
+    vtshow conductor --api <URL del Núcleo> --personaje <slug> --token-archivo <archivo>
     vtshow cerebro --api http://nucleo:8770 --personaje <slug>
     vtshow cerebro llave [--proveedor meta]
     vtshow cerebro probar --personaje <slug> [--completo] [--perfil <nombre> | --todos]
@@ -542,6 +543,14 @@ def cmd_memoria_importar(args) -> int:
     return 0
 
 
+def cmd_conductor(args) -> int:
+    from .conductor import servicio
+    carpeta = Path(args.audio) if args.audio else _datos(args) / "personajes" / args.personaje
+    return servicio.servir(api=args.api, slug=args.personaje, carpeta_audio=carpeta,
+                           token_archivo=args.token_archivo, url_avatar=args.avatar_url,
+                           url_escenas=args.escenas_url, espera_canto_ms=args.espera_canto_ms)
+
+
 def cmd_cerebro(args) -> int:
     from .cerebro import servicio
     if args.sub == "llave":
@@ -690,6 +699,20 @@ def crear_parser() -> argparse.ArgumentParser:
     s.add_argument("--personaje", required=True)
     s.add_argument("--revisar", action="store_true", help="solo cuenta y revisa; no guarda nada")
     s.set_defaults(f=cmd_memoria_importar)
+
+    s = sub.add_parser("conductor", help="el Conductor contra la API del Núcleo: toma la fila, dice las líneas, "
+                                         "cambia de escena y canta (el proceso que supervisa el pod)")
+    s.add_argument("--api", default=os.environ.get("VTSHOW_API_URL") or os.environ.get("VTSHOW_API", "http://127.0.0.1:8770"),
+                   help="URL de la API del Núcleo, por la red privada (por defecto $VTSHOW_API_URL o $VTSHOW_API)")
+    s.add_argument("--personaje", required=True)
+    s.add_argument("--token-archivo", help="archivo con el token del cliente «conductor» (el secreto montado del pod; "
+                                           "si no, $VTSHOW_TOKEN_CONDUCTOR). Nunca un argumento con el token mismo")
+    s.add_argument("--audio", help="carpeta de audio que sirve la página del avatar (por defecto datos/personajes/<slug>)")
+    s.add_argument("--escenas-url", default="http://127.0.0.1:8773", help="el servidor de las escenas del pod")
+    s.add_argument("--avatar-url", default="http://127.0.0.1:8772", help="el servidor del avatar del pod")
+    s.add_argument("--espera-canto-ms", type=int, default=5000,
+                   help="cuánto se espera a que una canción arranque tras precargarla (la página baja la mezcla y verifica su SHA-256)")
+    s.set_defaults(f=cmd_conductor)
 
     cer = sub.add_parser("cerebro", help="el Cerebro (OpenAI o Meta): servicio, key y prueba")
     cer.add_argument("sub", nargs="?", choices=["servir", "llave", "probar"], default="servir")
