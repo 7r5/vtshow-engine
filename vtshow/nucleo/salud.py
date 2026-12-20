@@ -10,7 +10,7 @@ from __future__ import annotations
 import threading
 from typing import Protocol
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from ..db import Base, a_json, de_json
 from ..reloj import Reloj, SEGUNDO
@@ -25,9 +25,12 @@ class ReportePod(BaseModel):
     y nunca llega a la base; lo que sí es número queda como número. Todos los campos son
     opcionales: lo que el pod no pudo medir va en None, y cada chequeo decide qué hace
     con un «no sé».
-    """
-    model_config = ConfigDict(extra="forbid")
 
+    Sin `extra="forbid"`, como los demás modelos de entrada de la API: una clave ajena se
+    ignora y el cuerpo llega al handler, que es quien revisa el permiso (403). Con forbid,
+    un cuerpo con una clave de más respondía 422 antes del permiso y la ruta parecía
+    alcanzable para clientes que no son el Conductor (lo caza test_mcp).
+    """
     pagina_ms: int | None = Field(None, ge=0)
     escena: str | None = Field(None, max_length=100)
     audio_db: float | None = Field(None, ge=-200.0, le=100.0)
