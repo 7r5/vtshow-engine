@@ -92,3 +92,35 @@ def test_si_el_refresco_no_guardara_el_par_nuevo_se_perderia(tmp_path):
     from vtshow.ingesta import secretos
     detecta(lambda mp: mp.setattr(secretos, "guardar", lambda ruta, cred: ruta),
             t.verificar_refresco_sin_fugas, tmp_path)
+
+
+def test_sin_actividad_el_latido_no_sale_aunque_el_hilo_viva(p, tmp_path):
+    """Mutación (#35): `actividad_reciente` dice siempre que sí → el latido
+    late con la ingesta muerta y la alarma de los 2 min nunca sale."""
+    from vtshow.ingesta import servicio
+    from vtshow.ingesta.cliente import ClienteLocal
+    from vtshow.ingesta.twitch import AdaptadorTwitch, RegistroEnviados
+
+    import test_ingesta_vigilancia as v
+
+    def verificar(p_, tmp_path_):
+        mono = v.RelojMonotono()
+        espia = v.ClienteEspia(ClienteLocal(p_))
+        ad = v.adaptador(p_, tmp_path_, t.TransporteFalso([t.bienvenida()]), mono)
+        ad.cliente = espia
+        assert servicio.pulso_latido(espia, ad) is False, "latió sin actividad: la muerte no se notaría"
+        assert espia.latidos == 0
+
+    detecta(lambda mp: mp.setattr(AdaptadorTwitch, "actividad_reciente", lambda self, maximo_s: True),
+            verificar, p, tmp_path)
+
+
+def test_sin_jitter_la_espera_es_siempre_la_entera():
+    """Mutación (#35): la espera de reconexión sin jitter → todas reconectan a la vez."""
+    from vtshow.ingesta import servicio
+
+    def verificar():
+        assert servicio.espera_con_jitter(10.0, 0.0) == 5.0
+
+    detecta(lambda mp: mp.setattr(servicio, "espera_con_jitter", lambda espera, aleatorio: espera),
+            verificar)

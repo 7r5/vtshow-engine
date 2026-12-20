@@ -283,6 +283,22 @@ class Helix:
             "transport": {"method": "websocket", "session_id": session_id}})
         return r.json()
 
+    def espectadores(self) -> int | None:
+        """Espectadores del stream del canal ahora mismo (Helix `GET /streams`).
+
+        Sin stream en vivo regresa None: no hay audiencia que reportar y el
+        servicio simplemente no manda nada ese minuto.
+        """
+        r = self._pedir("GET", "/streams", params={"user_id": self.cred.broadcaster_id})
+        try:
+            datos = r.json().get("data") or []
+        except ValueError:
+            datos = []
+        if not datos:
+            return None
+        conteo = datos[0].get("viewer_count")
+        return int(conteo) if conteo is not None else None
+
     def mandar_chat(self, texto: str) -> dict:
         r = self._pedir("POST", "/chat/messages", json={
             "broadcaster_id": self.cred.broadcaster_id, "sender_id": self.cred.bot_id,
@@ -418,7 +434,8 @@ class AdaptadorTwitch:
                  ritmo: LimitadorRitmo | None = None, vistos: RegistroVistos | None = None,
                  enviados: RegistroEnviados | None = None, espera_salida_ms: int = 20_000,
                  entrega_intentos: int = 4, entrega_espera_s: float = 0.5,
-                 dormir: Callable[[float], None] = time.sleep):
+                 dormir: Callable[[float], None] = time.sleep,
+                 ahora: Callable[[], float] = time.monotonic):
         self.cliente, self.helix, self.dueno = cliente, helix, dueno
         self.transporte = transporte or TransporteWebsockets()
         self.url_eventsub = url_eventsub
@@ -429,6 +446,22 @@ class AdaptadorTwitch:
         self.entrega_intentos, self.entrega_espera_s, self.dormir = entrega_intentos, entrega_espera_s, dormir
         self.sesion = SesionEventSub(helix, self._entregar, self.vistos)
         self.parar = threading.Event()
+        self.ahora = ahora
+        self.ultima_actividad: float | None = None
+
+    def _actividad(self) -> None:
+        """Marca trabajo real de la entrada: conexión abierta o mensaje procesado.
+
+        El latido del servicio va atado a esto (#35): si la conexión muere y
+        la reconexión no levanta, la actividad se enfría, el latido se detiene
+        y el Núcleo alarma en menos de 2 min, en vez de un latido de hilo que
+        late igual con la ingesta muerta.
+        """
+        self.ultima_actividad = self.ahora()
+
+    def actividad_reciente(self, maximo_s: float) -> bool:
+        return (self.ultima_actividad is not None
+                and self.ahora() - self.ultima_actividad <= maximo_s)
 
     # entrada ──────────────────────────────────────────────────────
 
@@ -466,6 +499,7 @@ class AdaptadorTwitch:
         try:
             while not self.parar.is_set():
                 nueva = self.transporte.conectar(url)
+                self._actividad()
                 self.sesion.al_conectar(es_reconexion)
                 if es_reconexion:
                     vieja, conexion = conexion, nueva
@@ -484,6 +518,7 @@ class AdaptadorTwitch:
                             break
                         continue
                     resultado = self.sesion.procesar(crudo)
+                    self._actividad()
                     procesados += 1
                     if resultado == "welcome":
                         if self.sesion.keepalive_s is not None:

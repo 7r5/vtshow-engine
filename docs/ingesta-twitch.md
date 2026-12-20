@@ -47,6 +47,21 @@ contesta.
 - **Los susurros no son chat.** Este adaptador no se suscribe a
   `user.whisper.message` y descarta cualquier notificación de ese tipo: un
   DM jamás llega al aire.
+- **Vigilancia: latido por actividad, audiencia y jitter (#35).** El
+  servicio late al Núcleo (`POST /latido`, componente `ingesta`) solo si el
+  adaptador tuvo actividad real hace menos de 60 s (conexión abierta o
+  mensaje de EventSub, keepalives incluidos). Si la conexión muere y la
+  reconexión no levanta, el latido se detiene solo: el Núcleo levanta su
+  alarma `sin-latido-ingesta` (umbral 90 s, así que sale en menos de
+  2 min) y Uptime Kuma deja de recibir el push que el propio Núcleo
+  reenvía al monitor `<slug>/ingesta` de `datos/secretos/kuma.yaml` (la
+  URL es secreta y nunca se imprime). La reconexión del servicio espera
+  con retroceso exponencial (1 s → 60 s) y jitter (entre la mitad y la
+  espera entera), para no golpear a Twitch todas a la vez tras una caída
+  general. Y cada minuto, si el canal está en vivo, el servicio reporta
+  la audiencia (`Helix GET /streams` → `POST /audiencia`, red `twitch`),
+  que alimenta el ritmo del chat del Núcleo; sin stream en vivo no se
+  reporta nada.
 
 ## Credenciales (las pone el manager)
 
