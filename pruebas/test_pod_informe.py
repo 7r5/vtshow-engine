@@ -184,6 +184,24 @@ def test_una_pagina_que_deja_de_reportar_se_ve_en_el_informe_sin_cambiar_el_vere
     assert "no cambia el veredicto" in (tmp_path / "informe.md").read_text()
 
 
+def test_las_lecturas_de_salud_con_error_se_cuentan_y_se_dicen(tmp_path):
+    # El servidor de escenas caído desde los 50 min: esas muestras no son «página viva», no
+    # desaparecen de la razón, y la última edad que se reporta es el error, no una edad vieja.
+    def escena(t):
+        if t >= 3000:
+            return {"error": "el servidor de escenas respondió 503"}
+        return {"pagina_viva": True, "pagina_lista": True, "edad_ms": 120}
+    r, v = evaluar(tmp_path, escena=escena)
+    p = r["pagina"]
+    assert p["con_error"] == p["muestras"] - p["con_salud"] and p["con_error"] > 0
+    assert p["viva"] == p["con_salud"] > 0, "las que sí se leyeron, vivas; las de error no se cuelan en la razón"
+    assert p["edad_ms_ultima"] is None and "503" in p["ultima_error"], \
+        "la última muestra es la que manda: si falló, se dice el error, no la edad de una anterior"
+    md = (tmp_path / "informe.md").read_text()
+    assert "no se pudo leer la salud" in md and "503" in md
+    assert v.resultado == APROBADO, v.razones   # informativo: el veredicto no cambia (eso lo fija el manager)
+
+
 def test_el_informe_dice_que_sigue_en_cada_caso(tmp_path):
     _, v = evaluar(tmp_path / "ok")
     assert "hito 3" in (tmp_path / "ok" / "informe.md").read_text()
