@@ -41,6 +41,26 @@ def es_destino_local(url: str) -> bool:
     return ip.is_loopback or ip.is_private or ip.is_link_local
 
 
+def es_api_privada(url: str) -> bool:
+    """¿La API del Núcleo se alcanza sin salir a internet? La del NAS vive en la red privada (o en la de
+    Docker, o en esta máquina): un nombre sin puntos es un servicio de la red, una IP tiene que ser
+    privada o de esta máquina, y un nombre con puntos solo vale si es de esta máquina. Y nada de
+    credenciales en la URL: el token del Conductor va en su archivo, nunca aquí."""
+    partes = urlsplit(url)
+    if partes.scheme not in ("http", "https") or partes.username or partes.password:
+        return False
+    host = (partes.hostname or "").lower()
+    if not host:
+        return False
+    if host in HOSTS_LOCALES:
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return "." not in host
+    return ip.is_loopback or ip.is_private or ip.is_link_local
+
+
 def _entero(entorno, clave: str, defecto: int, minimo: int, maximo: int) -> int:
     crudo = entorno.get(clave)
     if crudo in (None, ""):
@@ -79,6 +99,13 @@ class Config:
     reposo_s: float = 8.0                  # tras abrir Chromium y antes de capturar: ver docs/decisiones.md, «El reposo»
     audio_retardo_ms: int = 0              # atrasa (+) o adelanta (−) el audio: corrige un desfase CONSTANTE medido
     extra_chromium: tuple[str, ...] = field(default_factory=tuple)
+    # El Conductor dentro del pod (apagado por defecto: un pod de medición sin NAS no lo puede alimentar).
+    conductor: bool = False
+    conductor_personaje: str = ""          # el slug cuyo show conduce
+    api_url: str = ""                      # la API del Núcleo, por la red privada (VTSHOW_API_URL)
+    conductor_token_archivo: str = ""      # el secreto montado con el token «conductor»: solo su ruta, nunca el token
+    conductor_audio: str = ""              # la carpeta de audio que sirve el avatar; vacío: $VTSHOW_DATOS/personajes/<slug>
+    conductor_max_reinicios: int = 3       # caídas del Conductor que el supervisor repone antes de declarar el pod caído
 
     def __post_init__(self):
         if self.ancho % 2 or self.alto % 2 or self.ancho < 320 or self.alto < 180:
@@ -96,6 +123,18 @@ class Config:
                 "destino_no_local",
                 "el hito 2 transmite solo a un servidor RTMP local (rtmp://mediamtx:1935/escena), nunca a Twitch. "
                 f"«{_sin_clave(self.destino)}» no es local")
+        if self.conductor:
+            if not self.conductor_personaje:
+                raise ConfigPodInvalida("config_pod", "con el Conductor encendido hace falta su personaje (VTSHOW_POD_CONDUCTOR_PERSONAJE o VTSHOW_PERSONAJE)")
+            if not self.conductor_token_archivo:
+                raise ConfigPodInvalida("config_pod", "con el Conductor encendido hace falta el archivo de su token (VTSHOW_POD_CONDUCTOR_TOKEN_ARCHIVO): "
+                                                      "el token entra como secreto montado, nunca en una variable con el token mismo")
+            if not es_api_privada(self.api_url):
+                raise ConfigPodInvalida("api_no_privada",
+                                        "la API del Núcleo se alcanza por la red privada (VTSHOW_API_URL), sin credenciales en la URL: "
+                                        f"«{self.api_url}» no es una URL privada")
+            if not 0 <= self.conductor_max_reinicios <= 20:
+                raise ConfigPodInvalida("config_pod", "los reinicios del Conductor van de 0 a 20")
 
     @property
     def fotogramas_por_clave(self) -> int:
@@ -144,6 +183,12 @@ class Config:
             reposo_s=float(e.get("VTSHOW_POD_REPOSO_S") or 8.0),
             audio_retardo_ms=_entero(e, "VTSHOW_POD_AUDIO_RETARDO_MS", 0, -1000, 2000),
             extra_chromium=tuple(_partir(e.get("VTSHOW_POD_CHROMIUM_EXTRA", ""))),
+            conductor=e.get("VTSHOW_POD_CONDUCTOR") == "1",
+            conductor_personaje=e.get("VTSHOW_POD_CONDUCTOR_PERSONAJE") or e.get("VTSHOW_PERSONAJE", ""),
+            api_url=e.get("VTSHOW_API_URL", ""),
+            conductor_token_archivo=e.get("VTSHOW_POD_CONDUCTOR_TOKEN_ARCHIVO", ""),
+            conductor_audio=e.get("VTSHOW_POD_CONDUCTOR_AUDIO", ""),
+            conductor_max_reinicios=_entero(e, "VTSHOW_POD_CONDUCTOR_MAX_REINICIOS", 3, 0, 20),
         )
 
 

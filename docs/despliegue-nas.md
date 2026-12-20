@@ -8,9 +8,30 @@ contenedores, redes ni datasets del sistema actual (7r5/vtshow).
 | Servicio | Puerto en el NAS | Nota |
 |---|---|---|
 | `nucleo` (API) | 8770 (`VTSHOW_PUERTO`) | solo tailnet/LAN, nunca por el túnel. Si el sistema actual ya usa 8770, cambia el valor |
-| `mcp` | 127.0.0.1:8781 (`VTSHOW_MCP_PUERTO`) | solo local al NAS; el túnel llega aquí. **8771 es del Cerebro actual y no se usa** |
+| `mcp` | 8781 (`VTSHOW_MCP_PUERTO`) en la interfaz de `VTSHOW_MCP_BIND` (por defecto 127.0.0.1) | el túnel llega aquí; qué interfaz usar, abajo en «Túnel». **8771 es del Cerebro actual y no se usa** |
 
 Antes de levantar: `ss -ltn | grep -E ':(8770|8781)\b'` debe salir vacío.
+
+## Salud de los servicios (`docker compose ps`)
+
+La imagen trae un healthcheck que mira el API en el 8770, y solo el `nucleo` escucha ahí. Cada servicio
+declara el suyo según lo que de verdad hace, para que un `unhealthy` siempre signifique algo:
+
+| Servicio | Su healthcheck mira |
+|---|---|
+| `nucleo` | el de la imagen: el API en el 8770 |
+| `mcp` | su `/salud` en el 8771 |
+| `respaldo` | la edad del respaldo más reciente en `/respaldos`: con `--cada-min 60`, más de 2 h sin uno nuevo es fallo (el tope es el doble del intervalo) |
+| `cerebro` / `cerebro-meta` | la edad de su latido (`/tmp/vtshow-cerebro-latido`, que su bucle toca al completar cada ciclo; más de 5 min sin tocarlo es fallo): un Cerebro colgado o que perdió el Núcleo deja de tocarlo. No escuchan en ningún puerto |
+
+Ojo con `respaldo`: su healthcheck pasa con que **un** respaldo esté fresco, cualquiera
+(el del anfitrión o el de un personaje). Si el respaldo de un personaje se detuviera pero
+los demás siguieran, el servicio saldría `healthy` igual; por ahora se acepta así y queda
+anotado aquí, que es donde se mira.
+
+Tras levantar, `docker compose ps` debe mostrar `nucleo`, `mcp` y `respaldo` en `healthy`. Una prueba
+(`pruebas/test_despliegue_nas.py`) falla si un servicio con la imagen del Núcleo que no sirve el API
+hereda el healthcheck del 8770.
 
 ## Los personajes viven aparte
 
@@ -51,6 +72,23 @@ revisa `VTSHOW_PERSONAJES_HOST` antes que nada. Para actualizar al personaje: `g
 5. **Probar en local**: `curl http://127.0.0.1:8781/salud` → `{"ok": true…}`; sin token, `/mcp` responde 401.
 6. **Publicar** con tu cloudflared actual (recomendado, ver abajo).
 7. **Probar por fuera**: `curl -i https://<host>/mcp` debe dar 401 (no 404 ni 502). Luego registra el conector en Muse con `https://<host>/mcp` y el token.
+
+## Revisar la instalación: `vtshow setup`
+
+Antes de levantar (y cuando algo no arranca), un solo comando recorre la instalación y dice qué está bien
+y qué falta, sin imprimir nunca un secreto (de cada key solo mira la forma: que empiece como la de su proveedor):
+
+```bash
+vtshow setup                                # ✓ / ✗ / avisos, con cómo arreglar cada ✗; sale con error si algo bloquea
+vtshow setup --arreglar                     # solo lo seguro, con confirmación: crear datos/ y datos/secretos/ y poner 0600 en los secretos
+vtshow setup --cocina-config cocina-pc.yaml # en la PC, también revisa que exista la configuración de la cocina
+```
+
+Revisa: la carpeta de datos y los permisos 0600 de `secretos/*`, que haya tokens guardados,
+`VTSHOW_PERSONAJES_HOST` apuntando a una carpeta que existe con paquetes (sin la variable avisa de que
+arrancaría el personaje de ejemplo), la key del Cerebro y la de la voz, ffmpeg y Chromium, Docker y el
+pod, y que los puertos 8770, 8781, 8772 y 8773 estén libres. Funciona igual en la PC (Windows, sin
+contenedor: lo que no aplica sale como aviso, no como bloqueo) y en el NAS.
 
 ## Actualizar el Núcleo: la PC y el NAS van juntos
 
@@ -113,6 +151,20 @@ En Cloudflare Zero Trust → Networks → Tunnels → tu túnel → *Public host
 `<host nuevo>` → servicio `HTTP` → `http://<IP del NAS>:8781` (o `http://127.0.0.1:8781` si ese cloudflared usa red del host).
 Muse exige HTTPS en 443 y URL fija sin redirecciones: Cloudflare lo da por defecto; no actives redirecciones en ese hostname.
 No toca los hostnames que ya tienes.
+
+**La interfaz del MCP (`VTSHOW_MCP_BIND` en `despliegue/.env`) tiene que coincidir con cómo llega tu cloudflared:**
+
+- Si el cloudflared usa **la red del host** (corre en el propio NAS, fuera de Docker o con `--network host`): deja
+  `VTSHOW_MCP_BIND=127.0.0.1` (el valor por defecto) y apunta el hostname a `http://127.0.0.1:8781`. El MCP no se
+  publica en ninguna otra interfaz.
+- Si el cloudflared llega **por la IP del NAS** (p. ej. corre en otro contenedor o en otra máquina): pon
+  `VTSHOW_MCP_BIND=<IP del NAS>` y apunta el hostname a `http://<IP del NAS>:8781`. Sin esto, el MCP solo escucha
+  en 127.0.0.1 y el túnel no lo alcanza. Esa IP tiene que ser **fija o estar reservada en el DHCP**: si la IP del
+  NAS cambia, el contenedor `mcp` no arranca porque no puede hacer bind a la dirección anterior.
+
+Con cualquiera de las dos, **el MCP siempre exige token**: sin token responde 401 (es la prueba del paso 7). Publicarlo
+en la IP del NAS no lo deja abierto a la LAN sin más: quien llegue sin el token recibe 401 igual. Aun así, no uses
+`0.0.0.0`: publica solo la interfaz que tu cloudflared necesita.
 
 Alternativa (túnel propio): pon `CLOUDFLARE_TUNNEL_TOKEN` en `.env` y agrega `--profile tunel` al `up`; ahí el servicio es `http://mcp:8771`.
 

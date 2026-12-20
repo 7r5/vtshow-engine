@@ -81,13 +81,19 @@ def test_la_cache_nota_que_se_deje_de_revisar_lo_que_lee(tmp_path):
             lambda: test_voz.verificar_la_cache_no_sirve_audios_danados(tmp_path / str(next(carpetas))))
 
 
-@pytest.mark.parametrize("como", ["a_la_mitad", "con_un_byte_de_menos", "en_silencio", "vacio"])
+@pytest.mark.parametrize("como", ["a_la_mitad", "con_la_cola_cortada", "en_silencio", "vacio"])
 def test_el_proveedor_nota_que_se_acepte_un_audio_cortado(como):
     """Sin la comprobación de duración y de silencio, un audio cortado o mudo llegaría al aire."""
     sin_comprobar = lambda mp: mp.setattr(proveedores, "comprobar", lambda audio, texto: audio)
-    if como == "con_un_byte_de_menos":      # este lo frena el formato (PCM de 16 bits), aunque no se compruebe la duración
-        pytest.skip("lo detiene Audio.desde_pcm: no depende de la comprobación")
+    if como == "vacio":      # este lo frena la decodificación del MP3, aunque no se compruebe la duración
+        pytest.skip("lo detiene Audio.desde_mp3: no depende de la comprobación")
     detecta(sin_comprobar, test_voz.verificar_un_audio_cortado_o_mudo_no_se_acepta, como)
+
+
+def test_se_nota_que_se_pida_el_formato_viejo():
+    """Con el formato viejo (`pcm_22050`) en vez del aprobado (#22), la petición ya no es la decidida."""
+    detecta(lambda mp: mp.setattr(proveedores, "FORMATO_ELEVENLABS", "pcm_22050"),
+            test_voz.verificar_se_pide_el_formato_aprobado)
 
 
 def test_la_key_nota_que_se_escape_en_el_repr():

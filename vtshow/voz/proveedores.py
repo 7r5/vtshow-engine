@@ -22,10 +22,13 @@ import numpy as np
 
 from ..errores import Rechazado, VozNoDisponible
 from ..reloj import Reloj, RelojReal
-from .audio import FRECUENCIA, Audio, AudioInvalido
+from .audio import FRECUENCIA, Audio, AudioInvalido, hay_ffmpeg
 
 URL_ELEVENLABS = "https://api.elevenlabs.io"
-FORMATO_ELEVENLABS = "pcm_22050"
+# El formato aprobado por el manager (#22, comparación ciega del 2026-12-19): MP3 de 44.1 kHz a
+# 128 kbps. Pesa ~3× menos que el PCM, cuesta lo mismo por carácter y no corta los agudos en
+# ~11 kHz como el viejo `pcm_22050`. Llega como MP3 y se decodifica a PCM al entrar (`Audio.desde_mp3`).
+FORMATO_ELEVENLABS = "mp3_44100_128"
 MODELOS_ELEVENLABS = {"flash": "eleven_flash_v2_5", "turbo": "eleven_turbo_v2_5",
                       "multilingual": "eleven_multilingual_v2"}
 # `language_code` solo lo aceptan estos modelos (multilingual_v2 lo rechaza).
@@ -90,6 +93,11 @@ class ElevenLabs:
         return f"ElevenLabs(modelo={self.modelo_id!r})"
 
     def sintetizar(self, texto: str) -> Audio:
+        if not hay_ffmpeg():
+            # Sin ffmpeg el MP3 no se puede decodificar: fallar ANTES de pedir (y pagar) nada,
+            # sin reintentos y sin disfrazarlo de «proveedor caído».
+            raise VozNoDisponible("voz_sin_ffmpeg",
+                                  "falta ffmpeg para decodificar el MP3 de ElevenLabs: instálalo y vuelve a intentarlo")
         cuerpo = {"text": texto, "model_id": self.modelo_id}
         if self.modelo_id in _CON_IDIOMA:
             cuerpo["language_code"] = self.idioma
@@ -106,7 +114,7 @@ class ElevenLabs:
             else:
                 if r.status_code == 200:
                     try:
-                        return comprobar(Audio.desde_pcm(r.content, FRECUENCIA), texto)
+                        return comprobar(Audio.desde_mp3(r.content), texto)
                     except (AudioInvalido, VozNoDisponible) as e:
                         ultimo = getattr(e, "codigo", "audio_invalido")
                 elif r.status_code in (401, 403):
