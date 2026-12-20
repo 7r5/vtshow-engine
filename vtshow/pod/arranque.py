@@ -253,7 +253,7 @@ class Pod:
                                      "vivo": s.vivo(), "reinicios": s.reinicios} for s in self.servicios},
             "ffmpeg": progreso, "ffmpeg_actualizado_epoch": progreso_epoch, "advertencias_ffmpeg": advertencias,
             "ultimas_advertencias_ffmpeg": list(self.estado.ultimas_advertencias),
-            "destino": _sin_clave(self.cfg.destino),
+            "destino": _sin_clave(self.cfg.destino_efectivo),
         }
         ruta = self.cfg.ruta_estado
         ruta.parent.mkdir(parents=True, exist_ok=True)
@@ -353,7 +353,7 @@ class Pod:
             raise
         self.fase = "transmitiendo"
         self.escribir_estado()
-        _registrar(f"transmitiendo {self.cfg.tam}@{self.cfg.fps} a {_sin_clave(self.cfg.destino)}")
+        _registrar(f"transmitiendo {self.cfg.tam}@{self.cfg.fps} a {_sin_clave(self.cfg.destino_efectivo)}")
         codigo = SALIDA_OK
         while not self._parar.is_set():
             causa = self._caida()
@@ -441,7 +441,7 @@ def escribir_perfil_chromium(c: Config) -> None:
 
 def esperar_destino(c: Config, dormir: Callable[[float], None] = time.sleep, ahora: Callable[[], float] = time.monotonic) -> None:
     """Que el destino RTMP ya acepte conexiones: con `docker compose up`, MediaMTX y el pod arrancan a la vez."""
-    partes = urlsplit(c.destino)
+    partes = urlsplit(c.destino_efectivo)
     puerto = partes.port or 1935
     limite = ahora() + c.espera_arranque_s
     while True:
@@ -451,7 +451,7 @@ def esperar_destino(c: Config, dormir: Callable[[float], None] = time.sleep, aho
         except OSError as e:
             ultimo = e
         if ahora() >= limite:
-            raise ErrorArranque(f"el destino {_sin_clave(c.destino)} (puerto {puerto}) no aceptó conexiones en {c.espera_arranque_s:g} s: {ultimo}")
+            raise ErrorArranque(f"el destino {_sin_clave(c.destino_efectivo)} (puerto {puerto}) no aceptó conexiones en {c.espera_arranque_s:g} s: {ultimo}")
         dormir(0.5)
 
 
@@ -492,6 +492,23 @@ def revisar_token_conductor(c: Config) -> None:
         raise ErrorArranque(f"conductor: el archivo de su token está vacío: {ruta}")
 
 
+def argv_rele_twitch(c: Config) -> list[str]:
+    """El comando del relé de Twitch (issue #96). Lleva las RUTAS de los secretos (la clave y el
+    token), nunca su contenido: ni en `ps`, ni en el estado en disco, ni en los registros."""
+    return [sys.executable, "-m", "vtshow.pod.twitch",
+            "--puerto", str(c.twitch_rele_puerto), "--destino", c.twitch_destino,
+            "--clave-archivo", c.twitch_clave_archivo, "--api", c.api_url,
+            "--personaje", c.personaje_twitch, "--token-archivo", c.token_twitch]
+
+
+def rele_escuchando(c: Config) -> bool:
+    try:
+        socket.create_connection(("127.0.0.1", c.twitch_rele_puerto), timeout=2).close()
+        return True
+    except OSError:
+        return False
+
+
 def construir_servicios(c: Config, estado: EstadoPod) -> list[Servicio]:
     ejec = Path(c.ejecucion)
     logs = ejec / "logs"
@@ -516,6 +533,12 @@ def construir_servicios(c: Config, estado: EstadoPod) -> list[Servicio]:
                  al_stdout=estado.linea_progreso, al_stderr=lambda l: (estado.linea_advertencia(l), _registrar(f"ffmpeg: {l.rstrip()}")),
                  cierre_normal=(0, 255), antes=lambda: esperar_destino(c)),         # FFmpeg sale con 255 al recibir SIGINT: es su cierre normal
     ]
+    if c.twitch:
+        # Antes de FFmpeg: el relé tiene que estar escuchando (y con la autorización comprobada:
+        # su proceso no arranca sin ella) para que FFmpeg le transmita a él, nunca a Twitch directo.
+        servicios.insert(len(servicios) - 1,
+                         Servicio("rele-twitch", argv_rele_twitch(c), listo=lambda: rele_escuchando(c),
+                                  espera_s=espera, log=logs / "rele-twitch.log"))
     if c.conductor:
         # El último: necesita el show ya sirviendo (escenas :8773 y avatar :8772, dentro de la pieza «escena»)
         # y la pantalla ya transmitiendo. Sin `listo`: no sirve ningún puerto; estar vivo es estar conduciendo

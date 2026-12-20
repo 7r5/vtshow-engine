@@ -861,3 +861,57 @@ def test_se_nota_que_el_informe_diga_que_el_escalon_es_de_paginas_enormes_cuando
         return r
     detecta_en_carpetas(lambda mp: mp.setattr(informe, "_thp", siempre),
                         inf.verificar_un_escalon_que_no_es_de_paginas_enormes_se_dice_tambien, tmp_path)
+
+
+# ── la salida a Twitch (issue #96): el relé y su clave ──────────────
+
+import test_pod_twitch as tw
+from vtshow.pod import twitch as twitch_mod
+
+
+def _retencion_a_ciegas(mp):
+    """La falla de #89: retener siempre len(marcador)-1 bytes, sin mirar si pueden ser su principio."""
+    def alimentar_roto(self, datos):
+        if self.hecho:
+            return datos
+        buf = self._retenido + datos
+        pos = buf.find(self.buscar)
+        if pos >= 0:
+            self.hecho = True
+            self._retenido = b""
+            return buf[:pos] + self.reemplazar + buf[pos + len(self.buscar):]
+        self._retenido = buf[-(len(self.buscar) - 1):]
+        return buf[:len(buf) - (len(self.buscar) - 1)]
+    mp.setattr(twitch_mod.ReemplazoEnFlujo, "alimentar", alimentar_roto)
+    mp.setattr(twitch_mod.ReemplazoEnFlujo, "soltar", lambda self: b"")   # y sin soltarlo nunca al esperar
+
+
+def test_se_nota_la_retencion_a_ciegas_del_rele():
+    detecta(_retencion_a_ciegas, tw.verificar_handshake)
+
+
+def _timeout_heredado(mp):
+    """La otra falla de #89: el socket remoto se queda con el timeout de la conexión (15 s)."""
+    abrir = twitch_mod.ReleTwitch._abrir_remoto
+    def abrir_roto(self):
+        s = abrir(self)
+        s.settimeout(15)
+        return s
+    mp.setattr(twitch_mod.ReleTwitch, "_abrir_remoto", abrir_roto)
+
+
+def test_se_nota_el_timeout_heredado_del_rele():
+    detecta(_timeout_heredado, tw.verificar_sin_timeout_heredado)
+
+
+def _sin_revisar_autorizacion(mp):
+    """El relé deja salir sin preguntar al Núcleo: cualquier conexión de FFmpeg llega al ingest."""
+    original = twitch_mod.ReleTwitch.__init__
+    def init_roto(self, *args, **kwargs):
+        kwargs["autorizacion"] = lambda: True
+        original(self, *args, **kwargs)
+    mp.setattr(twitch_mod.ReleTwitch, "__init__", init_roto)
+
+
+def test_se_nota_si_el_rele_no_revisa_la_autorizacion():
+    detecta(_sin_revisar_autorizacion, tw.verificar_sin_autorizacion_no_sale)

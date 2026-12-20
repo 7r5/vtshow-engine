@@ -299,6 +299,14 @@ def crear_app(nucleo: Nucleo, tokens: Tokens, *, programar_cada_s: float | None 
         """Quién es este token: cliente, alcances y personajes. El servidor MCP lo usa para no adivinar."""
         return {"cliente": cred.cliente, "alcances": sorted(cred.alcances), "personajes": sorted(cred.personajes)}
 
+    @app.get(P + "/autonomia")
+    def autonomia(p: NucleoPersonaje = Depends(personaje_con("observar"))):
+        """¿Hay autorización de autonomía vigente para ESTE personaje ahora mismo? Es la consulta del
+        relé de Twitch del pod (issue #96): sin un «vigente» de aquí no sale, y si deja de serlo a
+        media transmisión, corta. Solo dice sí/no y hasta cuándo: nada más sale de la tabla."""
+        a = nucleo.anfitrion.autorizacion_actual(p.slug)
+        return {"vigente": a is not None, "hasta": a["hasta"] if a else None}
+
     # Conductor ────────────────────────────────────────────────────
     @app.post(P + "/fila/tomar")
     def tomar(cuerpo: Tomar, p: NucleoPersonaje = Depends(fila_)):
