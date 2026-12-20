@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Callable
 
 from ..errores import ErrorVtshow, InvarianteRota, NoAutenticado, NoEncontrado, SinPermiso
+from . import bpm as bpm_mod
 from . import entrega, envolvente, fuente, genero, letra, letra_internet
 from .cliente import ClienteCocina, ErrorRed
 from .pc import Candado, ConfigPC, Diario, DiarioDanado, Proceso, Pulso, cocinas_vivas, lanzar, leer_cola, ultimo_json
@@ -336,7 +337,10 @@ class Adaptador:
 
         bpm = res.get("bpm")
         if isinstance(bpm, (int, float)) and not isinstance(bpm, bool) and BPM_MIN <= bpm <= BPM_MAX:
-            datos["bpm"] = float(bpm)
+            ev = bpm_mod.evaluar(float(bpm), datos.get("boca"))
+            datos["bpm"] = ev.bpm
+            if ev.aviso:
+                avisos.append(ev.aviso)
         else:
             avisos.append("sin BPM utilizable" + (f" (la cocina midió {bpm!r})" if bpm is not None else "")
                           + ": no habrá balanceo")
