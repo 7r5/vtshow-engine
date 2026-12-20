@@ -356,24 +356,43 @@ def _api_con_paginas(cred, ruta, paginas):
 def verificar_los_mensajes_propios_se_descartan(p, tmp_path):
     """Lo que el adaptador insertó vuelve por `list` como del canal dueño: no se entrega.
 
-    Un mensaje del dueño con un texto que NO se envió sí pasa: no es el eco.
+    El descarte es por `mensaje_id`, con el registro EN DISCO: aquí el
+    adaptador que lee es OTRO (un «reinicio») sobre el mismo archivo, y el
+    id propio sigue descartándose. Un mensaje del dueño con otro id sí
+    pasa, aunque repita el texto de uno enviado: no es el eco.
     """
+    from vtshow.ingesta.youtube import RegistroPropios
     cred, ruta = credenciales(tmp_path)                    # canal_id = "UC-mentira"
+    ruta_propios = tmp_path / "propios-yt.json"
+    RegistroPropios(ruta_propios).registrar("yt-propio")   # el id que regresó `insertar`
     paginas = {"": {"nextPageToken": "p2", "pollingIntervalMillis": 1000,
                     "items": [mensaje("yt-propio", "¡Ya estamos en vivo!", canal="UC-mentira",
                                       nombre="Pixela"),
-                              mensaje("yt-manual", "esto lo escribí a mano", canal="UC-mentira",
+                              mensaje("yt-manual", "¡Ya estamos en vivo!", canal="UC-mentira",
                                       nombre="Pixela"),
                               mensaje("yt-ana", "hola", canal="UC-ana")]},
                "p2": {"pollingIntervalMillis": 1000, "items": []}}
     ad = AdaptadorYouTube(ClienteLocal(p), _api_con_paginas(cred, ruta, paginas), CHAT,
+                          propios=RegistroPropios(ruta_propios),    # «reinicio»: se relee de disco
                           dormir=lambda s: None)
-    ad._propios.append("¡Ya estamos en vivo!")             # como queda tras un insert del adaptador
     assert ad.paso_entrada() == 2
     textos = [f["texto"] for f in p.db.todos("SELECT texto FROM interacciones ORDER BY id")]
-    assert "¡Ya estamos en vivo!" not in textos            # el eco propio no se entregó…
-    assert "esto lo escribí a mano" in textos              # …pero el mensaje manual del dueño sí
-    assert "hola" in textos
+    assert textos.count("¡Ya estamos en vivo!") == 1       # solo el manual (otro id)…
+    assert "hola" in textos                                # …y el de Ana; el eco propio, no
+
+
+def test_la_salida_guarda_en_disco_el_id_que_regresa_insertar(p, reloj, tmp_path):
+    """Al publicar, el `id` de la respuesta de `insert` queda en el registro en disco de propios."""
+    from vtshow.ingesta.youtube import RegistroPropios
+    _encolar(p, reloj)
+    ruta_propios = tmp_path / "propios-yt.json"
+    cred, ruta = credenciales(tmp_path)
+    falso = YouTubeFalso()                                 # su insert regresa {"id": "saliente-1"}
+    ad = AdaptadorYouTube(ClienteLocal(p), falso.api(cred, ruta), CHAT,
+                          enviados=RegistroEnviados(tmp_path / "enviados-yt.json"),
+                          propios=RegistroPropios(ruta_propios), dormir=lambda s: None)
+    assert ad.paso_salida() is True
+    assert "saliente-1" in RegistroPropios(ruta_propios)   # releído de disco: sobrevive al proceso
 
 
 def test_los_mensajes_propios_no_se_contestan_a_si_mismos(p, tmp_path):
@@ -412,10 +431,87 @@ def test_al_terminar_el_chat_se_borra_el_id_y_se_rebusca_despacio(p, tmp_path):
 def test_sin_transmision_al_arrancar_no_se_sale_se_rebusca(p, tmp_path):
     cred, ruta = credenciales(tmp_path)
     falso = YouTubeFalso()
-    ad = AdaptadorYouTube(ClienteLocal(p), falso.api(cred, ruta), None, dormir=lambda s: None)
+    ad = AdaptadorYouTube(ClienteLocal(p), falso.api(cred, ruta), None, dormir=lambda s: None,
+                          espera_sin_chat_s=0)             # la espera sin chat no frena esta prueba
     assert ad.paso_salida() is False                       # sin chat no se toma nada de la bandeja
     assert ad.paso_entrada() == 0
     assert ad.live_chat_id == CHAT                         # apareció la transmisión: se engancha solo
+
+
+# ── sin chat: la salida duerme, no gira ───────────────────────────
+
+def verificar_sin_chat_el_bucle_de_salida_duerme(p, tmp_path):
+    """Sin chat, `bucle_salida` duerme entre vueltas en vez de girar sin dormir.
+
+    Se cuentan las vueltas en un rato fijo: con la espera dormida caben
+    poquísimas (antes, sin dormir, eran miles por segundo y ~0.8 s de CPU
+    por segundo). Y nunca se llama a `chat_tomar`: sin chat no se toma nada.
+    """
+    import threading
+    import time as tiempo
+    cred, ruta = credenciales(tmp_path)
+    falso = YouTubeFalso()
+    tomadas = []
+    cliente = ClienteLocal(p)
+    tomar_real = cliente.chat_tomar
+    cliente.chat_tomar = lambda *a, **k: (tomadas.append(1), tomar_real(*a, **k))[1]
+    ad = AdaptadorYouTube(cliente, falso.api(cred, ruta), None, dormir=lambda s: None,
+                          espera_sin_chat_s=0.2)
+    vueltas = []
+    hilo = threading.Thread(target=lambda: vueltas.append(ad.bucle_salida()), daemon=True)
+    hilo.start()
+    tiempo.sleep(0.55)
+    ad.parar.set()
+    hilo.join(timeout=5)
+    assert not hilo.is_alive()                             # al pedirle parar, el bucle termina
+    assert 1 <= vueltas[0] <= 6, f"el bucle dio {vueltas[0]} vueltas en 0.55 s: gira sin dormir"
+    assert tomadas == []                                   # sin chat nunca se llamó a chat_tomar
+
+
+def test_sin_chat_el_bucle_de_salida_no_gira_cuenta_las_vueltas(p, tmp_path):
+    verificar_sin_chat_el_bucle_de_salida_duerme(p, tmp_path)
+
+
+# ── offlineAt en la respuesta 200 ─────────────────────────────────
+
+def verificar_offline_at_termina_el_chat(p, tmp_path):
+    """`offlineAt` viene en la respuesta 200 de `list`: la página no se entrega y el chat se da por terminado."""
+    cred, ruta = credenciales(tmp_path)
+    paginas = {"": {"offlineAt": "2026-12-20T15:00:00Z", "pollingIntervalMillis": 1000,
+                    "items": [mensaje("yt-tarde", "esto ya fue")]}}
+    ad = AdaptadorYouTube(ClienteLocal(p), _api_con_paginas(cred, ruta, paginas), CHAT,
+                          dormir=lambda s: None)
+    assert ad.paso_entrada() == 0
+    assert ad.live_chat_id is None                         # el id muerto se borró, como con liveChatEnded
+    assert p.db.todos("SELECT texto FROM interacciones") == []
+
+
+def test_offline_at_en_la_pagina_termina_el_chat_y_no_entrega(p, tmp_path):
+    verificar_offline_at_termina_el_chat(p, tmp_path)
+
+
+# ── ignorar en YouTube: por channelId y por nombre (solo ignorar) ──
+
+def test_ignorar_usuarios_filtra_en_youtube_por_nombre_y_por_id(p):
+    """En YouTube `usuario` es el channelId: la lista por nombre filtra por `nombre`, y por id también.
+
+    `nightbot` está en `limites.yaml` de pixela. Ignorar por nombre no da
+    privilegios: es solo descarte. Y un canal cuyo channelId esté en la
+    lista se ignora aunque se llame de otra manera.
+    """
+    from vtshow.nucleo.eventos import Evento, procesar
+    r = procesar(p, Evento("youtube", "chat", "yt-nb-1", "UC-canal-nightbot", "UC-canal-nightbot",
+                           nombre="Nightbot", texto="soy un bot"))
+    assert r == {"resultado": "ignorado"}
+    p.paquete.limites.ignorar_usuarios = ["UC-canal-spam"]
+    r = procesar(p, Evento("youtube", "chat", "yt-spam-1", "UC-canal-spam", "UC-canal-spam",
+                           nombre="Nombre Inocente", texto="spam"))
+    assert r == {"resultado": "ignorado"}
+    r = procesar(p, Evento("youtube", "chat", "yt-ana-1", "UC-ana", "UC-ana",
+                           nombre="Ana", texto="hola"))
+    assert r["resultado"] == "registrado"                  # Ana no se ignora por ninguna vía
+    textos = [f["texto"] for f in p.db.todos("SELECT texto FROM interacciones ORDER BY id")]
+    assert textos == ["hola"]
 
 
 # ── cuota: espaciar desde el 80 %, cobrar fallos y resolver ──────

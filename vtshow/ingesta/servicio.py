@@ -27,7 +27,7 @@ from . import secretos, secretos_youtube
 from .base import RegistroEnviados
 from .cliente import ClienteHttp
 from .twitch import AdaptadorTwitch, Helix
-from .youtube import AdaptadorYouTube, ApiYouTube, ErrorChatTerminado, PresupuestoCuota
+from .youtube import AdaptadorYouTube, ApiYouTube, ErrorChatTerminado, PresupuestoCuota, RegistroPropios
 
 log = logging.getLogger("vtshow.ingesta")
 
@@ -177,6 +177,7 @@ def servir_youtube(*, datos: Path, api: str, slug: str, token_archivo: str | Non
     adaptador = AdaptadorYouTube(
         cliente, api_yt, live_chat_id or None,
         enviados=RegistroEnviados(datos / "ingesta-youtube-enviados.json"),
+        propios=RegistroPropios(datos / "ingesta-youtube-propios.json"),
         presupuesto=presupuesto)
     if avisos_pendientes:
         adaptador._avisar(avisos_pendientes)

@@ -106,6 +106,18 @@ def test_sin_espaciado_la_cuota_se_acaba_a_media_tarde(tmp_path):
             t.verificar_el_espaciado_desde_el_80, tmp_path)
 
 
+def test_sin_espera_sin_chat_el_bucle_de_salida_gira_y_quema_cpu(p, tmp_path):
+    """Mutación: `_esperar_chat` no duerme → el bucle de salida da miles de vueltas en 0.55 s."""
+    detecta(lambda mp: mp.setattr(youtube.AdaptadorYouTube, "_esperar_chat", lambda self: None),
+            t.verificar_sin_chat_el_bucle_de_salida_duerme, p, tmp_path)
+
+
+def test_si_offline_at_no_terminara_el_chat_el_id_muerto_se_quedaria(p, tmp_path):
+    """Mutación: `_chat_terminado` no hace nada → tras `offlineAt` el id muerto sigue puesto."""
+    detecta(lambda mp: mp.setattr(youtube.AdaptadorYouTube, "_chat_terminado", lambda self: None),
+            t.verificar_offline_at_termina_el_chat, p, tmp_path)
+
+
 def test_sin_resolver_al_rodar_la_alarma_de_cuota_queda_abierta(p, tmp_path):
     """Mutación: nadie resuelve al cambiar el día → la alarma crítica del día anterior nunca se cierra."""
     from vtshow.ingesta.cliente import ClienteLocal
