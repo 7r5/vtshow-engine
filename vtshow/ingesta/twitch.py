@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import logging
+import random
 import threading
 import time
 from collections import OrderedDict, deque
@@ -67,6 +68,19 @@ VISTOS_MAX = 5000
 # El silencio máximo de una conexión es el keepalive que anuncia la sesión más este margen:
 # con un timeout fijo de 60 s, un socket muerto tardaba hasta un minuto en notarse.
 MARGEN_KEEPALIVE_S = 10.0
+# La reconexión de la entrada espera con retroceso exponencial y jitter
+# (#35): tras una caída general, miles de clientes no deben reconectar a la
+# vez, y un servidor que acepta y cierra no debe recibir una conexión por
+# microsegundo. La espera se reinicia tras un welcome con suscripción buena.
+ESPERA_RECONEXION_MAX_S = 60.0
+
+
+def espera_con_jitter(espera: float, aleatorio: float) -> float:
+    """La espera de reconexión con jitter: entre la mitad y la espera entera.
+
+    `aleatorio` es un número en [0, 1) ya sorteado (inyectable en pruebas).
+    """
+    return espera / 2 + aleatorio * espera / 2
 
 
 # ── conversión de notificaciones ──────────────────────────────────
@@ -124,7 +138,7 @@ class Helix:
         self.base_url, self.url_token = base_url.rstrip("/"), url_token
         self._candado_refresco = threading.Lock()
 
-    def _pedir(self, metodo: str, ruta: str, **kw) -> httpx.Response:
+    def _pedir(self, metodo: str, ruta: str, *, aviso_429: str = "el mensaje no se mandó", **kw) -> httpx.Response:
         for intento in (1, 2):
             cred_usada = self.cred
             try:
@@ -142,7 +156,7 @@ class Helix:
                                                        url_token=self.url_token)
                 continue
             if r.status_code == 429:
-                raise ErrorTwitch("Twitch frenó el ritmo (HTTP 429); el mensaje no se mandó")
+                raise ErrorTwitch(f"Twitch frenó el ritmo (HTTP 429); {aviso_429}")
             if r.status_code >= 400:
                 raise ErrorTwitch(secretos.ocultar(
                     f"Twitch respondió HTTP {r.status_code} en {ruta}", self.cred))
@@ -150,11 +164,28 @@ class Helix:
         raise ErrorTwitch("Twitch rechazó el token dos veces seguidas (HTTP 401)")
 
     def suscribir_chat(self, session_id: str) -> dict:
-        r = self._pedir("POST", "/eventsub/subscriptions", json={
+        r = self._pedir("POST", "/eventsub/subscriptions", aviso_429="la suscripción no se creó", json={
             "type": TIPO_CHAT, "version": "1",
             "condition": {"broadcaster_user_id": self.cred.broadcaster_id, "user_id": self.cred.bot_id},
             "transport": {"method": "websocket", "session_id": session_id}})
         return r.json()
+
+    def espectadores(self) -> int | None:
+        """Espectadores del stream del canal ahora mismo (Helix `GET /streams`).
+
+        Sin stream en vivo regresa None: no hay audiencia que reportar y el
+        servicio simplemente no manda nada ese minuto.
+        """
+        r = self._pedir("GET", "/streams", aviso_429="la lectura de la audiencia no se completó",
+                        params={"user_id": self.cred.broadcaster_id})
+        try:
+            datos = r.json().get("data") or []
+        except ValueError:
+            datos = []
+        if not datos:
+            return None
+        conteo = datos[0].get("viewer_count")
+        return int(conteo) if conteo is not None else None
 
     def mandar_chat(self, texto: str) -> dict:
         r = self._pedir("POST", "/chat/messages", json={
@@ -228,6 +259,10 @@ class SesionEventSub:
         self.session_id: str | None = None
         self.keepalive_s: int | None = None
         self._suscrito = False
+        # ¿La suscripción de chat está viva de verdad? Solo es True tras un
+        # welcome cuya suscripción salió bien (o una migración que la traía
+        # viva); el adaptador lo usa para decidir qué cuenta como actividad.
+        self.suscripcion_activa = False
         self.url_reconexion: str | None = None
 
     def al_conectar(self, desde_reconexion: bool) -> None:
@@ -235,10 +270,11 @@ class SesionEventSub:
         la suscripción anterior no migra y el welcome tiene que volver a suscribir."""
         if not desde_reconexion:
             self._suscrito = False
+            self.suscripcion_activa = False
         self.url_reconexion = None
 
     def procesar(self, crudo: str) -> str:
-        """Procesa un mensaje del WebSocket. Regresa qué pasó: welcome, keepalive, evento, reconectar, otro."""
+        """Procesa un mensaje del WebSocket. Regresa qué pasó: welcome, keepalive, evento, reconectar, revocacion, otro."""
         try:
             mensaje = json.loads(crudo)
         except ValueError:
@@ -255,6 +291,7 @@ class SesionEventSub:
                     raise ErrorTwitch("la sesión de EventSub llegó sin id; no puedo suscribir el chat")
                 self.helix.suscribir_chat(self.session_id)
                 self._suscrito = True
+                self.suscripcion_activa = True
             return "welcome"
         if tipo == "session_keepalive":
             return "keepalive"
@@ -264,7 +301,9 @@ class SesionEventSub:
         if tipo == "revocation":
             sub = payload.get("subscription") or {}
             log.error("EventSub revocó la suscripción %s (%s)", sub.get("type"), sub.get("status"))
-            return "otro"
+            self._suscrito = False
+            self.suscripcion_activa = False
+            return "revocacion"
         if tipo == "notification":
             evento = evento_desde_notificacion(payload)
             if evento is None:
@@ -291,7 +330,10 @@ class AdaptadorTwitch:
                  ritmo: LimitadorRitmo | None = None, vistos: RegistroVistos | None = None,
                  enviados: RegistroEnviados | None = None, espera_salida_ms: int = 20_000,
                  entrega_intentos: int = 4, entrega_espera_s: float = 0.5,
-                 dormir: Callable[[float], None] = time.sleep):
+                 dormir: Callable[[float], None] = time.sleep,
+                 ahora: Callable[[], float] = time.monotonic,
+                 espera_reconexion_s: float = 1.0,
+                 aleatorio: Callable[[], float] = random.random):
         self.cliente, self.helix, self.dueno = cliente, helix, dueno
         self.transporte = transporte or TransporteWebsockets()
         self.url_eventsub = url_eventsub
@@ -302,6 +344,48 @@ class AdaptadorTwitch:
         self.entrega_intentos, self.entrega_espera_s, self.dormir = entrega_intentos, entrega_espera_s, dormir
         self.sesion = SesionEventSub(helix, self._entregar, self.vistos)
         self.parar = threading.Event()
+        self.ahora = ahora
+        self.ultima_actividad: float | None = None
+        self.espera_reconexion_s = espera_reconexion_s
+        self._espera_reconexion = espera_reconexion_s
+        self.aleatorio = aleatorio
+
+    def _actividad(self) -> None:
+        """Marca trabajo real de la entrada: un welcome cuya suscripción salió
+        bien, un keepalive o una notificación.
+
+        Conectar NO es actividad (#35): un socket que conecta pero cuya
+        suscripción siempre falla (403 por scope, 429, 5xx) no está trayendo
+        chat, y si contara como actividad el servicio daría vueltas en su
+        backoff refrescándola en cada intento y el latido nunca pararía con
+        la ingesta muerta. El latido del servicio va atado a esto: si la
+        actividad se enfría, el latido se detiene y el Núcleo alarma en
+        menos de 2 min, en vez de un latido de hilo que late igual.
+        """
+        self.ultima_actividad = self.ahora()
+
+    def borrar_actividad(self) -> None:
+        """La suscripción se revocó: el chat está muerto aunque el socket siga
+        abierto y lleguen keepalives; la actividad se borra para que el
+        latido se detenga y la alarma salga."""
+        self.ultima_actividad = None
+
+    def _esperar_reconexion(self) -> bool:
+        """La espera con jitter antes de reconectar; True si se pidió parar.
+
+        Vale para TODAS las reconexiones del bucle (socket cerrado, silencio
+        de keepalive, reconexión pedida por Twitch): sin ella, un servidor
+        que acepta y cierra recibía conexiones sin pausa alguna. La espera
+        se dobla hasta el tope y se reinicia tras un welcome cuya
+        suscripción salió bien.
+        """
+        espera = espera_con_jitter(self._espera_reconexion, self.aleatorio())
+        self._espera_reconexion = min(self._espera_reconexion * 2, ESPERA_RECONEXION_MAX_S)
+        return self.parar.wait(espera)
+
+    def actividad_reciente(self, maximo_s: float) -> bool:
+        return (self.ultima_actividad is not None
+                and self.ahora() - self.ultima_actividad <= maximo_s)
 
     # entrada ──────────────────────────────────────────────────────
 
@@ -336,8 +420,13 @@ class AdaptadorTwitch:
         procesados, url, es_reconexion = 0, self.url_eventsub, False
         conexion: ConexionWS | None = None
         vieja: ConexionWS | None = None   # la anterior en una reconexión pedida: vive hasta el welcome nuevo
+        primera = True
         try:
             while not self.parar.is_set():
+                if primera:
+                    primera = False
+                elif self._esperar_reconexion():
+                    break                   # se pidió parar durante la espera
                 nueva = self.transporte.conectar(url)
                 self.sesion.al_conectar(es_reconexion)
                 if es_reconexion:
@@ -359,11 +448,24 @@ class AdaptadorTwitch:
                     resultado = self.sesion.procesar(crudo)
                     procesados += 1
                     if resultado == "welcome":
+                        # Solo un welcome con la suscripción viva es actividad:
+                        # si suscribir falló, procesar ya lanzó y no llegamos aquí.
+                        if self.sesion.suscripcion_activa:
+                            self._actividad()
+                            self._espera_reconexion = self.espera_reconexion_s
                         if self.sesion.keepalive_s is not None:
                             conexion.espera_s = self.sesion.keepalive_s + MARGEN_KEEPALIVE_S
                         if vieja is not None:
                             vieja.cerrar()
                             vieja = None
+                    elif resultado in ("keepalive", "evento"):
+                        # Solo con la suscripción viva: tras una revocación el
+                        # socket sigue abierto y los keepalives llegan igual,
+                        # pero el chat está muerto y no deben fingir actividad.
+                        if self.sesion.suscripcion_activa:
+                            self._actividad()
+                    elif resultado == "revocacion":
+                        self.borrar_actividad()
                     if resultado == "reconectar":
                         url = self.sesion.url_reconexion or self.url_eventsub
                         es_reconexion = self.sesion.url_reconexion is not None

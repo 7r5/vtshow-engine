@@ -428,6 +428,26 @@ def test_un_solo_turno_activo(a):
         a.execute("UPDATE turnos SET estado = 'preflight' WHERE id = ?", (t2,))
 
 
+def test_turno_modo_inicio_invalido_rechazado(a):
+    """El CHECK nuevo de la migración anfitrión 0004 (#27): solo los dos modos."""
+    rechaza(a, "INSERT INTO turnos (personaje_slug, inicio, fin, creado_en, modo_inicio) "
+               "VALUES ('pixela', ?, ?, ?, 'cuando_sea')", (T0, T0 + HORA, T0))
+    a.execute("INSERT INTO turnos (personaje_slug, inicio, fin, creado_en, modo_inicio) "
+              "VALUES ('pixela', ?, ?, ?, 'al_aire_en_espera')", (T0, T0 + HORA, T0))
+    a.execute("INSERT INTO turnos (personaje_slug, inicio, fin, creado_en, modo_inicio) "
+              "VALUES ('nube', ?, ?, ?, 'abrir_tarde')", (T0 + 3 * HORA, T0 + 4 * HORA, T0))
+    a.execute("INSERT INTO turnos (personaje_slug, inicio, fin, creado_en, modo_inicio) "
+              "VALUES ('nube', ?, ?, ?, NULL)", (T0 + 6 * HORA, T0 + 7 * HORA, T0))
+
+
+def test_sesion_modo_inicio_invalido_rechazado(p):
+    """El CHECK nuevo de la migración personaje 0010 (#27): solo los dos modos."""
+    rechaza(p, "INSERT INTO sesiones (estado, inicio_programado, fin_programado, creada_en, modo_inicio) "
+               "VALUES ('terminada', ?, ?, ?, 'cuando_sea')", (T0, T0 + HORA, T0))
+    p.execute("INSERT INTO sesiones (estado, inicio_programado, fin_programado, creada_en, modo_inicio) "
+              "VALUES ('terminada', ?, ?, ?, 'abrir_tarde')", (T0, T0 + HORA, T0))
+
+
 def test_slug_de_personaje_valido(a):
     rechaza(a, "INSERT INTO personajes (slug, ruta_datos, zona_horaria, creado_en) "
                "VALUES ('Pixela Dos', 'x/', 'America/Mexico_City', ?)", (T0,))
