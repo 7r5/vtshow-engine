@@ -36,6 +36,15 @@ def _version_ejs(texto: str) -> str | None:
     return m.group(1) if m else None
 
 
+def _runtime_usable(entrada: str) -> bool:
+    """Una entrada de «JS runtimes» solo vale si es un runtime de verdad y está habilitado y soportado:
+    «none…» (empieza con «none», p. ej. «none (disabled)» con `--no-js-runtimes`) no es ningún runtime, y
+    «(disabled)», «(unknown)» o «unsupported» lo dan por no usable aunque nombre un runtime real."""
+    baja = (entrada or "").strip().lower()
+    return bool(baja) and not baja.startswith("none") and "(disabled)" not in baja \
+        and "(unknown)" not in baja and "unsupported" not in baja
+
+
 def _runtimes_js(texto: str) -> list[str] | None:
     """La línea «JS runtimes» de `yt-dlp -v` («node-24.13.0», «deno-2.5.2», «none»…); None si no está."""
     for linea in (texto or "").splitlines():
@@ -100,12 +109,13 @@ class DesafiosJS:
         runtimes = _runtimes_js(texto)
         if runtimes is None:
             r.append((False, f"la salida de `{yt_dlp} -v` no trae la línea «JS runtimes»: no sé qué runtime JS ve yt-dlp"))
-        elif not runtimes or runtimes == ["none"]:
-            r.append((False, "yt-dlp no ve ningún runtime JS (su línea «JS runtimes» dice none): que Node esté en el "
+        elif not runtimes or all(x.strip().lower().startswith("none") for x in runtimes):
+            r.append((False, "yt-dlp no ve ningún runtime JS (su línea «JS runtimes» dice " +
+                             (", ".join(runtimes) if runtimes else "none") + "): que Node esté en el "
                              "PATH no basta, porque yt-dlp solo activa Deno por defecto y usa Node solo con "
                              "`--js-runtimes node` o su archivo de configuración"))
         else:
-            buenos = [x for x in runtimes if "unsupported" not in x.lower()]
+            buenos = [x for x in runtimes if _runtime_usable(x)]
             if buenos:
                 r.append((True, "yt-dlp ve runtime JS: " + ", ".join(buenos) + " (línea «JS runtimes» de su -v)"))
             else:
