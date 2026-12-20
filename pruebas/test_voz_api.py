@@ -225,6 +225,24 @@ def test_si_el_proveedor_cae_suena_el_respaldo_y_queda_la_alarma(api):
     assert sum("voz local de respaldo" in m for m in mensajes) == 1, "la alarma no se duplica"
 
 
+def test_si_el_respaldo_es_el_murmullo_la_alarma_es_la_del_murmullo_y_se_cierra_al_volver(api):
+    cliente, t, app = api
+    respaldo = VozDeTono(nombre="local", de_pruebas=True, hz=120.0)
+    respaldo.huella = "local:murmullo:1"          # el murmullo de pruebas: no se entiende lo que dice
+    app.state.voces["pixela"] = ServicioVoz(
+        VozDeTono(fallas=1), app.state.nucleo.datos / "voz" / "pixela", respaldo=respaldo)
+    r = pedir(cliente, t["conductor"])
+    assert r.status_code == 200 and r.headers["x-vtshow-de-respaldo"] == "1"
+    p = app.state.nucleo.personaje("pixela")
+    mensajes = [a["mensaje"] for a in p.salud.alarmas_abiertas()]
+    assert any("murmullo" in m for m in mensajes), mensajes
+    assert not any("voz local de respaldo" in m for m in mensajes), "la alarma del murmullo es distinta"
+    r = pedir(cliente, t["conductor"], texto="Ya volvió la voz de verdad")
+    assert r.headers["x-vtshow-de-respaldo"] == "0" and r.headers["x-vtshow-voz"] == "elevenlabs"
+    assert not any("murmullo" in a["mensaje"] for a in p.salud.alarmas_abiertas()), \
+        "la alarma del murmullo también se resuelve al volver el proveedor"
+
+
 def test_cuando_el_proveedor_vuelve_la_alarma_de_respaldo_se_cierra(api):
     cliente, t, app = api
     respaldo = VozDeTono(nombre="local", de_pruebas=True, hz=120.0)

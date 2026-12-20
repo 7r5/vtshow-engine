@@ -100,9 +100,11 @@ def registrar_voz(app: FastAPI, nucleo: Nucleo, voz_: Callable, precalentar_: Ca
                                "local de respaldo hasta que vuelva", clave="voz_en_respaldo")
         elif not dicho.desde_cache:
             # Una línea fresca del proveedor real: la caída terminó. Se resuelven las alarmas del
-            # respaldo para que la próxima caída vuelva a avisar (la clave queda libre).
-            p.salud.resolver("voz_en_respaldo")
-            p.salud.resolver("voz_respaldo_murmullo")
+            # respaldo para que la próxima caída vuelva a avisar (la clave queda libre), solo si
+            # hay alguna abierta: resolver sin alarma abierta era un UPDATE por línea sana.
+            for clave_alarma in ("voz_en_respaldo", "voz_respaldo_murmullo"):
+                if p.salud.alarma_abierta(clave_alarma):
+                    p.salud.resolver(clave_alarma)
         wav = dicho.a_wav()
         return Response(wav, media_type="audio/wav", headers={
             "X-Vtshow-Voz": dicho.proveedor, "X-Vtshow-De-Pruebas": "1" if dicho.de_pruebas else "0",
