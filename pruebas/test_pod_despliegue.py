@@ -54,6 +54,14 @@ def test_chromium_tiene_memoria_compartida_de_sobra():
     assert COMPOSE["services"]["pod"]["shm_size"] in ("1gb", "1g", "2gb", "2g")
 
 
+def test_chromium_tiene_descriptores_de_sobra():
+    # La página del show abre ~250 descriptores por minuto y el Docker CE de WSL deja el límite blando
+    # en 1024: el renderer se queda sin descriptores en minutos, no puede crear memoria compartida
+    # («Too many open files») y Chromium se cae con SIGTRAP (issue #19).
+    nofile = COMPOSE["services"]["pod"]["ulimits"]["nofile"]
+    assert nofile["soft"] >= 1048576 and nofile["hard"] >= nofile["soft"]
+
+
 def test_la_medicion_se_guarda_fuera_del_contenedor():
     assert any(v.endswith(":/medicion") for v in COMPOSE["services"]["pod"]["volumes"])
     assert "despliegue/pod/medicion/" in (RAIZ / ".gitignore").read_text("utf-8")
