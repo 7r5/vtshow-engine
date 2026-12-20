@@ -431,28 +431,63 @@ def cmd_simular(args) -> int:
             n.cerrar()          # en Windows una base abierta no se puede borrar (WinError 32)
 
 
+def _voz_local(tmp: str, reloj, subcarpeta: str = "voz"):
+    """La capa de voz de verdad con un proveedor de pruebas, sin bocina (para `simular --voz local`)."""
+    from .adaptadores.voz import ReproductorFalso, VozReal
+    from .voz.proveedores import Murmullo
+    from .voz.servicio import ServicioVoz
+    return VozReal(ServicioVoz(Murmullo(), Path(tmp) / subcarpeta, reloj=reloj, motivo="simulación"),
+                   ReproductorFalso(reloj), reloj)
+
+
+def _saludos_sonidero(n, slug: str, voz) -> int:
+    """Los saludos sonidero solo se agendan si el paquete define el filtro de voz sonidero
+    (`grave_eco` en sus emociones): un personaje sin ese filtro — el de la plantilla, sin ir más
+    lejos — no puede producir los tramos que el informe espera, y la simulación con `--voz local`
+    fallaba por eso («hubo 0 tramos de sonidero… se esperaban 4»)."""
+    if not voz:
+        return 0
+    filtros = {f.filtro for f in n.personaje(slug).paquete.biblia.emociones.filtros_de_voz.values()}
+    return 2 if "grave_eco" in filtros else 0
+
+
 def _simular(args, n, tmp: str, reloj) -> int:
     from .reloj import HORA
-    from .simulacion import Escenario, Simulacion
-    n.alta_personaje(args.slug)
-    voz = None
-    if args.voz == "local":     # cada línea pasa por la capa de voz (voz de pruebas, filtros y caché), sin bocina
-        from .adaptadores.voz import ReproductorFalso, VozReal
-        from .voz.proveedores import Murmullo
-        from .voz.servicio import ServicioVoz
-        voz = VozReal(ServicioVoz(Murmullo(), Path(tmp) / "voz", reloj=reloj, motivo="simulación"),
-                      ReproductorFalso(reloj), reloj)
+    from .simulacion import Escenario, Simulacion, correr_varias
+    slugs = list(dict.fromkeys(args.slug))
+    for slug in slugs:
+        n.alta_personaje(slug)
     inicio = time.time()
-    reporte = Simulacion(n, args.slug, Escenario(semilla=args.semilla, duracion_ms=int(args.horas * HORA),
-                                                 cerebro=args.cerebro,
-                                                 saludos_sonidero=2 if voz else 0), voz=voz).correr()
-    print(json.dumps(reporte.metricas, indent=2, ensure_ascii=False, default=str))
-    print(f"\n{args.horas} h simuladas en {time.time() - inicio:.1f} s")
-    if reporte.problemas:
-        print("✗ problemas:\n  - " + "\n  - ".join(reporte.problemas))
-        return 1
-    print("✓ sin problemas")
-    return 0
+    if len(slugs) == 1:
+        voz = _voz_local(tmp, reloj) if args.voz == "local" else None
+        reporte = Simulacion(n, slugs[0], Escenario(semilla=args.semilla, duracion_ms=int(args.horas * HORA),
+                                                    cerebro=args.cerebro,
+                                                    saludos_sonidero=_saludos_sonidero(n, slugs[0], voz)),
+                             voz=voz).correr()
+        print(json.dumps(reporte.metricas, indent=2, ensure_ascii=False, default=str))
+        print(f"\n{args.horas} h simuladas en {time.time() - inicio:.1f} s")
+        if reporte.problemas:
+            print("✗ problemas:\n  - " + "\n  - ".join(reporte.problemas))
+            return 1
+        print("✓ sin problemas")
+        return 0
+    sims = []
+    for i, slug in enumerate(slugs):
+        voz = _voz_local(tmp, reloj, f"voz-{slug}") if args.voz == "local" else None
+        sims.append(Simulacion(n, slug, Escenario(semilla=args.semilla + i, duracion_ms=int(args.horas * HORA),
+                                                  cerebro=args.cerebro,
+                                                  saludos_sonidero=_saludos_sonidero(n, slug, voz)), voz=voz))
+    reportes = correr_varias(sims)
+    malo = False
+    for slug, reporte in zip(slugs, reportes):
+        print(f"── {slug} ──")
+        print(json.dumps(reporte.metricas, indent=2, ensure_ascii=False, default=str))
+        if reporte.problemas:
+            malo = True
+            print("✗ problemas:\n  - " + "\n  - ".join(reporte.problemas))
+    print(f"\n{args.horas} h simuladas por personaje, {len(slugs)} personajes en el mismo Núcleo, en {time.time() - inicio:.1f} s")
+    print("✗ hubo problemas" if malo else "✓ sin problemas")
+    return 1 if malo else 0
 
 
 _ENCABEZADO_MANIFIESTO = """\
@@ -673,7 +708,8 @@ def crear_parser() -> argparse.ArgumentParser:
     s.set_defaults(f=cmd_restaurar)
 
     s = sub.add_parser("simular", help="simula un show completo con adaptadores falsos")
-    s.add_argument("--slug", default=None)
+    s.add_argument("--slug", action="append", default=None,
+                   help="personaje a simular; repetible: con dos o más, conviven en el mismo Núcleo, un show tras otro")
     s.add_argument("--horas", type=float, default=2.0)
     s.add_argument("--semilla", type=int, default=7)
     s.add_argument("--cerebro", choices=["falso", "openai-falso", "meta-falso"], default="falso",
@@ -742,12 +778,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "cerebro" and args.perfil and args.todos:
         print("--perfil y --todos no van juntos")
         return 2
-    if args.cmd == "simular" and args.slug is None:
+    if args.cmd == "simular" and not args.slug:
         candidatos = sorted(d.name for d in _personajes(args).iterdir() if d.is_dir() and not d.name.startswith("_"))
         if not candidatos:
             print("no hay paquetes de personaje")
             return 2
-        args.slug = candidatos[0]
+        args.slug = [candidatos[0]]
     return args.f(args)
 
 
