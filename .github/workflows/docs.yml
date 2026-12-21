@@ -8,6 +8,10 @@ on:
     # También cuando cambia este mismo check (si no, un cambio en el revisor de enlaces nunca se probaría en un PR).
     paths: ['docs/**', '*.md', '.github/workflows/docs.yml', '.github/scripts/**']
 
+# Permisos mínimos (#132): los jobs solo leen el código; ninguno escribe en el repo ni en los PR.
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
   cancel-in-progress: true
@@ -27,3 +31,5 @@ jobs:
         run: python .github/scripts/revisar_enlaces.py
       - name: Ninguna API key en el repo (la misma prueba que corre en ci.yml)
         run: pytest pruebas/test_cerebro_openai.py::test_en_el_repo_no_hay_ninguna_key_ni_su_archivo
+      - name: La prueba del despliegue del NAS (la única que lee un .md, docs/despliegue-nas.md)
+        run: pytest pruebas/test_despliegue_mcp_bind.py

@@ -9,6 +9,10 @@ on:
     # ignoran: son la biblia y las recetas, y las pruebas y los shows simulados las leen.
     paths-ignore: ['docs/**', '*.md']
 
+# Permisos mínimos (#132): los jobs solo leen el código; ninguno escribe en el repo ni en los PR.
+permissions:
+  contents: read
+
 # Una corrida por rama: si llega otro commit al PR, la anterior se cancela. En main nunca se cancela (cada mezcla tiene su veredicto).
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
