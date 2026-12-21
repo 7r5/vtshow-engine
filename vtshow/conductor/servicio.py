@@ -34,6 +34,7 @@ from ..voz.cliente import ClienteVoz
 from ..voz.servicio import Dicho
 from .cliente import ClienteHttp
 from .conductor import Conductor
+from .esperas import RegistroEsperas
 
 log = logging.getLogger("vtshow.conductor")
 
@@ -125,7 +126,8 @@ class ReproductorPod:
 
 def armar(api: str, slug: str, token: str, carpeta_audio: Path | str, *, reloj: Reloj | None = None,
           url_avatar: str = "http://127.0.0.1:8772", url_escenas: str = "http://127.0.0.1:8773",
-          transporte: httpx.BaseTransport | None = None, espera_canto_ms: int = 5000) -> Conductor:
+          transporte: httpx.BaseTransport | None = None, espera_canto_ms: int = 5000,
+          registro_esperas: Path | str | None = None) -> Conductor:
     """El Conductor del pod, pieza por pieza. `transporte` es solo para las pruebas (un Núcleo de mentira)."""
     reloj = reloj or RelojReal()
 
@@ -146,12 +148,15 @@ def armar(api: str, slug: str, token: str, carpeta_audio: Path | str, *, reloj: 
     voz = VozReal(ClienteVoz(api, slug, token, cliente=cliente(None)),
                   ReproductorPod(carpeta_audio, avatar), reloj)
     kw = {} if espera_canto_ms is None else {"espera_canto_ms": espera_canto_ms}
+    if registro_esperas:
+        kw["registro_esperas"] = RegistroEsperas(registro_esperas)
     return Conductor(ClienteHttp(api, slug, token, cliente=cliente(api)), voz, escena, avatar, reloj, **kw)
 
 
 def servir(*, api: str, slug: str, carpeta_audio: Path | str, token_archivo: str | None = None,
            entorno: Mapping[str, str] | None = None, url_avatar: str = "http://127.0.0.1:8772",
-           url_escenas: str = "http://127.0.0.1:8773", espera_canto_ms: int = 5000) -> int:
+           url_escenas: str = "http://127.0.0.1:8773", espera_canto_ms: int = 5000,
+           registro_esperas: Path | str | None = None) -> int:
     entorno = os.environ if entorno is None else entorno
     try:
         token = leer_token(entorno, token_archivo)
@@ -163,7 +168,7 @@ def servir(*, api: str, slug: str, carpeta_audio: Path | str, token_archivo: str
         h.addFilter(_FiltroToken(token))
     logging.getLogger("httpx").setLevel(logging.WARNING)      # no cuenta cada petición: la fila se sondea seguido
     conductor = armar(api, slug, token, carpeta_audio, url_avatar=url_avatar, url_escenas=url_escenas,
-                      espera_canto_ms=espera_canto_ms)
+                      espera_canto_ms=espera_canto_ms, registro_esperas=registro_esperas)
     parar = threading.Event()
     for senal in (signal.SIGTERM, signal.SIGINT):
         try:

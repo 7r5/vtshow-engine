@@ -11,6 +11,7 @@ paso pendiente ya ocurrió (¿ya sonó la presentación?) antes de repetirlo.
 from __future__ import annotations
 
 import logging
+import time
 from typing import Callable
 
 import httpx
@@ -50,7 +51,7 @@ class Conductor:
     def __init__(self, nucleo: ClienteNucleo, voz: Voz, escena: Escena, avatar: Avatar, reloj: Reloj, *,
                  dueno: str = "conductor", escena_en_vivo: str = "EN_VIVO", latido_ms: int = 5 * SEGUNDO,
                  sondeo_ms: int = 250, espera_escena_ms: int = 3 * SEGUNDO, espera_canto_ms: int | None = None,
-                 falla: tuple[int, str] | None = None,
+                 falla: tuple[int, str] | None = None, registro_esperas: Callable[[dict], None] | None = None,
                  reintento_inicial_ms: int = SEGUNDO, reintento_max_ms: int = 30 * SEGUNDO):
         self.nucleo = nucleo
         self.voz = voz
@@ -68,6 +69,9 @@ class Conductor:
         # del pod lo pone en 5 s, el valor con el que la prueba del avatar lo medía). Sin él, manda la
         # espera de escena: la precarga es lo que quita el arranque en frío, no la espera más larga.
         self.espera_canto_ms = espera_canto_ms
+        # Cuánto tarda cada canción en arrancar (#133): una línea por canción, para medir `espera_canto_ms` con la red real.
+        self.registro_esperas = registro_esperas
+        self._precargada_en: dict[str, int] = {}
         self.falla = falla  # (n del paso, momento): 'antes' | 'empezado' | 'hecho'
         self.reintento_inicial_ms = reintento_inicial_ms
         self.reintento_max_ms = reintento_max_ms
@@ -139,7 +143,9 @@ class Conductor:
         antes de `cantar` no adelantaba nada, porque la descarga es la misma espera."""
         for paso in tarea["pasos"]:
             if paso["tipo"] == "cantar" and paso["estado"] not in ("hecho", "saltado"):
-                self.escena.precargar(f"t{tarea['id']}p{paso['n']}", paso["parametros"]["plan"])
+                clave = f"t{tarea['id']}p{paso['n']}"
+                self._precargada_en[clave] = self.reloj.ahora()
+                self.escena.precargar(clave, paso["parametros"]["plan"])
 
     def _linea_simple(self, tarea: dict) -> None:
         tid, clave, texto = tarea["id"], f"t{tarea['id']}", tarea["texto"] or ""
@@ -262,16 +268,33 @@ class Conductor:
             plan = params["plan"]
             # Sin precargar aquí: la mezcla se mandó a bajar al tomar la tarea (ver
             # `_precargar_cantos`) y `cantar` la encuentra memoizada en la página.
+            espera = self.espera_canto_ms if self.espera_canto_ms is not None else self.espera_escena_ms
+            pedida_en = self.reloj.ahora()
             self.escena.cantar(clave, plan)
-            if not self._esperar(tid, lambda: self.escena.canto_estado(clave).get("estado") in
-                                 ("reproduciendo", "terminado"),
-                                 self.espera_canto_ms if self.espera_canto_ms is not None else self.espera_escena_ms):
+            arranco = self._esperar(tid, lambda: self.escena.canto_estado(clave).get("estado") in
+                                    ("reproduciendo", "terminado"), espera)
+            self._anotar_espera(tid, paso, clave, plan, espera, pedida_en, arranco)
+            if not arranco:
                 # No arrancó: se limpia y se reintenta desde cero (aún no se oyó nada).
                 self.escena.detener_medio()
                 self.escena.canto_cerrar(None)
                 return None
             return self._vigilar_canto(tid, paso, clave)
         raise ValueError(f"tipo de paso desconocido: {tipo}")
+
+    def _anotar_espera(self, tid: int, paso: dict, clave: str, plan: dict, espera: int, pedida_en: int, arranco: bool) -> None:
+        """Una línea por canción con lo que tardó en arrancar (#133). Nunca tumba el show: sin dónde escribir, solo avisa."""
+        ahora = self.reloj.ahora()
+        precargada = self._precargada_en.pop(clave, None)
+        if self.registro_esperas is None:
+            return
+        try:
+            self.registro_esperas({"tarea": tid, "paso": paso["n"], "titulo": plan.get("titulo"), "espera_ms": espera,
+                                   "arranque_ms": ahora - pedida_en,
+                                   "desde_precarga_ms": None if precargada is None else ahora - precargada,
+                                   "resultado": "arranco" if arranco else "agotada", "hora_epoch_ms": int(time.time() * 1000)})
+        except Exception as e:                               # el registro es una medición: jamás debe parar un show
+            log.warning("no se pudo anotar la espera de la canción (%s)", type(e).__name__)
 
     def _ya_ocurrio(self, tid: int, paso: dict, clave: str) -> dict | None:
         """Tras una caída: ¿el mundo real ya muestra este paso hecho?"""

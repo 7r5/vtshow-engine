@@ -666,7 +666,8 @@ def argv_conductor(c: Config) -> list[str]:
     ni en `ps`, ni en el estado en disco, ni en los registros."""
     audio = c.conductor_audio or str(Path(os.environ.get("VTSHOW_DATOS", "datos")) / "personajes" / c.conductor_personaje)
     return ["vtshow", "conductor", "--api", c.api_url, "--personaje", c.conductor_personaje,
-            "--token-archivo", c.conductor_token_archivo, "--audio", audio]
+            "--token-archivo", c.conductor_token_archivo, "--audio", audio,
+            *(["--registro-esperas", c.conductor_esperas] if c.conductor_esperas else [])]
 
 
 def revisar_token_conductor(c: Config) -> None:
