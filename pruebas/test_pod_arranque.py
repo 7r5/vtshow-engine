@@ -543,6 +543,82 @@ def test_el_supervisor_alarma_con_la_pagina_congelada(tmp_path):
     verificar_el_supervisor_alarma_con_la_pagina_congelada(tmp_path)
 
 
+def verificar_vigilar_la_pagina_no_retrasa_el_corte(tmp_path):
+    """Revisión del #137: leer la página (hasta 3 s de espera) o avisar al Núcleo (hasta 10 s) dentro del bucle
+    del supervisor retrasaba el corte directo justo cuando la página o el NAS no responden, que es el caso
+    para el que existe ese corte (#47). La vigilancia vive en su propio hilo: el corte sale en segundos aunque
+    la página tarde 3 s en contestar."""
+    def pagina_lenta():
+        time.sleep(3.0)
+        return {"pagina_viva": False, "edad_ms": 999999}
+    c = cfg(tmp_path)
+    ff = Servicio("ffmpeg", py(DORMIR), listo=lambda: True, log=tmp_path / "ffmpeg.log")
+    pod = pod_de(tmp_path, [ff], cfg=c, leer_pagina=pagina_lenta, pagina_revision_s=0.2)
+    hilo, resultado = arrancar_en_hilo(pod)
+    try:
+        assert esperar(lambda: estado_del_pod(c).get("estado") == "transmitiendo")
+        time.sleep(0.3)                                     # la primera lectura lenta ya está en curso
+        arranque.pedir_corte(c)
+        hilo.join(15)
+        assert not hilo.is_alive(), "el pod no se detuvo tras el corte"
+        estado = json.loads(c.ruta_estado.read_text())
+        assert estado["estado"] == "cortado"
+        assert estado["corte_ms"] is not None and estado["corte_ms"] < 1500, \
+            f"el corte tardó {estado['corte_ms']} ms con la página lenta: la vigilancia no puede estar en el bucle del supervisor"
+    finally:
+        parar_y_esperar(pod, hilo)
+
+
+def test_vigilar_la_pagina_no_retrasa_el_corte(tmp_path):
+    verificar_vigilar_la_pagina_no_retrasa_el_corte(tmp_path)
+
+
+def verificar_una_pagina_sin_salud_no_se_vigila(tmp_path):
+    """La página mínima (`python -m http.server`) no tiene `/v1/salud` y responde 404: ese modo no reporta la salud
+    de la página, así que el supervisor no la vigila ni alarma ni deja el pod no sano a los 30 s."""
+    reloj = {"t": 1000.0}
+    lecturas = []
+    alarmas = AlarmasFalsas()
+
+    def sin_salud():
+        lecturas.append(1)
+        return {"error": "el servidor de escenas respondió 404", "http": 404}
+    ff = Servicio("ffmpeg", py(DORMIR), log=tmp_path / "ff.log")
+    pod = pod_de(tmp_path, [ff], cfg=cfg(tmp_path), reloj=lambda: reloj["t"], pagina_revision_s=0.0,
+                 alarmas=alarmas, leer_pagina=sin_salud)
+    for _ in range(10):
+        pod._vigilar_pagina()
+        reloj["t"] += 60.0
+    assert not alarmas.levantadas, "una página sin salud propia no debe alarmar"
+    assert len(lecturas) == 1, "tras el primer 404 ya no se vuelve a leer"
+    pod.escribir_estado()
+    d = json.loads(pod.cfg.ruta_estado.read_text())
+    assert d["pagina_viva"] is None and d["pagina_muerta_s"] is None, d
+    ahora = time.time()
+    d.update({"estado": "transmitiendo", "actualizado_epoch": ahora, "ffmpeg": {"frame": "9"}, "ffmpeg_actualizado_epoch": ahora})
+    pod.cfg.ruta_estado.write_text(json.dumps(d))
+    assert arranque.salud(pod.cfg, ahora=lambda: ahora)[0]
+
+
+def test_una_pagina_sin_salud_no_se_vigila(tmp_path):
+    verificar_una_pagina_sin_salud_no_se_vigila(tmp_path)
+
+
+def test_la_lectura_de_salud_deja_el_codigo_http_de_un_servidor_sin_salud(tmp_path):
+    import functools
+    import http.server
+    from vtshow.pod import medir
+    servidor = http.server.ThreadingHTTPServer(
+        ("127.0.0.1", 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(tmp_path)))
+    threading.Thread(target=servidor.serve_forever, daemon=True).start()
+    try:
+        d = medir.leer_salud_escena(f"http://127.0.0.1:{servidor.server_address[1]}/")
+        assert d.get("http") == 404 and "respondió 404" in d["error"], d
+    finally:
+        servidor.shutdown()
+        servidor.server_close()
+
+
 def test_el_estado_lee_los_bloques_de_progreso_de_ffmpeg():
     e = EstadoPod(ahora=lambda: 42.0)
     for linea in ["frame=10\n", "fps=30.0\n", "dup_frames=1\n", "progress=continue\n", "frame=20\n", "dup_frames=3\n"]:

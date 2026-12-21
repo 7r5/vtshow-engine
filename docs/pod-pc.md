@@ -311,7 +311,9 @@ vtshow conductor --api <URL del Núcleo> --personaje <slug> --token-archivo /run
   más de 30 s sin reportar fresca, levanta la alarma `pagina_sin_reportar` en el Núcleo (alcance
   `pod_alarmas`) y `vtshow pod salud` reporta no sano — sin reiniciar FFmpeg ni la pestaña, porque el cuadro
   congelado es justo lo que se avisa. Si la página vuelve, la alarma se resuelve con la misma clave. La misma
-  señal es condición del veredicto de la medición (ver `docs/decisiones.md`).
+  señal es condición del veredicto de la medición (ver `docs/decisiones.md`). La vigilancia corre en su propio hilo (leer la
+  página o avisar al Núcleo no retrasa el corte directo) y solo existe donde la página reporta su salud: con la página
+  mínima (`python -m http.server`, sin `/v1/salud`) el supervisor lo nota con el primer 404 y no la vigila.
 - **Si el Conductor cae, el supervisor lo repone** (hasta `VTSHOW_POD_CONDUCTOR_MAX_REINICIOS`, 3 por defecto):
   es la única pieza que se reinicia, porque su estado vive en la fila del Núcleo y un Conductor nuevo retoma
   la tarea donde quedó. Cada reinicio se registra y se cuenta en el estado (`/run/vtshow/pod.json`). Si no se

@@ -272,6 +272,8 @@ class Pod:
         self._pagina_muerta_desde: float | None = None
         self._pagina_alarma_levantada = False
         self._pagina_ultima_lectura: float | None = None
+        self._pagina_sin_salud = False              # el servidor de la página no tiene `/v1/salud` (la página mínima)
+        self._fin_pagina = threading.Event()
         self.fase = "arrancando"
         self.motivo = ""
         self._parar = threading.Event()
@@ -439,6 +441,8 @@ class Pod:
         a no sano). NO reinicia FFmpeg ni la pestaña: el cuadro congelado es justo lo que se está
         avisando, y reponer piezas que pintan a media canción es peor que avisar (ver la cabecera).
         Si la página vuelve, la alarma se resuelve con la misma clave."""
+        if self._pagina_sin_salud:
+            return
         ahora_reloj = self.reloj()
         if (self._pagina_ultima_lectura is not None
                 and ahora_reloj - self._pagina_ultima_lectura < self.pagina_revision_s):
@@ -448,6 +452,13 @@ class Pod:
             d = (self.leer_pagina or self._leer_pagina_real)()
         except Exception as e:      # no saber no es «página viva»: cuenta como no viva, sin tumbar el bucle
             d = {"error": f"{type(e).__name__}: {e}"}
+        if isinstance(d, dict) and d.get("http") == 404:
+            # La página mínima (`python -m http.server`) no tiene `/v1/salud`: ese modo no reporta la salud de
+            # la página y no hay nada que vigilar. Sin esto, el pod sencillo se marcaba no sano a los 30 s.
+            self._pagina_sin_salud = True
+            self._pagina_viva = self._pagina_edad_ms = self._pagina_muerta_desde = None
+            _registrar("el servidor de la página no reporta su salud (404): no se vigila la página en este modo")
+            return
         viva = bool(d.get("pagina_viva")) if isinstance(d, dict) else False
         self._pagina_viva = viva
         edad = d.get("edad_ms") if isinstance(d, dict) else None
@@ -471,6 +482,16 @@ class Pod:
             _registrar(f"ALARMA: {mensaje}")
             if self.alarmas is not None:
                 self.alarmas.levantar(self.CLAVE_ALARMA_PAGINA, "critica", mensaje)
+
+    def _bucle_pagina(self) -> None:
+        """Corre en su propio hilo: leer la página (3 s de espera) o avisar al Núcleo (10 s) no puede retrasar el
+        corte directo ni la vigilancia de FFmpeg, justo cuando la página o el NAS no responden."""
+        while not self._fin_pagina.is_set() and not self._parar.is_set():
+            try:
+                self._vigilar_pagina()
+            except Exception as e:          # vigilar nunca tumba al pod
+                _registrar(f"la vigilancia de la página falló ({type(e).__name__}): {e}")
+            self._fin_pagina.wait(max(self.pagina_revision_s, 0.2))
 
     def correr(self) -> int:
         corte_previo = self._corte_pedido()
@@ -510,6 +531,8 @@ class Pod:
         self.escribir_estado()
         _registrar(f"transmitiendo {self.cfg.tam}@{self.cfg.fps} a {_sin_clave(self.cfg.destino_efectivo)}")
         codigo = SALIDA_OK
+        self._fin_pagina.clear()
+        threading.Thread(target=self._bucle_pagina, name="vigilar-pagina", daemon=True).start()
         while not self._parar.is_set():
             corte_en = self._corte_pedido()
             if corte_en is not None:
@@ -525,11 +548,11 @@ class Pod:
                 _registrar(f"CAÍDA: {causa}")
                 codigo = SALIDA_CAIDA
                 break
-            self._vigilar_pagina()
             self.escribir_estado()
             self._parar.wait(self.periodo_s)
         else:
             _registrar("pidieron detener")
+        self._fin_pagina.set()
         self.detener()
         return codigo
 

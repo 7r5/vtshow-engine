@@ -265,6 +265,48 @@ def test_se_nota_que_la_salud_ignore_la_frescura(tmp_path):
     detecta_en_carpetas(lambda mp: mp.setattr(arranque.salud, "__defaults__", (time.time, 1e12)), arr.verificar_la_salud_exige_que_ffmpeg_avance, tmp_path)
 
 
+# ── la página viva como condición y su vigilancia (#125) ─────────────
+
+def test_se_nota_que_una_pagina_congelada_se_apruebe():
+    sin_tope = (criterio.Umbrales(pagina_no_viva_max_pct=100.0),)
+    detecta(lambda mp: mp.setattr(criterio.evaluar, "__defaults__", sin_tope), crit.verificar_una_pagina_congelada_no_se_aprueba)
+
+
+def test_se_nota_que_el_supervisor_no_alarme_con_la_pagina_congelada(tmp_path):
+    sin_alarma = {**Pod.__init__.__kwdefaults__, "pagina_alarma_s": 1e12}
+    detecta_en_carpetas(lambda mp: mp.setattr(Pod.__init__, "__kwdefaults__", sin_alarma),
+                        arr.verificar_el_supervisor_alarma_con_la_pagina_congelada, tmp_path)
+
+
+def test_se_nota_que_la_sonda_no_castigue_a_una_pagina_congelada(tmp_path):
+    detecta_en_carpetas(lambda mp: mp.setattr(arranque.salud, "__kwdefaults__", {"pagina_max_s": 1e12}),
+                        arr.verificar_la_salud_castiga_una_pagina_congelada, tmp_path)
+
+
+def test_se_nota_que_una_pagina_sin_salud_se_vigile(tmp_path):
+    original = Pod._vigilar_pagina
+
+    def sin_el_404(self):
+        lector = self.leer_pagina
+        self.leer_pagina = lambda: {k: v for k, v in lector().items() if k != "http"}
+        try:
+            return original(self)
+        finally:
+            self.leer_pagina = lector
+    detecta_en_carpetas(lambda mp: mp.setattr(Pod, "_vigilar_pagina", sin_el_404),
+                        arr.verificar_una_pagina_sin_salud_no_se_vigila, tmp_path)
+
+
+def test_se_nota_que_vigilar_la_pagina_retrase_el_corte(tmp_path):
+    escribir = Pod.escribir_estado
+
+    def vigilando_en_el_bucle(self):        # como estaba en el primer #137: dentro de la vuelta del supervisor
+        self._vigilar_pagina()
+        return escribir(self)
+    detecta_en_carpetas(lambda mp: mp.setattr(Pod, "escribir_estado", vigilando_en_el_bucle),
+                        arr.verificar_vigilar_la_pagina_no_retrasa_el_corte, tmp_path)
+
+
 # ── lo que se lee del sistema ────────────────────────────────────────
 
 def test_se_nota_que_la_cache_inactiva_cuente_como_memoria_del_pod(tmp_path):

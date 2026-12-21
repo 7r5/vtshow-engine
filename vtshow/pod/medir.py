@@ -313,7 +313,7 @@ def leer_salud_escena(base: str, timeout: float = 3.0) -> dict[str, Any]:
         with urllib.request.urlopen(urllib.parse.urljoin(base, "/v1/salud"), timeout=timeout) as r:
             d = json.loads(r.read())
     except urllib.error.HTTPError as e:
-        return {"error": f"el servidor de escenas respondió {e.code}"}
+        return {"error": f"el servidor de escenas respondió {e.code}", "http": e.code}
     except (OSError, ValueError) as e:
         return {"error": f"{type(e).__name__}: {e}"}
     if not isinstance(d, dict):
