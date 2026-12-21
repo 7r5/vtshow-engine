@@ -472,6 +472,77 @@ def test_la_salud_exige_que_ffmpeg_avance(tmp_path):
     verificar_la_salud_exige_que_ffmpeg_avance(tmp_path)
 
 
+# ── la página de escenas: vigilancia, alarma y sonda (#125) ─────────
+
+def verificar_la_salud_castiga_una_pagina_congelada(tmp_path):
+    c = cfg(tmp_path)
+    c.ruta_estado.parent.mkdir(parents=True)
+    ahora = time.time()
+    base = {"estado": "transmitiendo", "motivo": "", "actualizado_epoch": ahora,
+            "ffmpeg": {"frame": "9"}, "ffmpeg_actualizado_epoch": ahora}
+    c.ruta_estado.write_text(json.dumps({**base, "pagina_muerta_s": 45.0}))
+    ok, detalle = arranque.salud(c, ahora=lambda: ahora)
+    assert not ok and "página" in detalle and "45" in detalle
+    c.ruta_estado.write_text(json.dumps({**base, "pagina_muerta_s": 10.0}))
+    assert arranque.salud(c, ahora=lambda: ahora)[0]          # un bache corto no es una página congelada
+    c.ruta_estado.write_text(json.dumps(base))                # un estado anterior a #125, sin el dato: no se castiga
+    assert arranque.salud(c, ahora=lambda: ahora)[0]
+
+
+def test_la_salud_castiga_una_pagina_congelada(tmp_path):
+    verificar_la_salud_castiga_una_pagina_congelada(tmp_path)
+
+
+class AlarmasFalsas:
+    def __init__(self):
+        self.levantadas, self.resueltas = [], []
+
+    def levantar(self, clave, severidad, mensaje):
+        self.levantadas.append((clave, severidad, mensaje))
+        return True
+
+    def resolver(self, clave):
+        self.resueltas.append(clave)
+        return True
+
+
+def verificar_el_supervisor_alarma_con_la_pagina_congelada(tmp_path):
+    """Página que no reporta: a los 30 s alarma una sola vez y el estado lo dice; cuando vuelve,
+    la alarma se resuelve. FFmpeg ni se toca: vigilar no es reiniciar."""
+    reloj = {"t": 1000.0}
+    pagina = {"viva": False}
+    alarmas = AlarmasFalsas()
+    ff = Servicio("ffmpeg", py(DORMIR), log=tmp_path / "ff.log")
+    pod = pod_de(tmp_path, [ff], cfg=cfg(tmp_path),
+                 reloj=lambda: reloj["t"], pagina_revision_s=0.0, alarmas=alarmas,
+                 leer_pagina=lambda: {"pagina_viva": pagina["viva"], "pagina_lista": pagina["viva"],
+                                      "edad_ms": 120 if pagina["viva"] else 999999})
+    pod._vigilar_pagina()                                     # primera lectura: empieza la cuenta
+    reloj["t"] += 29.0
+    pod._vigilar_pagina()
+    assert not alarmas.levantadas, "antes de los 30 s no se alarma por un bache"
+    reloj["t"] += 2.0
+    pod._vigilar_pagina()
+    assert len(alarmas.levantadas) == 1 and alarmas.levantadas[0][0] == Pod.CLAVE_ALARMA_PAGINA
+    reloj["t"] += 120.0
+    pod._vigilar_pagina()
+    assert len(alarmas.levantadas) == 1, "la alarma no se duplica mientras la página sigue muerta"
+    pod.escribir_estado()
+    d = json.loads(pod.cfg.ruta_estado.read_text())
+    assert d["pagina_viva"] is False and d["pagina_muerta_s"] >= 30.0, d
+    pagina["viva"] = True
+    reloj["t"] += 5.0
+    pod._vigilar_pagina()
+    assert alarmas.resueltas == [Pod.CLAVE_ALARMA_PAGINA]
+    pod.escribir_estado()
+    d = json.loads(pod.cfg.ruta_estado.read_text())
+    assert d["pagina_viva"] is True and d["pagina_muerta_s"] is None
+
+
+def test_el_supervisor_alarma_con_la_pagina_congelada(tmp_path):
+    verificar_el_supervisor_alarma_con_la_pagina_congelada(tmp_path)
+
+
 def test_el_estado_lee_los_bloques_de_progreso_de_ffmpeg():
     e = EstadoPod(ahora=lambda: 42.0)
     for linea in ["frame=10\n", "fps=30.0\n", "dup_frames=1\n", "progress=continue\n", "frame=20\n", "dup_frames=3\n"]:

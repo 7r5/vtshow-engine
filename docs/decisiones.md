@@ -347,6 +347,15 @@ la pendiente — la regla no se afloja para que pase (esto cierra la alternativa
 **nunca se aprueba por falta de datos**. Los 16 hilos por defecto (`VTSHOW_POD_HILOS_MAQUINA`) son los de la PC del
 manager y quedan como están.
 
+**La página viva es condición del veredicto (#125, 2026-12-21).** La medición del 17 dic salió aprobada con la
+página de escenas sin reportar desde los ~57 min (#65): con el renderer congelado, FFmpeg sigue mandando el
+último cuadro y CPU, memoria y fotogramas se ven normales. Desde #125, `evaluar` da «no concluyente» si la
+página no reportó fresca en más del 2 % de las muestras (las de error cuentan como no viva) o si su `edad_ms`
+pasó de 10 s durante una ventana de 5 min; los números viven en `Umbrales` (`pagina_no_viva_max_pct`,
+`pagina_edad_max_ms`, `pagina_edad_ventana_s`) y el manager los confirma. En vivo, el supervisor del pod vigila
+la misma señal: más de 30 s sin reportar fresca levanta la alarma `pagina_sin_reportar` en el Núcleo y la
+sonda de Docker pasa a no sano, sin reiniciar FFmpeg ni la pestaña; si la página vuelve, la alarma se resuelve.
+
 **El reposo.** Si FFmpeg empieza a capturar mientras Chromium todavía abre la escena, el desfase de audio y video
 queda en ≈ −770 ms (el audio sale antes que la imagen) y los primeros segundos duplican o descartan ~20 fotogramas.
 Con una espera de 8 s entre «Chromium ya pinta» y FFmpeg (`VTSHOW_POD_REPOSO_S`) el desfase baja a ≈ −120 ms y el

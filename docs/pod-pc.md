@@ -306,6 +306,12 @@ vtshow conductor --api <URL del Núcleo> --personaje <slug> --token-archivo /run
   y se suma a los demás: `docker compose -f despliegue/pod/compose.yaml -f despliegue/pod/compose.escenas.yaml -f despliegue/pod/compose.token.yaml up -d`.
 - **La API se alcanza por la red privada** (`VTSHOW_API_URL`): el túnel de Cloudflare solo publica el MCP.
   El pod se niega a arrancar con el Conductor encendido si la URL no es privada o trae credenciales.
+- **La página de escenas se vigila mientras se transmite (#125):** el supervisor lee su `/v1/salud` cada
+  pocos segundos y anota `pagina_viva`, `pagina_edad_ms` y `pagina_muerta_s` en el estado. Si la página lleva
+  más de 30 s sin reportar fresca, levanta la alarma `pagina_sin_reportar` en el Núcleo (alcance
+  `pod_alarmas`) y `vtshow pod salud` reporta no sano — sin reiniciar FFmpeg ni la pestaña, porque el cuadro
+  congelado es justo lo que se avisa. Si la página vuelve, la alarma se resuelve con la misma clave. La misma
+  señal es condición del veredicto de la medición (ver `docs/decisiones.md`).
 - **Si el Conductor cae, el supervisor lo repone** (hasta `VTSHOW_POD_CONDUCTOR_MAX_REINICIOS`, 3 por defecto):
   es la única pieza que se reinicia, porque su estado vive en la fila del Núcleo y un Conductor nuevo retoma
   la tarea donde quedó. Cada reinicio se registra y se cuenta en el estado (`/run/vtshow/pod.json`). Si no se
