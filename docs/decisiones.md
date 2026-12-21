@@ -980,3 +980,15 @@ Decisiones:
 | Lo que se acepta | Texto simple con o sin BOM (el `Set-Content` de Windows PowerShell 5 lo agrega); el `>` de PowerShell escribe UTF-16 y se rechaza diciendo cómo guardarlo | Los dos modos de equivocarse al crearlo a mano en Windows |
 | Permisos | `revisar` y `setup --cocina-config` revisan el archivo: en Windows con `icacls` (sin herencia y sin grupos amplios, en inglés y en español; imprime el `icacls … /inheritance:r /grant:r` que lo arregla), en POSIX modo 600. Si no se pueden leer los permisos, es un aviso, nunca un «bien» inventado | «Solo del usuario» es lo que protege al token de otros programas; `icacls` se corre sin ventana (regla de la PC) |
 | El valor | Nunca sale: ni en errores, ni en `repr`, ni en lo que imprimen `revisar` y `setup` | Es el mismo secreto que se rotó |
+
+## CI estable y qué hacer cuando `main` se pone en rojo (issue #126) (2026-12-21)
+
+Del 17 al 21 de diciembre `ci` de `main` falló 8 veces sin que nada del código hubiera cambiado. Dos causas se corrigieron (#121, #123); este es el resto: medir, no suponer, y una regla para no mezclar encima de un rojo.
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| Medir la inestabilidad | `estabilidad.yml` corre cada noche (03:17 hora de la Ciudad de México) y a mano la suite completa **5 veces** sobre `main`, con el mismo `-n logical` de `ci` y en 3.12 y 3.13; una corrida que falla no detiene a las demás. El resumen de la corrida (y el artefacto con los junit) lista las pruebas que fallaron al menos una vez, con cuántas veces de 5; el workflow queda en rojo si alguna lo hizo | Con una sola corrida por PR una prueba que falla 1 de cada 10 se ve como mala suerte. Cinco corridas seguidas lo vuelven un número |
+| Quién mira ese rojo | Quien lo vea abre (o actualiza) un issue con el nombre de la prueba y el mensaje; arreglar la prueba (casi siempre quitar un reloj real) va antes que cualquier otro trabajo de CI | Una prueba inestable que se tolera hace que el verde de `ci` deje de significar algo |
+| `main` en rojo | **No se mezcla ningún otro PR hasta que `main` vuelva a verde**, salvo el PR que lo arregla. Es lo que ya cuidaban las revisiones; ahora queda escrito | Mezclar encima de un rojo esconde si el siguiente PR rompió algo y deja a todos sin saber qué es culpa de quién |
+| Repetir un job fallido | Se puede, pero se anota en el PR con el **nombre de la prueba que falló** y el enlace a la corrida; sin esa nota no hay repetición | Repetir en silencio es justo lo que dejó pasar 8 rojos sin que nadie supiera cuáles pruebas eran |
+| El límite de 80 ms del balanceo | Se prueba con un desfase inyectado en el mundo falso (`test_la_regla_de_los_80_ms_es_exacta_con_un_reloj_falso`: 79, 80 y −80 no avisan; 81, −81 y 150 sí), sin navegador ni reloj real. La prueba con la página real sigue, con holgura (`deriva_maxima_ms` 250 en la copia del plan), porque comprueba el camino entero y no la precisión | La precisión del balanceo medida con un reloj real depende de qué tan cargada vaya la máquina, y esa prueba fue una de las que dejó `main` en rojo |
