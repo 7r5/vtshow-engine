@@ -186,6 +186,9 @@ class NucleoPersonaje:
             campos += ["fin_real = ?", "motivo_fin = ?"]
             params += [ahora, motivo]
         self.db.ejecutar(f"UPDATE sesiones SET {', '.join(campos)} WHERE id = ?", (*params, sesion_id))
+        if estado in ("terminada", "abortada"):
+            # Al cerrar la sesión se recalcula el ranking con la fórmula del personaje.
+            self.comunidad.recalcular_ranking(self.paquete.comunidad.ranking)
         self.fila.avisador.notificar()
 
     def recuperar(self) -> None:
