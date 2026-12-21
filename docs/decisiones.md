@@ -952,6 +952,7 @@ Decisiones:
 |---|---|---|
 | Nombre del canal en el árbol | Se quita también del árbol, sin excepción (decisión del manager, 2026-12-21): en la prosa se dice «el canal» y en los valores de ejemplo va `<canal>` | El repo es público y la regla de nombres reales no distingue entre el nombre del manager, el del personaje o el del canal |
 | Mutex de la cocina en el ejemplo | El ejemplo trae `<canal>Cocina-Global` como marcador: el valor real debe coincidir con el mutex del lanzador viejo y solo vive en la copia local de la PC, nunca en el repo | Cambiar el mutex real sin coordinarlo con el lanzador viejo rompería el cuidado mutuo entre la cocina nueva y la vieja |
+| Prevención en CI | `.github/scripts/revisar_terminos.py` corre en `ci.yml` y en `docs.yml`: lee la lista de términos de la variable `VTSHOW_TERMINOS_PROHIBIDOS`, que el CI llena desde el secreto `TERMINOS_PROHIBIDOS` del repositorio, y falla si un archivo rastreado trae alguno. Reporta solo archivo y línea, nunca el término. Sin lista configurada no bloquea y lo dice | La lista no puede vivir en el árbol sin republicar justo lo que se quitó; el secreto es el único lugar del repo donde puede estar sin salir en el código. Queda del manager crear el secreto con la lista local; mientras no exista, el paso avisa que se omitió |
 
 ## Tope de la caché de audio (issue #128) (2026-12-21)
 

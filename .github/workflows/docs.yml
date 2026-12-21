@@ -31,5 +31,9 @@ jobs:
         run: python .github/scripts/revisar_enlaces.py
       - name: Ningún secreto ni archivo de secretos en el repo (la misma prueba que corre en ci.yml)
         run: pytest pruebas/test_secretos_en_el_repo.py
+      - name: Ningún nombre real en el árbol (la lista sale de un secreto, nunca del árbol) (#124)
+        run: python .github/scripts/revisar_terminos.py
+        env:
+          VTSHOW_TERMINOS_PROHIBIDOS: ${{ secrets.TERMINOS_PROHIBIDOS }}
       - name: La prueba del despliegue del NAS (la única que lee un .md, docs/despliegue-nas.md)
         run: pytest pruebas/test_despliegue_mcp_bind.py

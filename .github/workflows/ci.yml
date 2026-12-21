@@ -47,6 +47,10 @@ jobs:
       - run: playwright install --with-deps chromium
       - name: Motores del avatar y de las escenas (Node)
         run: node --test pruebas/avatar/*.test.mjs pruebas/escenas/*.test.mjs
+      - name: Ningún nombre real en el árbol (la lista sale de un secreto, nunca del árbol) (#124)
+        run: python .github/scripts/revisar_terminos.py
+        env:
+          VTSHOW_TERMINOS_PROHIBIDOS: ${{ secrets.TERMINOS_PROHIBIDOS }}
       - name: Paquetes de personaje válidos
         run: |
           for p in personajes/*/; do
