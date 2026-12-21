@@ -4,9 +4,14 @@
 # 2026-11-18): +10 por comentario · +20 por responder en un hilo · +6 por cada
 # post distinto extra · +10 por cada día activo extra · +3 por interacción
 # positiva · −4 por vulgar/negativa/duda/reclamo.
+# Qué cuenta como comentario (decisión del manager del 2026-12-21): solo
+# comentario y post; el chat cuenta hasta 3 por sesión; dm, whisper, donacion,
+# sub y bits no cuentan como comentario.
 # Niveles: S desde 100 · A 60-99 · B 40-59 · C 20-39 · D el resto.
 ranking:
   por_comentario: 10
+  tipos_comentario: [comentario, post]
+  chat_tope_por_sesion: 3
   por_respuesta_hilo: 20
   por_post_distinto_extra: 6
   por_dia_activo_extra: 10

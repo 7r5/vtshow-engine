@@ -179,8 +179,11 @@ class Comunidad:
         `RankingYaml` de su `comunidad.yaml`); el motor solo ejecuta esos números.
 
         Espejo del ranking.py del sistema actual sobre las tablas de aquí, por
-        persona canónica: cada interacción cuenta como comentario, salvo las de
-        tipo «respuesta_hilo», que cuentan con su propio peso; un «post distinto»
+        persona canónica: cuentan como comentario solo los tipos que el
+        personaje lista en su `comunidad.yaml` (`tipos_comentario`) y el chat,
+        hasta el tope por sesión del personaje (`chat_tope_por_sesion`); las de
+        tipo «respuesta_hilo» cuentan con su propio peso y los demás tipos no
+        cuentan como comentario (decisión del manager, #122); un «post distinto»
         es una URL distinta en la misma red; un «día activo» es un día con
         interacciones en la zona horaria del personaje. Quedan fuera quien no
         sea fan y quien tenga vigente la regla «no_es_fan» (en el sistema actual:
@@ -189,15 +192,24 @@ class Comunidad:
         """
         agg: dict[int, dict] = {}
         for f in self.db.todos(
-                "SELECT idn.persona_id AS persona_id, i.tipo, i.red, i.url, i.ocurrio_en, i.clasificacion "
+                "SELECT idn.persona_id AS persona_id, i.tipo, i.red, i.url, i.ocurrio_en, i.clasificacion, i.sesion_id "
                 "FROM interacciones i JOIN identidades idn ON idn.id = i.identidad_id"):
             pid = self.canonica(f["persona_id"])
             e = agg.setdefault(pid, {"comentarios": 0, "respuestas_hilo": 0, "posts": set(),
-                                     "dias": set(), "positivos": 0, "negativos": 0})
+                                     "dias": set(), "positivos": 0, "negativos": 0,
+                                     "chat_por_sesion": {}})
             if f["tipo"] == "respuesta_hilo":
                 e["respuestas_hilo"] += 1
-            else:
+            elif f["tipo"] in cfg.tipos_comentario:
                 e["comentarios"] += 1
+            elif f["tipo"] == "chat":
+                # El chat cuenta como comentario, pero con tope por sesión: sin
+                # tope, diez mensajes en una sola sesión ya daban el nivel máximo.
+                # El chat sin sesión (fuera de un stream) comparte un solo tope.
+                vistos = e["chat_por_sesion"].get(f["sesion_id"], 0) + 1
+                e["chat_por_sesion"][f["sesion_id"]] = vistos
+                if vistos <= cfg.chat_tope_por_sesion:
+                    e["comentarios"] += 1
             if f["url"]:
                 e["posts"].add((f["red"], f["url"]))
             e["dias"].add(datetime.fromtimestamp(f["ocurrio_en"] / 1000, self.tz).date())

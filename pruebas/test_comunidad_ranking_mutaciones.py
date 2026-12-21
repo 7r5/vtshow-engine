@@ -145,3 +145,36 @@ def _verificar_recalculo_al_cerrar(p, reloj):
 def test_se_nota_si_al_cerrar_la_sesion_no_se_recalcula(p, reloj):
     detecta_con(lambda mp: mp.setattr(Comunidad, "recalcular_ranking", lambda self, cfg: 0),
                 _verificar_recalculo_al_cerrar, p, reloj)
+
+
+def _verificar_tipos_que_cuentan(p):
+    """Solo comentario y post cuentan como comentario, y el chat con tope 3 por
+    sesión (#122): 2 × 10 + 3 × 10 = 50; los demás tipos no suman ese peso."""
+    s = _sufijo()
+    pid, iid = _fan(p, f"Fan Tipos {s}")
+    sesion = p.abrir_sesion(turno_ref=None, inicio=p.reloj.ahora(), fin=p.reloj.ahora() + 3_600_000)
+    p.poner_estado_sesion(sesion, "en_vivo")
+    p.poner_estado_sesion(sesion, "terminada")   # solo puede haber una sesión activa a la vez
+    datos = [("comentario", None), ("post", None), ("dm", None), ("whisper", None),
+             ("donacion", None), ("sub", None), ("bits", None)] + [("chat", sesion)] * 10
+    for n, (tipo, sesion) in enumerate(datos):
+        p.comunidad.registrar_interaccion(
+            identidad_id=iid, red="instagram", mensaje_id=f"tip{s}-{n}", tipo=tipo,
+            texto="mensaje de ejemplo", registrada_por="muse", ocurrio_en=DIA1,
+            sesion_id=sesion)
+    p.comunidad.recalcular_ranking(p.paquete.comunidad.ranking)
+    fila = p.db.uno("SELECT puntos FROM ranking WHERE persona_id = ?", (pid,))
+    assert fila["puntos"] == 50
+
+
+def test_se_nota_si_todo_vuelve_a_contar_como_comentario(p):
+    cfg = p.paquete.comunidad.ranking
+    detecta(lambda mp: mp.setattr(cfg, "tipos_comentario",
+                                  ["comentario", "post", "dm", "whisper", "donacion", "sub", "bits"]),
+            _verificar_tipos_que_cuentan, p)
+
+
+def test_se_nota_si_el_chat_pierde_el_tope(p):
+    cfg = p.paquete.comunidad.ranking
+    detecta(lambda mp: mp.setattr(cfg, "chat_tope_por_sesion", 10_000),
+            _verificar_tipos_que_cuentan, p)
