@@ -667,22 +667,58 @@ def test_el_corte_directo_detiene_la_salida_y_lo_mide(tmp_path):
 def verificar_un_corte_previo_impide_que_el_pod_vuelva_a_transmitir(tmp_path):
     """Review del #112: el corte SOBREVIVE a los reinicios. Con `restart: unless-stopped`,
     Docker revivía el pod tras su propio corte y el arranque descartaba el archivo: volvía
-    a transmitir. Ahora un `corte` presente al arrancar impide arrancar la salida, el pod
-    sale con 0 y el archivo queda hasta que el manager lo quite."""
+    a transmitir. Ahora un `corte` presente al arrancar impide arrancar la salida y el
+    archivo queda hasta que el manager lo quite. Re-review: el pod no sale con 0 (con
+    `unless-stopped` eso era un ciclo de arrancar-y-salir): se queda esperando, y al
+    quitarse el corte arranca la salida en el mismo proceso, sin reiniciar."""
     c = cfg(tmp_path)
     arranque.pedir_corte(c)
     ff = Servicio("ffmpeg", py(DORMIR), listo=lambda: True, log=tmp_path / "ffmpeg.log")
     pod = pod_de(tmp_path, [ff], cfg=c)
-    assert pod.correr() == arranque.SALIDA_OK
-    assert not ff.vivo(), "el pod transmitió pese a haber un corte pedido"
-    assert c.ruta_corte.exists(), "el corte se descartó solo: tiene que quitarlo el manager"
-    assert estado_del_pod(c).get("estado") == "cortado"
-    arranque.quitar_corte(c)
-    assert not c.ruta_corte.exists()
+    hilo, resultado = arrancar_en_hilo(pod)
+    try:
+        assert esperar(lambda: estado_del_pod(c).get("estado") == "cortado")
+        assert hilo.is_alive(), "el pod salió pese al corte: con unless-stopped eso es un ciclo de reinicio"
+        assert not ff.vivo(), "el pod transmitió pese a haber un corte pedido"
+        assert c.ruta_corte.exists(), "el corte se descartó solo: tiene que quitarlo el manager"
+        arranque.quitar_corte(c)
+        assert not c.ruta_corte.exists()
+        assert esperar(lambda: estado_del_pod(c).get("estado") == "transmitiendo"), \
+            "al quitar el corte el pod en espera no arrancó la salida"
+        assert ff.vivo()
+    finally:
+        parar_y_esperar(pod, hilo)
+    assert resultado["codigo"] == arranque.SALIDA_OK
 
 
 def test_un_corte_previo_impide_que_el_pod_vuelva_a_transmitir(tmp_path):
     verificar_un_corte_previo_impide_que_el_pod_vuelva_a_transmitir(tmp_path)
+
+
+def test_el_reinicio_con_corte_conserva_la_medicion_del_corte(tmp_path):
+    """Re-review del #112: con `unless-stopped`, el arranque con un corte ya pedido
+    reescribía pod.json con `corte_ms` en None y la medición del corte que pide #47 se
+    perdía en el primer reinicio. El arranque relee el estado previo: si es del mismo
+    corte, su `corte_ms` se conserva en el estado nuevo."""
+    c = cfg(tmp_path)
+    arranque.pedir_corte(c)
+    corte_en = float(c.ruta_corte.read_text())
+    c.ruta_estado.parent.mkdir(parents=True, exist_ok=True)
+    c.ruta_estado.write_text(json.dumps(
+        {"estado": "cortado", "corte_en_epoch": corte_en, "corte_ms": 1234}))
+    ff = Servicio("ffmpeg", py(DORMIR), listo=lambda: True, log=tmp_path / "ffmpeg.log")
+    pod = pod_de(tmp_path, [ff], cfg=c)
+    hilo, resultado = arrancar_en_hilo(pod)
+    try:
+        assert esperar(lambda: estado_del_pod(c).get("estado") == "cortado")
+        estado = estado_del_pod(c)
+        assert estado["corte_en_epoch"] == corte_en
+        assert estado["corte_ms"] == 1234, \
+            f"el reinicio pisó la medición del corte: corte_ms={estado['corte_ms']}"
+        assert not ff.vivo(), "el pod transmitió pese a haber un corte pedido"
+    finally:
+        parar_y_esperar(pod, hilo)
+    assert resultado["codigo"] == arranque.SALIDA_OK
 
 
 def test_en_un_corte_ffmpeg_se_detiene_primero(tmp_path):

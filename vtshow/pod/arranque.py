@@ -25,11 +25,14 @@ El corte directo (issue #47): si aparece el archivo `corte` en la carpeta del co
 cuando el Conductor o el NAS no responden, porque no pasa por ninguno de los dos. El estado en disco
 anota cuándo se pidió y cuánto tardó FFmpeg en detenerse (`corte_ms`): el corte se mide, no se supone.
 El corte SOBREVIVE a los reinicios: un archivo `corte` presente al arrancar impide transmitir (el pod
-sale con 0 sin arrancar ninguna pieza) hasta que el manager lo quite (`vtshow pod reanudar`). En el
+no arranca ninguna pieza) hasta que el manager lo quite (`vtshow pod reanudar`). En el
 despliegue la carpeta del corte es un volumen de Docker (`VTSHOW_POD_CORTE_DIR`): el archivo sobrevive
 al contenedor detenido, `reanudar` se puede correr con el pod parado vía `docker compose run` (que
 comparte el volumen) y el servicio puede usar `restart: unless-stopped` — tras reiniciar la PC el pod
-vuelve solo, y si hay un corte pedido, arranca, lo ve y sale con 0 sin transmitir.
+vuelve solo, y si hay un corte pedido, arranca, lo ve y se queda ESPERANDO sin transmitir: salir con 0
+era un ciclo de arrancar-y-salir con `unless-stopped` (Docker levanta el contenedor otra vez), y cada
+arranque reescribía el estado con la medición del corte en None. Esperando, la medición se conserva
+(el estado previo se relee al arrancar) y al quitar el corte el pod arranca la salida sin reiniciar.
 """
 from __future__ import annotations
 
@@ -253,6 +256,7 @@ class Pod:
         self._inicio = reloj()
         self._corte_en: float | None = None         # cuándo se pidió el corte directo (epoch), si se pidió
         self._ffmpeg_detenido_en: float | None = None
+        self._corte_ms_previo: int | None = None    # la medición de un corte ya detenido en una corrida anterior
         self._cortado = False
 
     def pedir_parar(self, *_):
@@ -267,9 +271,12 @@ class Pod:
                                      "vivo": s.vivo(), "reinicios": s.reinicios} for s in self.servicios},
             "ffmpeg": progreso, "ffmpeg_actualizado_epoch": progreso_epoch, "advertencias_ffmpeg": advertencias,
             "ultimas_advertencias_ffmpeg": list(self.estado.ultimas_advertencias),
+            # Al mezclar con el PR #103: este dict conserva los campos `corte_*` de #47
+            # junto al `destino` tomado de `destino_efectivo` que trae ese PR; conviven.
             "corte_en_epoch": self._corte_en,
             "corte_ms": (round((self._ffmpeg_detenido_en - self._corte_en) * 1000)
-                         if self._corte_en is not None and self._ffmpeg_detenido_en is not None else None),
+                         if self._corte_en is not None and self._ffmpeg_detenido_en is not None
+                         else self._corte_ms_previo),
             "destino": _sin_clave(self.cfg.destino),
         }
         ruta = self.cfg.ruta_estado
@@ -326,6 +333,18 @@ class Pod:
                 return ruta.stat().st_mtime
             except OSError:
                 return self.reloj()
+
+    def _estado_previo(self) -> dict:
+        """El estado en disco de una corrida anterior, si quedó uno legible.
+
+        Al arrancar con un corte ya pedido, la medición de ese corte (`corte_ms`) vive
+        solo aquí: el proceso nuevo aún no detuvo ningún FFmpeg. Sin releerlo, el primer
+        `escribir_estado` de la corrida nueva lo pisaba con None (re-review del #112)."""
+        try:
+            datos = json.loads(self.cfg.ruta_estado.read_text("utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return datos if isinstance(datos, dict) else {}
 
     def _reintentar_muertos(self) -> bool:
         """¿Se repuso todo lo que cayó? Solo las piezas reiniciables (el Conductor) y solo hasta su tope de
@@ -386,14 +405,26 @@ class Pod:
         corte_previo = self._corte_pedido()
         if corte_previo is not None:
             # El corte sobrevive a los reinicios: con el archivo presente el pod NO transmite.
-            # Sale con 0 (y compose no lo reinicia: `restart: on-failure`) hasta que el manager
-            # quite el corte con `vtshow pod reanudar`.
+            # Se queda ESPERANDO a que el manager quite el corte (`vtshow pod reanudar`), no
+            # sale: con `restart: unless-stopped` una salida con 0 hacía que Docker levantara
+            # el mismo contenedor una y otra vez (ciclo de arrancar-y-salir), y cada arranque
+            # reescribía pod.json con la medición del corte en None. La medición de la corrida
+            # que sí detuvo FFmpeg se conserva releyendo el estado previo (re-review del #112).
             self._corte_en, self._cortado = corte_previo, True
+            previo = self._estado_previo()
+            if previo.get("corte_en_epoch") == corte_previo and isinstance(previo.get("corte_ms"), int):
+                self._corte_ms_previo = previo["corte_ms"]
             self.fase = "cortado"
             self.motivo = "hay un corte pedido sin quitar: no se transmite"
-            _registrar("hay un corte pedido sin quitar: el pod no arranca la salida")
+            _registrar("hay un corte pedido sin quitar: el pod no arranca la salida y espera")
             self.escribir_estado()
-            return SALIDA_OK
+            while not self._parar.is_set() and self._corte_pedido() is not None:
+                self._parar.wait(self.periodo_s)
+            if self._parar.is_set():
+                return SALIDA_OK
+            _registrar("el corte se quitó: el pod arranca la salida")
+            self._corte_en, self._cortado, self._corte_ms_previo = None, False, None
+            self.fase, self.motivo = "arrancando", ""
         try:
             self.arrancar()
         except ErrorArranque as e:
