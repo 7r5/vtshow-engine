@@ -76,3 +76,25 @@ def test_xvfb_pulseaudio_y_la_escena():
     assert s[:3] == ["pactl", "load-module", "module-null-sink"] and "sink_name=escena" in s
     e = cmd.argv_servidor_escena(c, "/x")
     assert opcion(e, "--bind") == "127.0.0.1" and opcion(e, "--directory") == "/x"       # la escena no sale del contenedor
+
+
+# ── FFmpeg sin páginas enormes (issue #15) ───────────────────────────
+
+def verificar_ffmpeg_sin_thp():
+    """En Linux el pod lanza FFmpeg por `vtshow.pod.sin_thp`, con la línea de FFmpeg intacta detrás."""
+    import sys
+    c = Config()
+    a = cmd.argv_ffmpeg_pod(c)
+    if sys.platform.startswith("linux"):
+        assert a[:4] == [sys.executable, "-m", "vtshow.pod.sin_thp", "--"], f"FFmpeg arranca con THP: {a[:4]}"
+        assert a[4:] == cmd.argv_ffmpeg(c)
+    else:
+        assert a == cmd.argv_ffmpeg(c)
+
+
+def test_ffmpeg_arranca_sin_paginas_enormes():
+    verificar_ffmpeg_sin_thp()
+
+
+def test_ffmpeg_con_paginas_enormes_solo_a_proposito():
+    assert cmd.argv_ffmpeg_pod(Config(ffmpeg_sin_thp=False)) == cmd.argv_ffmpeg(Config())
