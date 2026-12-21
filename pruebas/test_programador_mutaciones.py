@@ -48,6 +48,10 @@ class Escenario27:
 
     def tick(self):
         self.p.fila.tomar("pod")          # el latido del Conductor que pide el preflight
+        # El pod sano que pide el preflight del pod (#28, choque con #104 anotado por
+        # Claudio): sin su reporte la sesión se queda en preflight y aborta al inicio.
+        self.p.salud.reportar_pod({"pagina_ms": 120, "escena": "YA COMENZAMOS", "audio_db": -18.0,
+                                   "mediamtx": True, "ffmpeg": True})
         self.nucleo.programador.tick()
 
     def avanzar_a(self, momento):
