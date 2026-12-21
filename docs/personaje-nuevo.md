@@ -25,6 +25,11 @@ Qué hay que rellenar en el paquete (todo con el personaje de ejemplo como guía
 - `recetas/`: qué decir en cada situación (apertura, canción, sub, cierre…), en Markdown.
 - `escenas.yaml`, `avatar.yaml`, `arte/`: las escenas del show y el arte del avatar
   (los binarios no van en el repo: ver `docs/escenas.md` y el manifiesto de arte).
+  **Ojo con la escena inicial:** el preflight del pod (#28) revisa que el audio del stream
+  suene antes de abrir, y eso supone que la escena inicial tiene música (`musica:` en su
+  entrada del escenario). Si tu escena inicial es silenciosa a propósito, el chequeo de
+  audio no aplica y se salta — pero entonces un stream mudo de verdad tampoco se detecta
+  antes de abrir.
 - `limites.yaml`, `chat.yaml`, `cerebro.yaml`, `canto.yaml`, `frases.yaml`, `manager.yaml`:
   límites del show, redes y enlaces permitidos, presupuesto del Cerebro, canto y frases
   de respaldo.

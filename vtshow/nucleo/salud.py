@@ -10,8 +10,32 @@ from __future__ import annotations
 import threading
 from typing import Protocol
 
-from ..db import Base
+from pydantic import BaseModel, Field
+
+from ..db import Base, a_json, de_json
 from ..reloj import Reloj, SEGUNDO
+
+
+class ReportePod(BaseModel):
+    """El estado del pod, tipado: lo que el Conductor del pod mide y el preflight cree.
+
+    Antes era un `dict` libre y un valor mal puesto (p. ej. un `audio_db` que no es número)
+    reventaba dentro del preflight y trababa la sesión. Con el modelo, un reporte mal
+    formado se rechaza al entrar (la API responde 422 y `reportar_pod` lanza ValueError)
+    y nunca llega a la base; lo que sí es número queda como número. Todos los campos son
+    opcionales: lo que el pod no pudo medir va en None, y cada chequeo decide qué hace
+    con un «no sé».
+
+    Sin `extra="forbid"`, como los demás modelos de entrada de la API: una clave ajena se
+    ignora y el cuerpo llega al handler, que es quien revisa el permiso (403). Con forbid,
+    un cuerpo con una clave de más respondía 422 antes del permiso y la ruta parecía
+    alcanzable para clientes que no son el Conductor (lo caza test_mcp).
+    """
+    pagina_ms: int | None = Field(None, ge=0)
+    escena: str | None = Field(None, max_length=100)
+    audio_db: float | None = Field(None, ge=-200.0, le=100.0)
+    mediamtx: bool | None = None
+    ffmpeg: bool | None = None
 
 
 class Notificador(Protocol):
@@ -81,6 +105,39 @@ class Salud:
 
     def ultimo(self, componente: str) -> int | None:
         return self.db.valor("SELECT ultimo_trabajo_en FROM latidos WHERE componente = ?", (componente,))
+
+    # ── el reporte del pod ────────────────────────────────────────
+
+    def reportar_pod(self, reporte: "ReportePod | dict") -> None:
+        """El Conductor del pod reporta su estado (página, escena, audio, salida) por su propio
+        canal (endpoint `POST …/pod`, no el latido del Conductor: reportar no lo mantiene vivo).
+
+        Se valida contra `ReportePod` antes de guardar: un reporte mal formado lanza ValueError
+        aquí y no llega a la base. Vive como el detalle (JSON) del latido «pod»: es otro
+        componente en la misma tabla, así que el sondeo de la fila del Conductor no lo pisa.
+        Sin throttle de escritura: reporta cada ~30 s.
+        """
+        datos = reporte if isinstance(reporte, ReportePod) else ReportePod.model_validate(reporte)
+        ahora = self.reloj.ahora()
+        self.db.ejecutar(
+            "INSERT INTO latidos (componente, ultimo_trabajo_en, detalle) VALUES ('pod', ?, ?) "
+            "ON CONFLICT (componente) DO UPDATE SET ultimo_trabajo_en = excluded.ultimo_trabajo_en, "
+            "detalle = excluded.detalle",
+            (ahora, a_json(datos.model_dump())))
+
+    def reporte_pod(self) -> tuple[ReportePod | None, int | None]:
+        """(el último reporte del pod, hace cuánto llegó en ms). (None, None) si nunca reportó
+        o si lo guardado no valida contra `ReportePod` (no debería pasar: se valida al entrar)."""
+        fila = self.db.uno("SELECT ultimo_trabajo_en, detalle FROM latidos WHERE componente = 'pod'")
+        if fila is None or not fila["detalle"]:
+            return None, None
+        datos = de_json(fila["detalle"], None)
+        if not isinstance(datos, dict):
+            return None, None
+        try:
+            return ReportePod.model_validate(datos), self.reloj.ahora() - fila["ultimo_trabajo_en"]
+        except ValueError:
+            return None, None
 
     def alarma(self, fuente: str, severidad: str, mensaje: str, clave: str | None = None) -> int | None:
         """Levanta una alarma. Con clave, una falla abierta no se duplica."""

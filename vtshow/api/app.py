@@ -18,6 +18,7 @@ from ..errores import ErrorVtshow, NoAutenticado, SinPermiso
 from ..nucleo import cerebro, chat, consumo, redacciones, ritmo
 from ..nucleo.app import Nucleo
 from ..nucleo.eventos import Evento, procesar
+from ..nucleo.salud import ReportePod
 from ..nucleo.personaje import NucleoPersonaje
 from ..recetas import RecetaInvalida
 from .auth import Credencial, Tokens
@@ -387,6 +388,28 @@ def crear_app(nucleo: Nucleo, tokens: Tokens, *, programar_cada_s: float | None 
             raise SinPermiso("sin_permiso", "cada componente solo late por sí mismo")
         nucleo.personaje(slug).salud.latido(cuerpo.componente, cuerpo.detalle)
         return {"ok": True}
+
+    @app.post(P + "/pod")
+    def reporte_pod(cuerpo: ReportePod, slug: str, cred: Credencial = Depends(credencial)):
+        """El reporte del pod (#28), por su propio endpoint: NO es un latido del Conductor.
+
+        Antes viajaba dentro de `POST /latido` y cada reporte refrescaba el latido del
+        Conductor, así que un Conductor con el bucle principal colgado seguía «vivo» para
+        el preflight y para la alarma de 60 s. Aquí solo se guarda el reporte (componente
+        «pod» de la salud); el latido del Conductor lo refresca su sondeo de la fila y
+        nada más. El cuerpo es el modelo tipado `ReportePod`: un valor mal formado
+        responde 422 y no llega a la base.
+        """
+        if cred.cliente != "conductor" or not ("*" in cred.personajes or slug in cred.personajes):
+            raise SinPermiso("sin_permiso", "el estado del pod solo lo reporta el Conductor")
+        p = nucleo.personaje(slug)
+        p.salud.reportar_pod(cuerpo)
+        # La respuesta dice en qué estado está la sesión según el Núcleo: es la única
+        # fuente que sabe si hay show al aire. El Conductor la usa para decidir si
+        # puede pedir la escena inicial sin pisar un stream en vivo (un Conductor
+        # recién reiniciado no lo sabe por sí mismo; review de Claudio en #105).
+        s = p.fila.sesion_activa()
+        return {"ok": True, "sesion": s["estado"] if s else None}
 
     # Cerebro ──────────────────────────────────────────────────────
     @app.get(P + "/contexto")

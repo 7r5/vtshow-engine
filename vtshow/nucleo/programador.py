@@ -46,10 +46,22 @@ def chequeo_conductor_vivo(p: "NucleoPersonaje") -> str | None:
 
 
 def chequeo_frenos_viejos(p: "NucleoPersonaje") -> str | None:
-    """Un freno puesto antes del stream se revoca solo: nunca más un stop.txt olvidado."""
+    """Un freno puesto antes del stream se revoca solo: nunca más un stop.txt olvidado.
+
+    Solo se revocan los frenos puestos ANTES de que se abriera la sesión en preflight
+    (su `creada_en`). Como el preflight se reevalúa en cada tick hasta la hora de
+    inicio, revocar «todo freno vigente» revocaba también el que el manager pone
+    DURANTE esos minutos — justo cuando ve que el pod falla — y el stream salía sin
+    el freno en cuanto el pod se curaba (review de Claudio en #105). Un freno puesto
+    desde la apertura de la sesión es una orden para ESTE stream y no se toca.
+    Sin sesión activa no hay apertura contra la que comparar: no se revoca nada.
+    """
+    s = p.fila.sesion_activa()
+    if s is None:
+        return None
     ahora = p.reloj.ahora()
     viejos = p.db.todos("SELECT id, nombre, autor, motivo FROM interruptores WHERE revocado_en IS NULL "
-                        "AND caduca_en > ?", (ahora,))
+                        "AND caduca_en > ? AND desde < ?", (ahora, s["creada_en"]))
     for f in viejos:
         p.db.ejecutar("UPDATE interruptores SET revocado_en = ?, revocado_por = 'preflight' WHERE id = ?",
                       (ahora, f["id"]))
@@ -58,7 +70,129 @@ def chequeo_frenos_viejos(p: "NucleoPersonaje") -> str | None:
     return None
 
 
-CHEQUEOS_POR_DEFECTO: list[Chequeo] = [chequeo_frenos_viejos, chequeo_conductor_vivo]
+POD_REPORTE_MAX_MS = 2 * MINUTO     # el mismo margen que «el Conductor sondea la fila»
+PAGINA_VIVA_MS = 3000               # el mismo umbral que la salud de la página de escenas (su /v1/salud)
+SILENCIO_DB = -60.0                 # a este nivel o menos, lo que sale es silencio digital, no audio
+
+
+def _reporte_pod(p: "NucleoPersonaje"):
+    """El reporte del pod (un `ReportePod` tipado), solo si llegó y no venció; si no hay, los
+    chequeos del pod no juzgan (de eso ya avisa `chequeo_pod_reporta`, para no repetir el
+    mismo motivo cinco veces)."""
+    reporte, edad = p.salud.reporte_pod()
+    if reporte is None or edad is None or edad > POD_REPORTE_MAX_MS:
+        return None
+    return reporte
+
+
+def chequeo_pod_reporta(p: "NucleoPersonaje") -> str | None:
+    """Un pod caído no reporta: sin reporte fresco no hay nada que el preflight pueda creer.
+
+    Sin interruptor: estos chequeos no se pueden apagar por personaje. Hoy el pod es el
+    único despliegue que transmite, así que un preflight sin pod no tiene qué abrir; si un
+    día hay un despliegue sin pod, este chequeo es donde va su excepción, no un flag suelto.
+    """
+    if _reporte_pod(p) is None:
+        return "el pod no reportó su estado (sin reporte o vencido)"
+    return None
+
+
+def chequeo_pod_pagina(p: "NucleoPersonaje") -> str | None:
+    r = _reporte_pod(p)
+    if r is None:
+        return None
+    edad = r.pagina_ms
+    if edad is None:
+        return "la página del pod no reporta su estado"
+    if edad >= PAGINA_VIVA_MS:
+        return f"la página del pod está muda (su último reporte es de hace {edad} ms)"
+    return None
+
+
+def _montaje_escenas(p: "NucleoPersonaje"):
+    """El montaje de escenas del personaje; None si no tiene escenas web o no se pudo leer.
+
+    Ojo: si el paquete está incompleto (`EscenasIncompletas`) regresa None y el chequeo de
+    escena se salta EN SILENCIO. Es a propósito: un paquete incompleto ya falla por su lado
+    (`vtshow validar` lo rechaza y el servidor de escenas no levanta), así que el preflight
+    no repite ese diagnóstico; aquí solo se juzga la escena cuando se conoce la esperada.
+    """
+    from ..escenas import config as escenas_cfg
+    if not escenas_cfg.hay(p.paquete.ruta):
+        return None
+    try:
+        return escenas_cfg.cargar(p.paquete.ruta)
+    except escenas_cfg.EscenasIncompletas:
+        return None
+
+
+def _escena_inicial(p: "NucleoPersonaje") -> str | None:
+    """La escena con la que abre la página del personaje; None si no tiene escenas web o no se pudo leer."""
+    montaje = _montaje_escenas(p)
+    return montaje.escenario.inicial if montaje is not None else None
+
+
+def _inicial_tiene_musica(p: "NucleoPersonaje") -> bool:
+    """¿La escena inicial suena? Sin montaje legible se supone que sí (se chequea el audio)."""
+    montaje = _montaje_escenas(p)
+    if montaje is None:
+        return True
+    escena = next((e for e in montaje.escenario.escenas if e.nombre == montaje.escenario.inicial), None)
+    return escena is None or escena.musica is not None
+
+
+def chequeo_pod_escena_inicial(p: "NucleoPersonaje") -> str | None:
+    r = _reporte_pod(p)
+    if r is None:
+        return None
+    esperada = _escena_inicial(p)
+    if esperada is None:
+        return None
+    actual = r.escena
+    if actual is None:
+        return "el pod no dice en qué escena está la página"
+    if actual != esperada:
+        return f"la página está en la escena «{actual}» y la inicial del personaje es «{esperada}»"
+    return None
+
+
+def chequeo_pod_audio(p: "NucleoPersonaje") -> str | None:
+    """Que el audio de verdad llegue al stream: el pod mide el nivel de lo que sale (dB).
+
+    Supone que la escena inicial tiene música (la de espera suena antes de abrir): si la
+    escena inicial del personaje es silenciosa (sin `musica` en su escenario), el chequeo
+    no aplica y se salta, porque ese stream «en silencio» es el correcto antes de abrir.
+    Ver docs/personaje-nuevo.md.
+    """
+    r = _reporte_pod(p)
+    if r is None:
+        return None
+    if not _inicial_tiene_musica(p):
+        return None
+    nivel = r.audio_db
+    if nivel is None:
+        return "el pod no midió el audio del stream"
+    if nivel <= SILENCIO_DB:
+        return f"el stream va en silencio (el audio medido es {nivel} dB)"
+    return None
+
+
+def chequeo_pod_salida(p: "NucleoPersonaje") -> str | None:
+    """MediaMTX y FFmpeg listos: sin receptor o sin codificador no hay stream que abrir."""
+    r = _reporte_pod(p)
+    if r is None:
+        return None
+    problemas = []
+    if r.mediamtx is not True:
+        problemas.append("MediaMTX no está listo")
+    if r.ffmpeg is not True:
+        problemas.append("FFmpeg no está transmitiendo")
+    return "; ".join(problemas) or None
+
+
+CHEQUEOS_POR_DEFECTO: list[Chequeo] = [chequeo_frenos_viejos, chequeo_conductor_vivo, chequeo_pod_reporta,
+                                       chequeo_pod_pagina, chequeo_pod_escena_inicial, chequeo_pod_audio,
+                                       chequeo_pod_salida]
 
 
 class Programador:
@@ -126,14 +260,45 @@ class Programador:
                 raise
             sesion_id = p.abrir_sesion(turno_ref=t["id"], inicio=t["inicio"], fin=t["fin"],
                                        modo_inicio=t["modo_inicio"], aire_desde=t["aire_desde"])
-            problemas = [m for m in (c(p) for c in self.chequeos) if m]
-            if problemas:
-                motivo = "; ".join(problemas)
-                p.poner_estado_sesion(sesion_id, "abortada", motivo)
-                self.anfitrion.poner_estado_turno(t["id"], "fallido", f"preflight: {motivo}")
-                self.anfitrion.salud.alarma("programador", "critica", f"preflight de {p.slug} falló: {motivo}")
-                continue
+            self._evaluar_preflight(p, t["id"], sesion_id, t["inicio"], ahora,
+                                     aire_desde=t["aire_desde"])
+
+    def _evaluar_preflight(self, p: "NucleoPersonaje", turno_id: int, sesion_id: int,
+                           inicio: int, ahora: int, aire_desde: int | None = None) -> bool:
+        """Corre los chequeos de una sesión en `preflight`. True si ya puede esperar al aire.
+
+        Cada chequeo va atrapado por separado: uno que truena (un dato raro, un paquete a
+        medias) cuenta como motivo de aborto de ESE chequeo, no como un `tick()` roto que
+        se salta a los demás personajes y deja la sesión trabada sin alarma.
+
+        Una falla NO aborta a la primera: el reporte del pod puede tener hasta 2 min y una
+        muestra de audio de 3 s puede caer en un silencio entre canciones. La sesión se
+        queda en `preflight` y los chequeos se reevalúan en cada tick hasta la hora de
+        inicio; solo si a esa hora sigue fallando se aborta, con alarma crítica.
+        Antes de eso no hay alarma: un tropiezo que se cura solo no es una falla del stream.
+
+        La «hora de inicio» aquí es la primera en que la sesión sale al aire: con
+        `aire_desde` (reprogramar con «al_aire_en_espera», #27) es esa, no la nueva.
+        """
+        limite = min(x for x in (inicio, aire_desde) if x is not None)
+        problemas = []
+        for c in self.chequeos:
+            try:
+                motivo = c(p)
+            except Exception as e:  # un chequeo roto no tumba el tick ni a los demás chequeos
+                motivo = f"el chequeo {getattr(c, '__name__', 'del preflight')} no se pudo correr ({type(e).__name__})"
+            if motivo:
+                problemas.append(motivo)
+        if not problemas:
             p.poner_estado_sesion(sesion_id, "espera")
+            return True
+        if ahora >= limite:
+            motivo = "; ".join(problemas)
+            p.poner_estado_sesion(sesion_id, "abortada", motivo)
+            if turno_id is not None:
+                self.anfitrion.poner_estado_turno(turno_id, "fallido", f"preflight: {motivo}")
+            self.anfitrion.salud.alarma("programador", "critica", f"preflight de {p.slug} falló: {motivo}")
+        return False
 
     def _cancelar_vencidos(self, ahora: int) -> None:
         self.anfitrion.db.ejecutar(
@@ -144,7 +309,14 @@ class Programador:
         s = p.fila.sesion_activa()
         if s is None:
             return
-        if s["estado"] == "espera":
+        if s["estado"] == "preflight":
+            # Reevaluar hasta la hora de inicio (ver `_evaluar_preflight`): si se cura,
+            # pasa a «espera» y, si la hora ya llegó, sale al aire en este mismo tick.
+            if self._evaluar_preflight(p, s["turno_ref"], s["id"], s["inicio_programado"], ahora,
+                                        aire_desde=s["aire_desde"]) \
+                    and ahora >= s["inicio_programado"]:
+                self._al_aire(p, s)
+        elif s["estado"] == "espera":
             if (s["modo_inicio"] == "al_aire_en_espera" and s["aire_desde"] is not None
                     and s["aire_desde"] <= ahora < s["inicio_programado"]):
                 self._al_aire_en_espera(p, s)
