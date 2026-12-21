@@ -46,9 +46,20 @@ limitador de ritmo), sin copiar código.
 - **Lo propio no se oye, ni tras un reinicio.** El `id` que regresa
   `liveChatMessages.insert` se guarda en un registro en disco
   (`ingesta-youtube-propios.json`) en cuanto la llamada vuelve, y al leer
-  se descarta por `mensaje_id`. Antes el registro era solo en memoria y
-  por texto: tras un reinicio a media transmisión, lo publicado volvía
-  como chat nuevo.
+  se descarta por `mensaje_id`. El id **no** se borra al ver el primer
+  eco: sale del registro solo cuando lo desplazan los más nuevos
+  (`PROPIOS_MAX`), porque tras un reinicio el historial de `list` vuelve
+  a traer el mensaje propio y tiene que seguir descartándose. Antes el
+  registro era solo en memoria y por texto: tras un reinicio a media
+  transmisión, lo publicado volvía como chat nuevo.
+- **El eco en vuelo tampoco se oye.** Entre llamar a `insert` y anotar
+  el `id` de su respuesta hay una ventana en la que el eco ya puede
+  llegar por `list` (la entrada corre en otro hilo), y si la respuesta
+  se pierde (`EnvioInseguro`) ese `id` nunca llega. Por eso la salida
+  guarda también el **texto** del mensaje en memoria antes de llamar, y
+  la entrada descarta por texto pendiente cuando el autor es el canal
+  dueño (`canal_id`). La anotación se consume con el eco: un mensaje
+  manual del dueño con el mismo texto, después, sí pasa.
 - **El fin del chat también llega en una respuesta 200.** Además de los
   errores `liveChatEnded`/`liveChatNotFound`, si la página de `list`
   trae `offlineAt` el chat guardado se da por terminado y se rebusca la

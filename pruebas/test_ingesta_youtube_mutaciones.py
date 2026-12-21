@@ -99,6 +99,29 @@ def test_sin_descarte_de_propios_el_personaje_se_oye_a_si_mismo(p, tmp_path):
             t.verificar_los_mensajes_propios_se_descartan, p, tmp_path)
 
 
+def test_si_descartar_borrara_el_id_el_propio_volveria_tras_un_reinicio(p, tmp_path):
+    """Mutación: `descartar` borra el id al primer eco (la conducta vieja) → tras un reinicio,
+    el historial de `list` vuelve a traer el mensaje propio y entra como chat nuevo."""
+    def descartar_roto(self, mensaje_id):
+        with self._candado:
+            if mensaje_id not in self._ids:
+                return False
+            self._ids.remove(mensaje_id)
+            self._guardar()
+            return True
+
+    detecta(lambda mp: mp.setattr(youtube.RegistroPropios, "descartar", descartar_roto),
+            t.verificar_el_propio_no_vuelve_tras_reinicio, p, tmp_path)
+
+
+def test_sin_descarte_por_texto_en_vuelo_el_eco_temprano_se_entrega(p, reloj, tmp_path):
+    """Mutación: el texto pendiente en vuelo nunca descarta → el eco que llega por `list`
+    antes de que `insertar` responda (aún sin id anotado) se entrega como chat nuevo."""
+    detecta(lambda mp: mp.setattr(youtube.AdaptadorYouTube, "_descartar_texto_en_vuelo",
+                                  lambda self, texto: False),
+            t.verificar_el_eco_en_vuelo_se_descarta_por_texto, p, reloj, tmp_path)
+
+
 def test_sin_espaciado_la_cuota_se_acaba_a_media_tarde(tmp_path):
     """Mutación: el intervalo nunca se estira → desde el 80 % se sigue sondeando al ritmo de la API."""
     detecta(lambda mp: mp.setattr(PresupuestoCuota, "intervalo_lectura_ms",

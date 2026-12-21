@@ -13,10 +13,10 @@ import pytest
 import yaml
 
 from vtshow.ingesta import secretos_youtube as secretos
-from vtshow.ingesta.base import RegistroEnviados
+from vtshow.ingesta.base import EnvioInseguro, RegistroEnviados
 from vtshow.ingesta.cliente import ClienteLocal, ErrorRed
 from vtshow.ingesta.youtube import (AdaptadorYouTube, ApiYouTube, ErrorCuota, PresupuestoCuota,
-                                    evento_desde_mensaje)
+                                    RegistroPropios, evento_desde_mensaje)
 from vtshow.nucleo import chat as chat_nucleo
 
 from conftest import en_vivo
@@ -397,6 +397,144 @@ def test_la_salida_guarda_en_disco_el_id_que_regresa_insertar(p, reloj, tmp_path
 
 def test_los_mensajes_propios_no_se_contestan_a_si_mismos(p, tmp_path):
     verificar_los_mensajes_propios_se_descartan(p, tmp_path)
+
+
+_CORRIDAS_REINICIO = [0]
+
+
+def verificar_el_propio_no_vuelve_tras_reinicio(p, tmp_path):
+    """Leer el eco, reiniciar y volver a leer: el mensaje propio no reaparece como chat.
+
+    El primer `list` ve el eco y lo descarta; tras el reinicio, `list` sin
+    `pageToken` trae otra vez el historial completo. Si `descartar` borrara
+    el id al primer eco, el segundo adaptador (vistos nuevos, en memoria)
+    entregaría el mensaje propio como chat nuevo.
+    """
+    _CORRIDAS_REINICIO[0] += 1
+    n = _CORRIDAS_REINICIO[0]
+    yt_id, texto = f"yt-propio-reinicio-{n}", f"texto propio del reinicio {n}"
+    cred, ruta = credenciales(tmp_path)
+    ruta_propios = tmp_path / f"propios-reinicio-{n}.json"
+    RegistroPropios(ruta_propios).registrar(yt_id)         # el id que regresó `insertar`
+    paginas = {"": {"nextPageToken": "p2", "pollingIntervalMillis": 1000,
+                    "items": [mensaje(yt_id, texto, canal="UC-mentira", nombre="Pixela")]},
+               "p2": {"pollingIntervalMillis": 1000, "items": []}}
+    ad = AdaptadorYouTube(ClienteLocal(p), _api_con_paginas(cred, ruta, paginas), CHAT,
+                          propios=RegistroPropios(ruta_propios), dormir=lambda s: None)
+    assert ad.paso_entrada() == 0                          # el primer eco se descarta…
+    ad_reinicio = AdaptadorYouTube(ClienteLocal(p), _api_con_paginas(cred, ruta, paginas), CHAT,
+                                   propios=RegistroPropios(ruta_propios),   # se relee de disco
+                                   dormir=lambda s: None)  # vistos nuevos: viven solo en memoria
+    assert ad_reinicio.paso_entrada() == 0                 # …y tras el reinicio sigue descartándose
+    textos = [f["texto"] for f in p.db.todos("SELECT texto FROM interacciones")]
+    assert texto not in textos
+
+
+def test_el_mensaje_propio_no_vuelve_tras_un_reinicio(p, tmp_path):
+    verificar_el_propio_no_vuelve_tras_reinicio(p, tmp_path)
+
+
+_CORRIDAS_EN_VUELO = [0]
+
+
+def verificar_el_eco_en_vuelo_se_descarta_por_texto(p, reloj, tmp_path):
+    """El eco que llega por `list` ANTES de que `insertar` responda se descarta por texto pendiente.
+
+    En esa ventana aún no hay id que anotar en el registro de propios: lo
+    único que consta es el texto que la salida guardó en memoria antes de
+    llamar, y el autor del eco es el canal dueño (`cred.canal_id`).
+    """
+    _CORRIDAS_EN_VUELO[0] += 1
+    n = _CORRIDAS_EN_VUELO[0]
+    yt_id, texto = f"yt-eco-en-vuelo-{n}", f"texto en vuelo {n}"
+
+    class ApiEnVuelo:
+        """Su `insertar` primero deja que la entrada lea el eco y solo después responde."""
+
+        def __init__(self, cred_):
+            self.cred = cred_
+            self.cobrar = None
+            self.ad = None
+            self.insertados = 0
+            self._eco_leido = False
+
+        def listar(self, live_chat_id, page_token=None):
+            if self._eco_leido:
+                return {"pollingIntervalMillis": 1000, "items": []}
+            self._eco_leido = True
+            return {"pollingIntervalMillis": 1000,
+                    "items": [mensaje(yt_id, texto, canal="UC-mentira", nombre="Pixela")]}
+
+        def insertar(self, live_chat_id, texto_):
+            self.insertados += 1
+            self.ad.paso_entrada()                         # el eco llega antes que la respuesta
+            return {"id": yt_id}
+
+        def chat_en_vivo(self):
+            return CHAT
+
+    en_vivo(p, reloj)
+    p.paquete.chat.redes = ["youtube"]
+    chat_nucleo.encolar(p, texto=texto, origen="manager", clave=f"en-vuelo-{n}")
+    cred, ruta = credenciales(tmp_path)
+    api = ApiEnVuelo(cred)
+    ad = AdaptadorYouTube(ClienteLocal(p), api, CHAT,
+                          enviados=RegistroEnviados(tmp_path / f"enviados-vuelo-{n}.json"),
+                          propios=RegistroPropios(tmp_path / f"propios-vuelo-{n}.json"),
+                          dormir=lambda s: None)
+    api.ad = ad
+    assert ad.paso_salida() is True
+    assert api.insertados == 1
+    textos = [f["texto"] for f in p.db.todos("SELECT texto FROM interacciones")]
+    assert texto not in textos                             # el eco en vuelo no se entregó como chat
+
+
+def test_el_eco_que_llega_antes_de_la_respuesta_del_insert_se_descarta(p, reloj, tmp_path):
+    verificar_el_eco_en_vuelo_se_descarta_por_texto(p, reloj, tmp_path)
+
+
+def test_el_eco_de_un_envio_inseguro_se_descarta_por_texto_pendiente(p, reloj, tmp_path):
+    """Si la respuesta del `insert` se pierde (`EnvioInseguro`), el eco se descarta por texto.
+
+    No hay id que anotar (la respuesta nunca volvió), pero el mensaje sí
+    pudo salir: su texto quedó pendiente en vuelo y el eco del canal dueño
+    se descarta por ahí. La anotación se consume con ese eco: un mensaje
+    manual del dueño con el mismo texto, después, sí pasa.
+    """
+    texto = "mensaje cuya respuesta se perdió"
+    paginas = [{"pollingIntervalMillis": 1000,
+                "items": [mensaje("yt-eco-perdido", texto, canal="UC-mentira", nombre="Pixela")]},
+               {"pollingIntervalMillis": 1000,
+                "items": [mensaje("yt-manual-tras-eco", texto, canal="UC-mentira", nombre="Pixela")]},
+               {"pollingIntervalMillis": 1000, "items": []}]
+
+    class ApiInsegura:
+        def __init__(self, cred_):
+            self.cred = cred_
+            self.cobrar = None
+
+        def listar(self, live_chat_id, page_token=None):
+            return paginas.pop(0) if paginas else {"pollingIntervalMillis": 1000, "items": []}
+
+        def insertar(self, live_chat_id, texto_):
+            raise EnvioInseguro("se perdió la respuesta de mentira")
+
+        def chat_en_vivo(self):
+            return CHAT
+
+    en_vivo(p, reloj)
+    p.paquete.chat.redes = ["youtube"]
+    chat_nucleo.encolar(p, texto=texto, origen="manager", clave="envio-inseguro-yt")
+    cred, ruta = credenciales(tmp_path)
+    ad = AdaptadorYouTube(ClienteLocal(p), ApiInsegura(cred), CHAT,
+                          enviados=RegistroEnviados(tmp_path / "enviados-inseguro.json"),
+                          propios=RegistroPropios(tmp_path / "propios-inseguro.json"),
+                          dormir=lambda s: None)
+    assert ad.paso_salida() is True                        # salió (o pudo salir); la respuesta se perdió
+    assert ad.paso_entrada() == 0                          # el eco se descarta por texto pendiente…
+    assert ad.paso_entrada() == 1                          # …y el manual del dueño, mismo texto, sí pasa
+    textos = [f["texto"] for f in p.db.todos("SELECT texto FROM interacciones")]
+    assert textos.count(texto) == 1                        # solo el manual; el eco, no
 
 
 # ── el chat que termina: borrar el id y rebuscar ──────────────────

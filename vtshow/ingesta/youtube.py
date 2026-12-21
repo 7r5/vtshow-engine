@@ -51,7 +51,14 @@ Lo propio no se oye: los mensajes que el adaptador inserta regresan por
 momento en que la llamada vuelve, y al leer se descarta por
 `mensaje_id`: un reinicio a media transmisión ya no hace que el personaje
 se oiga a sí mismo, y un mensaje manual del dueño (otro id, aunque repita
-el texto) sí pasa.
+el texto) sí pasa. El id NO se borra al ver el primer eco: sale del
+registro solo cuando lo desplazan los más nuevos (`PROPIOS_MAX`), porque
+tras un reinicio el historial de `list` (sin `pageToken`) vuelve a traer
+el mensaje propio y tiene que seguir descartándose. Y mientras el
+`insert` está en vuelo todavía no hay id que anotar: el texto del mensaje
+se guarda en memoria antes de llamar y el eco que llegue en esa ventana
+—o el de un envío cuya respuesta se perdió (`EnvioInseguro`)— se descarta
+también por texto pendiente, siempre que el autor sea `cred.canal_id`.
 
 Sin chat no se gira: el hilo de salida, cuando aún no hay transmisión (o
 el chat terminó), espera dormido —en tramos cortos, revisando si ya hay
@@ -393,13 +400,16 @@ class RegistroPropios:
             self._guardar()
 
     def descartar(self, mensaje_id: str) -> bool:
-        """True si el id era de un mensaje propio (y se consume: ya no consta)."""
+        """True si el id es de un mensaje propio. El id NO se borra al descartar.
+
+        Borrarlo al primer eco dejaba pasar el mismo mensaje tras un
+        reinicio: el historial que `list` trae sin `pageToken` lo vuelve a
+        entregar y el registro de vistos vive solo en memoria. El id sale
+        solo por antigüedad, cuando lo desplazan los más nuevos
+        (`PROPIOS_MAX`, el `maxlen` de la cola).
+        """
         with self._candado:
-            if mensaje_id not in self._ids:
-                return False
-            self._ids.remove(mensaje_id)
-            self._guardar()
-            return True
+            return mensaje_id in self._ids
 
     def __contains__(self, mensaje_id: str) -> bool:
         with self._candado:
@@ -441,6 +451,12 @@ class AdaptadorYouTube:
         self.buscar_chat = buscar_chat or api.chat_en_vivo
         self.cadencia_rebusqueda_s = cadencia_rebusqueda_s
         self._reloj_mono = reloj_mono
+        # Los textos de los inserts en vuelo (y de los que perdieron su
+        # respuesta): aún no hay id que anotar en `RegistroPropios`, así que
+        # el eco que llegue en esa ventana se descarta por texto pendiente.
+        # Solo en memoria y acotado como el registro de ids.
+        self._textos_en_vuelo: deque[str] = deque(maxlen=PROPIOS_MAX)
+        self._candado_en_vuelo = threading.Lock()
         self._proxima_busqueda = 0.0
         self._dia_cuota_visto = presupuesto.dia if presupuesto is not None else None
         if presupuesto is not None:
@@ -531,18 +547,45 @@ class AdaptadorYouTube:
         Se descarta por `mensaje_id`: el `id` que regresó `insertar` quedó
         guardado en el registro en disco (`RegistroPropios`), así que el
         descarte sobrevive a un reinicio. Un mensaje manual del dueño lleva
-        otro id y sí pasa, aunque repita el texto de uno enviado. Al
-        descartarlo se consume el registro de ese id.
+        otro id y sí pasa, aunque repita el texto de uno enviado. El id no
+        se consume al descartar: tras un reinicio el historial vuelve a
+        traer el mismo mensaje y tiene que seguir descartándose.
+
+        Y si el eco llega antes de que `insertar` responda (o la respuesta
+        se perdió, `EnvioInseguro`), aún no hay id anotado: se descarta
+        por el texto que quedó pendiente en vuelo, solo cuando el autor es
+        el canal dueño (`cred.canal_id`).
         """
         canal = getattr(self.api.cred, "canal_id", "")
         if not canal or evento.get("usuario_id") != canal:
             return False
-        return self.propios.descartar(str(evento.get("mensaje_id") or ""))
+        if self.propios.descartar(str(evento.get("mensaje_id") or "")):
+            return True
+        return self._descartar_texto_en_vuelo(str(evento.get("texto") or ""))
 
     def _anotar_propio(self, respuesta) -> None:
         """Guarda en el registro en disco el `id` que regresó `insertar`, en cuanto vuelve."""
         if isinstance(respuesta, dict) and respuesta.get("id"):
             self.propios.registrar(str(respuesta["id"]))
+
+    # textos en vuelo: el hueco entre llamar a `insertar` y anotar su id ──
+
+    def _anotar_texto_en_vuelo(self, texto: str) -> None:
+        """Guarda el texto de un insert que sale, ANTES de llamar a Google."""
+        with self._candado_en_vuelo:
+            self._textos_en_vuelo.append(str(texto))
+
+    def _descartar_texto_en_vuelo(self, texto: str) -> bool:
+        """True si el texto era de un insert pendiente (y se consume esa anotación).
+
+        Se consume una sola anotación por eco: si el dueño luego escribe a
+        mano el mismo texto, ese mensaje sí pasa.
+        """
+        with self._candado_en_vuelo:
+            if texto not in self._textos_en_vuelo:
+                return False
+            self._textos_en_vuelo.remove(texto)
+            return True
 
     def _chat_terminado(self) -> None:
         log.warning("el chat en vivo de YouTube terminó o ya no existe; rebusco la "
@@ -687,15 +730,23 @@ class AdaptadorYouTube:
             return True
         if self.enviados is not None:
             self.enviados.marcar_en_vuelo(mid)              # ANTES de Google: si la respuesta se pierde, consta
+        # El texto queda pendiente en memoria ANTES de llamar: mientras el
+        # insert está en vuelo no hay id que anotar, y el eco puede llegar
+        # por `list` antes que la respuesta (la entrada corre en otro hilo).
+        self._anotar_texto_en_vuelo(mensaje["texto"])
         try:
             respuesta = self.api.insertar(self.live_chat_id, mensaje["texto"])
             # El id que regresa `insertar` va al registro en disco YA: si vuelve
             # por `list` (incluso tras un reinicio) se descarta por mensaje_id.
             self._anotar_propio(respuesta)
+            # Con el id ya anotado, el texto pendiente sobra: si el eco llegó
+            # durante el vuelo ya lo consumió `_es_propio`, y si no, el id basta.
+            self._descartar_texto_en_vuelo(str(mensaje["texto"]))
         except ErrorIrreparable:
             raise                                           # el servicio debe parar, no avisar fallido
         except ErrorCuota:
             self._cuota_agotada_por_google()
+            self._descartar_texto_en_vuelo(str(mensaje["texto"]))   # rechazado con respuesta: no salió
             if self.enviados is not None:
                 self.enviados.olvidar_en_vuelo(mid)         # Google lo rechazó con respuesta: no salió
             self.cliente.chat_fallido(mid, self.dueno,
@@ -703,16 +754,19 @@ class AdaptadorYouTube:
             return True
         except ErrorChatTerminado:
             self._chat_terminado()                          # el chat murió: la entrada lo rebuscará lento
+            self._descartar_texto_en_vuelo(str(mensaje["texto"]))   # rechazado con respuesta: no salió
             if self.enviados is not None:
                 self.enviados.olvidar_en_vuelo(mid)         # Google lo rechazó con respuesta: no salió
             self.cliente.chat_fallido(mid, self.dueno,
                                       "el chat en vivo de YouTube terminó: el mensaje no se mandó")
             return True
         except EnvioInseguro as e:
-            # Sin respuesta: pudo salir. Queda en vuelo y el siguiente tomar lo avisa enviado.
+            # Sin respuesta: pudo salir y no hay id que anotar. El texto queda
+            # pendiente en vuelo a propósito: su eco se descarta por texto.
             self.cliente.chat_fallido(mid, self.dueno, secretos.ocultar(str(e), self.api.cred))
             return True
         except ErrorTwitch as e:
+            self._descartar_texto_en_vuelo(str(mensaje["texto"]))   # rechazado con respuesta: no salió
             if self.enviados is not None:
                 self.enviados.olvidar_en_vuelo(mid)         # Google lo rechazó con respuesta: no salió
             self.cliente.chat_fallido(mid, self.dueno, secretos.ocultar(str(e), self.api.cred))
