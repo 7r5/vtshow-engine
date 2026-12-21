@@ -42,13 +42,20 @@ def credenciales(tmp_path, **cambios):
 
 
 def mensaje(yt_id: str, texto: str = "hola", *, tipo: str = "textMessageEvent",
-            nombre: str = "Ana", canal: str = "UC-ana") -> dict:
-    return {"id": yt_id,
-            "snippet": {"type": tipo, "liveChatId": CHAT, "authorChannelId": canal,
-                        "publishedAt": "2026-12-20T14:00:00.000Z", "displayMessage": texto,
-                        "textMessageDetails": {"messageText": texto}},
+            nombre: str = "Ana", canal: str = "UC-ana", detalles: dict | None = None) -> dict:
+    snippet = {"type": tipo, "liveChatId": CHAT, "authorChannelId": canal,
+               "publishedAt": "2026-12-20T14:00:00.000Z", "displayMessage": texto,
+               "textMessageDetails": {"messageText": texto}}
+    if detalles:
+        snippet.update(detalles)
+    return {"id": yt_id, "snippet": snippet,
             "authorDetails": {"channelId": canal, "displayName": nombre, "isChatOwner": False,
                               "isChatSponsor": False, "isChatModerator": False, "isVerified": False}}
+
+
+SUPER_CHAT = {"superChatDetails": {"amountMicros": "5000000", "currency": "MXN",
+                                   "amountDisplayString": "$50.00",
+                                   "userComment": "¡toma, para el stream!", "tier": 3}}
 
 
 class YouTubeFalso:
@@ -79,7 +86,7 @@ class YouTubeFalso:
                         return httpx.Response(200, json={
                             "nextPageToken": "p2", "pollingIntervalMillis": 2000,
                             "items": [mensaje("yt-1", "hola"), mensaje("yt-2", "¿qué cantas?"),
-                                      mensaje("sc-1", "", tipo="superChatEvent")]})
+                                      mensaje("sc-1", "", tipo="superChatEvent", detalles=SUPER_CHAT)]})
                     return httpx.Response(200, json={
                         "nextPageToken": "p3", "pollingIntervalMillis": 5000,
                         "items": [mensaje("yt-2", "¿qué cantas?"),      # solape: la página se repite
@@ -147,10 +154,11 @@ def test_el_manager_se_reconoce_por_id_de_canal_no_por_nombre(p):
     verificar_el_manager_se_reconoce_por_id_de_canal(p)
 
 
-def test_un_super_chat_no_es_chat_de_texto():
-    """Los Super Chat son eventos de dinero (#98), no chat: este adaptador no los convierte."""
-    assert evento_desde_mensaje(mensaje("sc-1", "", tipo="superChatEvent")) is None
-    assert evento_desde_mensaje(mensaje("mb-1", "", tipo="newSponsorEvent")) is None
+def test_un_super_chat_no_es_chat_es_donacion():
+    """Los Super Chat son eventos de dinero (#98), no chat: se convierten en `donacion`."""
+    ev = evento_desde_mensaje(mensaje("sc-1", "", tipo="superChatEvent", detalles=SUPER_CHAT))
+    assert ev["tipo"] == "donacion" and ev["mensaje_id"] == "sc-1"
+    assert evento_desde_mensaje(mensaje("mb-1", "", tipo="newSponsorEvent"))["tipo"] == "sub"
 
 
 # ── entrada: paginación, intervalo y duplicados ───────────────────
@@ -161,7 +169,8 @@ def verificar_entrada_sin_duplicados(p, tmp_path):
     ad.paso_entrada()
     ad.paso_entrada()
     textos = [f["texto"] for f in p.db.todos("SELECT texto FROM interacciones ORDER BY id")]
-    assert textos == ["hola", "¿qué cantas?", "¡suerte!"]
+    # El Super Chat de la primera página también llega, como donación con su comentario (#98).
+    assert textos == ["hola", "¿qué cantas?", "¡toma, para el stream!", "¡suerte!"]
     assert falso.listados[1]["pageToken"] == "p2"          # la segunda página pidió su token
     return ad, falso
 
@@ -677,7 +686,7 @@ def test_al_80_el_adaptador_sigue_leyendo_aunque_espaciado(p, tmp_path):
     libro = PresupuestoCuota(tmp_path / "cuota.json", tope=100, hoy=lambda: "2026-12-20")
     libro.registrar(85)
     ad, falso = adaptador(p, tmp_path, presupuesto=libro)
-    assert ad.paso_entrada() == 2                          # leyó (yt-1, yt-2; el Super Chat no)
+    assert ad.paso_entrada() == 3                          # leyó (yt-1, yt-2 y el Super Chat como donación, #98)
     assert len(falso.listados) == 1
     assert ad.intervalo_ms >= 1000                         # y el siguiente sondeo quedó espaciado
 

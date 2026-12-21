@@ -54,7 +54,7 @@ def test_sin_registro_de_vistos_el_solape_de_paginas_duplica(p, tmp_path):
                               dormir=lambda s: None)
         ad.paso_entrada()
         ad.paso_entrada()
-        assert entregas == ["yt-1", "yt-2", "yt-3"], f"el adaptador entregó de más: {entregas}"
+        assert entregas == ["yt-1", "yt-2", "sc-1", "yt-3"], f"el adaptador entregó de más: {entregas}"
 
     detecta(lambda mp: mp.setattr(RegistroVistos, "registrar", lambda self, mid: True), verificar, p, tmp_path)
 
