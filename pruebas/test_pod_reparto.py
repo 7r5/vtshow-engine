@@ -180,6 +180,34 @@ def verificar_youtube_reconectado_recibe_las_cabeceras_de_video_y_de_audio():
         yt.apagar()
 
 
+def verificar_un_destino_que_cierra_con_la_fuente_callada_se_reconecta():
+    """YouTube cierra justo después del último mensaje de la fuente: el repartidor se entera por el cierre, no
+    solo al fallar el siguiente envío, y reconecta sin esperar a que la fuente vuelva a mandar."""
+    repartidor, tw, yt = _escenario_propio()
+    try:
+        s = fuente(repartidor)
+        comandos_fuente(s)
+        _fuente_con_cabeceras_como_ffmpeg(s)
+        mensajes_av(s, 2)
+        assert esperar(lambda: av_recibidos(yt.ingest) >= 6)
+        # YouTube cierra de verdad (FIN al instante: `close()` desde otro hilo no despierta el `recv` del ingest
+        # de mentira, y su cierre solo llegaba con el siguiente envío) y la fuente no manda nada más.
+        for conexion in list(yt.ingest.conexiones):
+            conexion.shutdown(socket.SHUT_RDWR)
+        yt.apagar()
+        nuevo = yt.encender()
+        assert esperar(lambda: av_recibidos(nuevo) >= 2), "no reconectó: se quedó esperando un mensaje que enviar"
+        s.close()
+    finally:
+        repartidor.detener()
+        tw.apagar()
+        yt.apagar()
+
+
+def test_un_destino_que_cierra_con_la_fuente_callada_se_reconecta():
+    verificar_un_destino_que_cierra_con_la_fuente_callada_se_reconecta()
+
+
 def test_cuando_youtube_vuelve_recibe_las_cabeceras_de_video_y_de_audio():
     verificar_youtube_reconectado_recibe_las_cabeceras_de_video_y_de_audio()
 

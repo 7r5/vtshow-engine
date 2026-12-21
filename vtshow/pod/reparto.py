@@ -379,11 +379,14 @@ class Repartidor:
                 self._cerrar_cliente()
                 return
 
-    def _drenar(self, sesion: _Sesion, sock: socket.socket, devolver_a: socket.socket | None) -> None:
+    def _drenar(self, sesion: _Sesion, sock: socket.socket, devolver_a: socket.socket | None,
+                perdido: threading.Event) -> None:
         """Lo que el destino contesta: el del principal vuelve a la fuente (sus `_result` y
         `onStatus` son los de la sesión de FFmpeg, como con el relé directo del #96); el del
-        espejo se descarta. Drenar también detecta el cierre: un destino que cierra deja de
-        aceptar envíos y el bucle reconecta."""
+        espejo se descarta. Drenar también detecta el cierre: cuando el destino cierra, `perdido`
+        avisa al bucle de envío, que reconecta aunque la fuente no esté mandando nada en ese
+        momento (sin el aviso solo se enteraba al fallar un envío: una fuente callada justo
+        después del cierre dejaba al destino desconectado hasta el siguiente mensaje)."""
         try:
             while not sesion.cerrar.is_set():
                 datos = sock.recv(65536)
@@ -394,6 +397,7 @@ class Repartidor:
         except OSError:
             pass
         finally:
+            perdido.set()
             try:
                 sock.shutdown(socket.SHUT_RDWR)
             except OSError:
@@ -411,8 +415,9 @@ class Repartidor:
                 sock.settimeout(15)
                 handshake_cliente(sock)
                 sock.settimeout(None)
+                perdido = threading.Event()
                 drenaje = threading.Thread(target=self._drenar,
-                                           args=(sesion, sock, cliente if es_principal else None),
+                                           args=(sesion, sock, cliente if es_principal else None, perdido),
                                            name=f"repartidor-{nombre}-drenaje", daemon=True)
                 drenaje.start()
                 estados: dict[int, _EstadoMensaje] = {}
@@ -436,6 +441,8 @@ class Repartidor:
                 self._destino_ok[nombre] = True
                 espera = self.reconexion_min_s
                 while not sesion.cerrar.is_set() and not self._parar.is_set():
+                    if perdido.is_set():
+                        raise ConnectionError("el destino cerró la conexión")
                     try:
                         m = cola.get(timeout=0.5)
                     except queue.Empty:
