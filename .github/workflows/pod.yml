@@ -32,9 +32,16 @@ on:
       - '!.github/workflows/ci.yml'
       - '!.github/workflows/docs.yml'
 
-# Una corrida por rama: si llega otro commit al PR, la anterior se cancela. En main nunca se cancela (cada mezcla tiene su veredicto).
+# Permisos mínimos (#132): los jobs solo leen el código; ninguno escribe en el repo ni en los PR.
+permissions:
+  contents: read
+
+# Una corrida por rama de PR: si llega otro commit al PR, la anterior se cancela. En main nadie cancela a nadie y cada
+# mezcla tiene su veredicto (decisión del manager, #132): con cancel-in-progress en falso GitHub solo guarda UNA corrida
+# en espera por grupo y la siguiente mezcla la cancelaba, así que el grupo de main lleva el id de la corrida y ninguna
+# corrida de main desplaza a otra; se encolan en el runner y todas terminan.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}${{ github.event_name == 'push' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

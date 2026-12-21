@@ -31,7 +31,7 @@ from pathlib import Path
 import yaml
 
 from ..errores import Rechazado, VozNoDisponible
-from ..reloj import Reloj, RelojReal
+from ..reloj import HORA, MINUTO, Reloj, RelojReal
 from . import cache as _cache
 from . import filtros
 from .audio import Audio, hay_ffmpeg
@@ -65,11 +65,24 @@ def _patron_de(escrito: str) -> re.Pattern:
     return re.compile(rf"(?<![\w@/]){cuerpo}(?![\w/]|\.\w)", re.IGNORECASE)
 
 
+# El tope de la caché de audio (#128). Cada audio es un WAV decodificado a 44,1 kHz (~90 KB por segundo): a 8 minutos de
+# voz por hora son unos 40 MB por hora de show. 2 GB alcanzan para ~50 horas de voz y el NAS no se llena; el manager lo
+# cambia con `voz.cache_max_mb` del personaje o con VTSHOW_VOZ_CACHE_MAX_MB (0 = sin tope).
+CACHE_MAX_MB_DEFECTO = 2048
+# Se poda al pasar el tope un 10 % o, aunque no se pase, una vez por hora; nunca más de una vez por minuto.
+CACHE_HOLGURA = 1.10
+PODA_CADA_MS = HORA
+PODA_MIN_ENTRE_DOS_MS = MINUTO
+# Lo guardado o usado en la última hora no se poda: es lo que el Cerebro precalentó y el Conductor está por decir.
+CACHE_PROTEGIDO_S = 3600.0
+
+
 class ServicioVoz:
     def __init__(self, sintetizador: Sintetizador, carpeta_cache: Path | str, *,
                  pronunciaciones: dict[str, str] | None = None, motivo: str = "", reloj: Reloj | None = None,
                  max_cache_bytes: int | None = None, respaldo: Sintetizador | None = None,
-                 respaldo_ventana_ms: int = 120_000, respaldo_tras_falla_lenta_ms: int = 10_000):
+                 respaldo_ventana_ms: int = 120_000, respaldo_tras_falla_lenta_ms: int = 10_000,
+                 podar_al_iniciar: bool = True):
         self.sintetizador = sintetizador
         # La voz local de respaldo solo tiene sentido si la principal no es ya la local.
         self.respaldo = respaldo if respaldo is not None and respaldo is not sintetizador else None
@@ -92,12 +105,47 @@ class ServicioVoz:
         self._hilo_sonda: threading.Thread | None = None
         self._candado_respaldo = threading.Lock()
         self._candado_contadores = threading.Lock()
-        if max_cache_bytes:
-            self.cache.podar(max_cache_bytes)
+        # El tope de la caché: se aplica al arrancar y, desde ahí, mientras se guarda (`_guardar`): un Núcleo que lleva
+        # días arriba también poda.
+        self.max_cache_bytes = max_cache_bytes or None
+        self.podas = 0
+        self.audios_podados = 0
+        self._ultima_poda_ms: int | None = None
+        self._candado_poda = threading.Lock()
+        if self.max_cache_bytes and podar_al_iniciar:
+            self._podar()
 
     def _contar(self, nombre: str) -> None:
         with self._candado_contadores:
             setattr(self, nombre, getattr(self, nombre) + 1)
+
+    def _podar(self) -> None:
+        """Poda la caché hasta su tope, sin tocar lo usado en la última hora. Una sola poda a la vez."""
+        if not self._candado_poda.acquire(blocking=False):
+            return
+        try:
+            self._ultima_poda_ms = self.reloj.ahora()
+            borrados = self.cache.podar(self.max_cache_bytes, proteger_s=CACHE_PROTEGIDO_S)
+            self.podas += 1
+            self.audios_podados += borrados
+        finally:
+            self._candado_poda.release()
+
+    def _quizas_podar(self) -> None:
+        """Después de guardar un audio: poda si la caché pasó su tope por más del 10 % o si hace una hora que no se poda."""
+        if not self.max_cache_bytes:
+            return
+        ahora = self.reloj.ahora()
+        ultima = self._ultima_poda_ms
+        if ultima is not None and ahora - ultima < PODA_MIN_ENTRE_DOS_MS:
+            return
+        pasada = self.cache.bytes_totales() > self.max_cache_bytes * CACHE_HOLGURA
+        if pasada or ultima is None or ahora - ultima >= PODA_CADA_MS:
+            self._podar()
+
+    def _guardar(self, tipo: str, k: str, audio, **meta) -> None:
+        self.cache.guardar(tipo, k, audio, **meta)
+        self._quizas_podar()
 
     @property
     def respaldo_es_murmullo(self) -> bool:
@@ -149,8 +197,8 @@ class ServicioVoz:
                 self._respaldo_hasta_ms = self.reloj.ahora() + self.respaldo_ventana_ms
             return
         self._contar("llamadas_al_proveedor")
-        self.cache.guardar("limpio", k, audio, proveedor=self.sintetizador.nombre, caracteres=len(hablado),
-                           creado_en=self.reloj.ahora())
+        self._guardar("limpio", k, audio, proveedor=self.sintetizador.nombre, caracteres=len(hablado),
+                      creado_en=self.reloj.ahora())
         with self._candado_respaldo:
             self._sonda_en_curso = False
             self._respaldo_hasta_ms = None
@@ -171,7 +219,8 @@ class ServicioVoz:
                 "respaldo_murmullo": self.respaldo_es_murmullo,
                 "caidas_del_proveedor": self.caidas_del_proveedor,
                 "lineas_con_respaldo": self.lineas_con_respaldo,
-                "cache": self.cache.estadisticas()}
+                "cache": {**self.cache.estadisticas(), "tope_bytes": self.max_cache_bytes, "podas": self.podas,
+                          "audios_podados": self.audios_podados}}
 
     def pronunciar(self, texto: str) -> str:
         """Lo que realmente se le manda a la voz: espacios limpios y las pronunciaciones del personaje."""
@@ -218,7 +267,7 @@ class ServicioVoz:
                 return Dicho(ya, quien.nombre, quien.de_pruebas, True, filtro, k_fx,
                              de_respaldo=de_respaldo)
             final = filtros.aplicar(limpio, filtro, completos)
-            self.cache.guardar("fx", k_fx, final, filtro=filtro, caracteres=len(hablado))
+            self._guardar("fx", k_fx, final, filtro=filtro, caracteres=len(hablado))
             return Dicho(final, quien.nombre, quien.de_pruebas, desde_cache, filtro, k_fx,
                          de_respaldo=de_respaldo)
 
@@ -263,8 +312,8 @@ class ServicioVoz:
                 return self._con_respaldo(hablado)
             self._cerrar_respaldo()
             self._contar("llamadas_al_proveedor")
-            self.cache.guardar("limpio", k, audio, proveedor=self.sintetizador.nombre, caracteres=len(hablado),
-                               creado_en=self.reloj.ahora())
+            self._guardar("limpio", k, audio, proveedor=self.sintetizador.nombre, caracteres=len(hablado),
+                          creado_en=self.reloj.ahora())
             return audio, False, self.sintetizador, k
 
     def _con_respaldo(self, hablado: str) -> tuple[Audio, bool, Sintetizador, str]:
@@ -277,8 +326,8 @@ class ServicioVoz:
             self._contar("aciertos")
             return ya, True, respaldo, k
         audio = respaldo.sintetizar(hablado)      # si también cae la local, la línea falla como siempre
-        self.cache.guardar("limpio", k, audio, proveedor=respaldo.nombre, caracteres=len(hablado),
-                           creado_en=self.reloj.ahora())
+        self._guardar("limpio", k, audio, proveedor=respaldo.nombre, caracteres=len(hablado),
+                      creado_en=self.reloj.ahora())
         return audio, False, respaldo, k
 
 
@@ -321,9 +370,29 @@ def elegir_sintetizador(config, secretos_personaje: dict, datos: Path, idioma: s
     return ElevenLabs(str(api_key), str(voz_id), config.modelo or "flash", idioma, ajustes=ajustes), "ElevenLabs"
 
 
+def tope_de_cache(config, entorno: dict | None = None) -> int | None:
+    """Bytes que puede pesar la caché de audio: `VTSHOW_VOZ_CACHE_MAX_MB`, si no `voz.cache_max_mb` del personaje, si
+    no 2 GB. 0 en cualquiera de los dos es «sin tope» (a propósito). Una variable que no es un número entero se
+    rechaza con un error claro: un tope mal escrito no puede quedar en silencio como «sin tope»."""
+    entorno = os.environ if entorno is None else entorno
+    crudo = (entorno.get("VTSHOW_VOZ_CACHE_MAX_MB") or "").strip()
+    if crudo:
+        try:
+            mb = int(crudo)
+            if mb < 0:
+                raise ValueError
+        except ValueError:
+            raise ValueError(f"VTSHOW_VOZ_CACHE_MAX_MB={crudo!r}: tiene que ser un número entero de megabytes (0 = sin tope)") from None
+    else:
+        mb = config.cache_max_mb
+    return mb * 1024 * 1024 or None
+
+
 def crear_servicio(config, secretos_personaje: dict, datos: Path, idioma: str, slug: str,
                    entorno: dict | None = None, **kw) -> ServicioVoz:
     sintetizador, motivo = elegir_sintetizador(config, secretos_personaje, datos, idioma, entorno)
+    if "max_cache_bytes" not in kw:
+        kw["max_cache_bytes"] = tope_de_cache(config, entorno)
     respaldo = kw.pop("respaldo", None)
     if respaldo is None and not sintetizador.de_pruebas:
         # Con la voz real, la local queda de respaldo (decisión del manager, #23): si el proveedor cae

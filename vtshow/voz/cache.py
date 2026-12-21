@@ -16,6 +16,8 @@ import hashlib
 import json
 import os
 import secrets
+import threading
+import time
 from pathlib import Path
 
 from .audio import Audio, AudioInvalido
@@ -32,6 +34,10 @@ class CacheVoz:
     def __init__(self, carpeta: Path | str):
         self.carpeta = Path(carpeta)
         self.corruptos = 0
+        # Los bytes de los .wav, para saber si la caché pasó su tope sin recorrer el disco en cada línea: se calcula
+        # una vez (la primera que se pide) y desde ahí lo que se guarda lo suma y `podar` lo vuelve a medir.
+        self._bytes: int | None = None
+        self._candado_bytes = threading.Lock()
 
     def _ruta(self, tipo: str, k: str) -> Path:
         if tipo not in TIPOS:
@@ -56,6 +62,8 @@ class CacheVoz:
         except (OSError, ValueError, KeyError, AudioInvalido):
             self.corruptos += 1
             self._borrar(ruta)
+            with self._candado_bytes:
+                self._bytes = None              # lo que pesaba ya no cuadra: se vuelve a medir
             return None
         try:
             os.utime(ruta)                  # lo usado hace poco no se poda
@@ -69,8 +77,12 @@ class CacheVoz:
         datos = audio.a_wav()
         info = {"sha256": hashlib.sha256(datos).hexdigest(), "bytes": len(datos), "muestras": len(audio.muestras),
                 "frecuencia": audio.frecuencia, "duracion_ms": audio.duracion_ms, **meta}
+        antes = ruta.stat().st_size if ruta.is_file() else 0
         self._escribir(ruta, datos)
         self._escribir(ruta.with_suffix(".json"), json.dumps(info, ensure_ascii=False).encode())
+        with self._candado_bytes:
+            if self._bytes is not None:
+                self._bytes += len(datos) - antes
         return ruta
 
     @staticmethod
@@ -87,27 +99,55 @@ class CacheVoz:
 
     @staticmethod
     def _borrar(ruta: Path) -> None:
-        ruta.unlink(missing_ok=True)
+        # Primero el .json, que es lo que da por bueno al audio: quien lea a la vez no encuentra un .json sin su .wav
+        # (eso se contaría como un audio corrupto) sino un audio que no está, y lo pide de nuevo.
         ruta.with_suffix(".json").unlink(missing_ok=True)
+        ruta.unlink(missing_ok=True)
 
     def ruta(self, tipo: str, k: str) -> Path:
         return self._ruta(tipo, k)
 
     def estadisticas(self) -> dict:
         archivos = [a for a in self.carpeta.rglob("*.wav")] if self.carpeta.is_dir() else []
-        return {"audios": len(archivos), "bytes": sum(a.stat().st_size for a in archivos), "corruptos": self.corruptos}
+        total = sum(a.stat().st_size for a in archivos)
+        with self._candado_bytes:
+            self._bytes = total
+        return {"audios": len(archivos), "bytes": total, "corruptos": self.corruptos}
 
-    def podar(self, max_bytes: int) -> int:
-        """Borra lo menos usado hasta que la caché quepa en `max_bytes`. Los `fx` se rehacen gratis; los `limpio` cuestan."""
+    def bytes_totales(self) -> int:
+        """Lo que pesan los .wav de la caché. Recorre el disco solo la primera vez."""
+        with self._candado_bytes:
+            if self._bytes is not None:
+                return self._bytes
+        return self.estadisticas()["bytes"]
+
+    def podar(self, max_bytes: int, *, proteger_s: float = 0.0, ahora_s: float | None = None) -> int:
+        """Borra lo menos usado hasta que la caché quepa en `max_bytes`. Los `fx` se rehacen gratis; los `limpio` cuestan.
+
+        Un audio que se guardó o se usó hace menos de `proteger_s` segundos no se toca (`leer` y `guardar` renuevan su
+        fecha): es el que el Cerebro acaba de precalentar y el Conductor está por decir. Si lo protegido solo ya pasa
+        del tope, la caché se queda más grande que el tope hasta que esos audios envejezcan."""
         if not self.carpeta.is_dir():
             return 0
-        archivos = sorted(self.carpeta.rglob("*.wav"), key=lambda a: (a.parent.parent.name == "limpio", a.stat().st_mtime))
-        total = sum(a.stat().st_size for a in archivos)
+        ahora = time.time() if ahora_s is None else ahora_s
+        archivos = []
+        for a in self.carpeta.rglob("*.wav"):
+            try:
+                estado = a.stat()
+            except OSError:                      # lo borró otro hilo mientras se recorría
+                continue
+            archivos.append((a, estado.st_size, estado.st_mtime))
+        total = sum(tam for _, tam, _ in archivos)
+        archivos.sort(key=lambda t: (t[0].parent.parent.name == "limpio", t[2]))
         borrados = 0
-        for a in archivos:
+        for a, tam, modificado in archivos:
             if total <= max_bytes:
                 break
-            total -= a.stat().st_size
+            if proteger_s and ahora - modificado < proteger_s:
+                continue
+            total -= tam
             self._borrar(a)
             borrados += 1
+        with self._candado_bytes:
+            self._bytes = total
         return borrados

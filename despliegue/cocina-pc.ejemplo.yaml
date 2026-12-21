@@ -23,7 +23,7 @@ guia: "{trabajo}\\cancion-{kid}\\completa\\voz-<slug>-completa-norm.wav"
 
 estado: <carpeta de la cocina>\vtshow\estado            # diario del trabajo en curso, salidas de la cocina y candado
 base_id: 1000                                # número de cocina = base_id + trabajo: no choca con las canciones 1–99 del sistema anterior
-mutex: LunikaCocina-Global                   # el mismo mutex del lanzador viejo (cocina_job.ps1): se cuidan entre sí
+mutex: <canal>Cocina-Global                 # marcador: el valor real debe coincidir con el mutex del lanzador viejo (cocina_job.ps1), y ese nombre solo vive en la copia local de la PC, no en el repo
 
 # Tiempos (números por confirmar).
 latido_cada_s: 15                            # el Núcleo da 60 s: sin latido la cocina queda «atorada»

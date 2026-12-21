@@ -1,6 +1,6 @@
 # Las escenas web
 
-Las escenas que antes eran de OBS, como páginas: la copia de la colección «LunikaTV» (2026-12-16) para el
+Las escenas que antes eran de OBS, como páginas: la copia de la colección de escenas de «el canal» (2026-12-16) para el
 navegador del stream. El motor (`vtshow/escenas/`) no sabe de personajes; lo de Pixela está en
 `personajes/pixela/escenas/`.
 
