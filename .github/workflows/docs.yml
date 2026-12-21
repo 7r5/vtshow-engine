@@ -2,7 +2,7 @@ name: docs
 
 # Para los PR que solo tocan documentación: ci.yml y pod.yml no corren ahí (tardan ~20 min), así que este es su check.
 # Es ligero a propósito (~1 min) pero no es un pase automático: revisa que los enlaces relativos de los .md existan y
-# que el repo (documentación incluida) no traiga ninguna API key.
+# que el repo (documentación incluida) no traiga ninguna clave ni archivo de secretos.
 on:
   pull_request:
     # También cuando cambia este mismo check (si no, un cambio en el revisor de enlaces nunca se probaría en un PR).
@@ -29,7 +29,7 @@ jobs:
       - run: pip install -e ".[dev]"
       - name: Los enlaces relativos de los .md apuntan a archivos que existen
         run: python .github/scripts/revisar_enlaces.py
-      - name: Ninguna API key en el repo (la misma prueba que corre en ci.yml)
-        run: pytest pruebas/test_cerebro_openai.py::test_en_el_repo_no_hay_ninguna_key_ni_su_archivo
+      - name: Ningún secreto ni archivo de secretos en el repo (la misma prueba que corre en ci.yml)
+        run: pytest pruebas/test_secretos_en_el_repo.py
       - name: La prueba del despliegue del NAS (la única que lee un .md, docs/despliegue-nas.md)
         run: pytest pruebas/test_despliegue_mcp_bind.py

@@ -20,6 +20,12 @@ estado — hasta `conductor_max_reinicios` veces; si no lo puede reponer, el pod
 y `salud` lo reporta. Las piezas que pintan o suenan no se reponen así: una escena «reiniciada» a media
 canción sería peor que un pod caído.
 
+La página de escenas se vigila aparte (#125): mientras transmite, el supervisor lee su `/v1/salud`
+cada pocos segundos; si lleva más de 30 s sin reportar fresca, levanta la alarma `pagina_sin_reportar`
+en el Núcleo (alcance `pod_alarmas`) y la sonda de Docker pasa a no sano — sin reiniciar FFmpeg ni la
+pestaña, porque el cuadro congelado es justo lo que se está avisando. Si la página vuelve, la alarma
+se resuelve con la misma clave.
+
 El corte directo (issue #47): si aparece el archivo `corte` en la carpeta del corte (lo deja
 `vtshow pod cortar`), el supervisor detiene el pod entero en su siguiente vuelta — es el corte que queda
 cuando el Conductor o el NAS no responden, porque no pasa por ninguno de los dos. El estado en disco
@@ -239,9 +245,13 @@ class Servicio:
 # ── el pod ──────────────────────────────────────────────────────────
 
 class Pod:
+    CLAVE_ALARMA_PAGINA = "pagina_sin_reportar"
+
     def __init__(self, cfg: Config, servicios: list[Servicio], estado: EstadoPod | None = None, *,
                  dormir: Callable[[float], None] = time.sleep, ahora: Callable[[], float] = time.monotonic,
-                 reloj: Callable[[], float] = time.time, vigilado: str = "ffmpeg", periodo_s: float = 1.0):
+                 reloj: Callable[[], float] = time.time, vigilado: str = "ffmpeg", periodo_s: float = 1.0,
+                 leer_pagina: Callable[[], dict] | None = None, alarmas=None,
+                 pagina_alarma_s: float = 30.0, pagina_revision_s: float = 5.0):
         self.cfg = cfg
         self.servicios = servicios
         self.estado = estado or EstadoPod(reloj)
@@ -250,6 +260,20 @@ class Pod:
         self.reloj = reloj
         self.vigilado = vigilado                    # la pieza cuyo progreso tiene que avanzar
         self.periodo_s = periodo_s                  # cada cuánto revisa que todo siga en pie
+        # La página de escenas (#125): el supervisor la vigila mientras transmite. Sin lector
+        # inyectado lee su `/v1/salud` de verdad; las alarmas son las del Núcleo (`AlarmasApi`,
+        # alcance `pod_alarmas`) o None si el pod no tiene cómo avisar (se registra igual).
+        self.leer_pagina = leer_pagina
+        self.alarmas = alarmas
+        self.pagina_alarma_s = pagina_alarma_s      # sin reportar fresca más que esto: alarma y sonda no sana
+        self.pagina_revision_s = pagina_revision_s  # cada cuánto se lee la salud de la página
+        self._pagina_viva: bool | None = None
+        self._pagina_edad_ms: float | None = None
+        self._pagina_muerta_desde: float | None = None
+        self._pagina_alarma_levantada = False
+        self._pagina_ultima_lectura: float | None = None
+        self._pagina_sin_salud = False              # el servidor de la página no tiene `/v1/salud` (la página mínima)
+        self._fin_pagina = threading.Event()
         self.fase = "arrancando"
         self.motivo = ""
         self._parar = threading.Event()
@@ -273,6 +297,12 @@ class Pod:
             "ultimas_advertencias_ffmpeg": list(self.estado.ultimas_advertencias),
             # Mezcla con el PR #103 (ya en main): conviven los campos `corte_*` de #47
             # y el `destino` tomado de `destino_efectivo` que trajo ese PR.
+            # La página de escenas (#125): lo que la sonda de salud necesita para decir «no sano»
+            # cuando la página lleva más de `pagina_alarma_s` sin reportar fresca.
+            "pagina_viva": self._pagina_viva,
+            "pagina_edad_ms": self._pagina_edad_ms,
+            "pagina_muerta_s": (round(self.reloj() - self._pagina_muerta_desde, 1)
+                                if self._pagina_muerta_desde is not None else None),
             "corte_en_epoch": self._corte_en,
             "corte_ms": (round((self._ffmpeg_detenido_en - self._corte_en) * 1000)
                          if self._corte_en is not None and self._ffmpeg_detenido_en is not None
@@ -401,6 +431,68 @@ class Pod:
                 return f"{self.vigilado} lleva {silencio:.0f} s sin avanzar (máximo {self.cfg.silencio_ffmpeg_max_s:g} s)"
         return None
 
+    def _leer_pagina_real(self) -> dict:
+        from .medir import leer_salud_escena
+        return leer_salud_escena(self.cfg.escena_url)
+
+    def _vigilar_pagina(self) -> None:
+        """La página de escenas mientras transmite (#125): si deja de reportar fresca más de
+        `pagina_alarma_s`, alarma al Núcleo y el estado en disco lo dice (la sonda de Docker pasa
+        a no sano). NO reinicia FFmpeg ni la pestaña: el cuadro congelado es justo lo que se está
+        avisando, y reponer piezas que pintan a media canción es peor que avisar (ver la cabecera).
+        Si la página vuelve, la alarma se resuelve con la misma clave."""
+        if self._pagina_sin_salud:
+            return
+        ahora_reloj = self.reloj()
+        if (self._pagina_ultima_lectura is not None
+                and ahora_reloj - self._pagina_ultima_lectura < self.pagina_revision_s):
+            return
+        self._pagina_ultima_lectura = ahora_reloj
+        try:
+            d = (self.leer_pagina or self._leer_pagina_real)()
+        except Exception as e:      # no saber no es «página viva»: cuenta como no viva, sin tumbar el bucle
+            d = {"error": f"{type(e).__name__}: {e}"}
+        if isinstance(d, dict) and d.get("http") == 404:
+            # La página mínima (`python -m http.server`) no tiene `/v1/salud`: ese modo no reporta la salud de
+            # la página y no hay nada que vigilar. Sin esto, el pod sencillo se marcaba no sano a los 30 s.
+            self._pagina_sin_salud = True
+            self._pagina_viva = self._pagina_edad_ms = self._pagina_muerta_desde = None
+            _registrar("el servidor de la página no reporta su salud (404): no se vigila la página en este modo")
+            return
+        viva = bool(d.get("pagina_viva")) if isinstance(d, dict) else False
+        self._pagina_viva = viva
+        edad = d.get("edad_ms") if isinstance(d, dict) else None
+        self._pagina_edad_ms = edad if isinstance(edad, (int, float)) else None
+        if viva:
+            self._pagina_muerta_desde = None
+            if self._pagina_alarma_levantada:
+                self._pagina_alarma_levantada = False
+                _registrar("la página de escenas volvió a reportar fresca: alarma resuelta")
+                if self.alarmas is not None:
+                    self.alarmas.resolver(self.CLAVE_ALARMA_PAGINA)
+            return
+        if self._pagina_muerta_desde is None:
+            self._pagina_muerta_desde = ahora_reloj
+            return
+        muerta_s = ahora_reloj - self._pagina_muerta_desde
+        if muerta_s >= self.pagina_alarma_s and not self._pagina_alarma_levantada:
+            self._pagina_alarma_levantada = True
+            mensaje = (f"la página de escenas lleva {muerta_s:.0f} s sin reportar fresca "
+                       f"(edad_ms={self._pagina_edad_ms}); FFmpeg puede estar mandando el último cuadro")
+            _registrar(f"ALARMA: {mensaje}")
+            if self.alarmas is not None:
+                self.alarmas.levantar(self.CLAVE_ALARMA_PAGINA, "critica", mensaje)
+
+    def _bucle_pagina(self) -> None:
+        """Corre en su propio hilo: leer la página (3 s de espera) o avisar al Núcleo (10 s) no puede retrasar el
+        corte directo ni la vigilancia de FFmpeg, justo cuando la página o el NAS no responden."""
+        while not self._fin_pagina.is_set() and not self._parar.is_set():
+            try:
+                self._vigilar_pagina()
+            except Exception as e:          # vigilar nunca tumba al pod
+                _registrar(f"la vigilancia de la página falló ({type(e).__name__}): {e}")
+            self._fin_pagina.wait(max(self.pagina_revision_s, 0.2))
+
     def correr(self) -> int:
         corte_previo = self._corte_pedido()
         if corte_previo is not None:
@@ -439,6 +531,8 @@ class Pod:
         self.escribir_estado()
         _registrar(f"transmitiendo {self.cfg.tam}@{self.cfg.fps} a {_sin_clave(self.cfg.destino_efectivo)}")
         codigo = SALIDA_OK
+        self._fin_pagina.clear()
+        threading.Thread(target=self._bucle_pagina, name="vigilar-pagina", daemon=True).start()
         while not self._parar.is_set():
             corte_en = self._corte_pedido()
             if corte_en is not None:
@@ -458,6 +552,7 @@ class Pod:
             self._parar.wait(self.periodo_s)
         else:
             _registrar("pidieron detener")
+        self._fin_pagina.set()
         self.detener()
         return codigo
 
@@ -745,7 +840,11 @@ def servir(c: Config | None = None) -> int:
     """Punto de entrada del contenedor: `vtshow pod servir`."""
     c = c or Config.desde_entorno()
     estado = EstadoPod()
-    pod = Pod(c, construir_servicios(c, estado), estado)
+    alarmas = None
+    if c.api_url and c.conductor_personaje and c.conductor_token_archivo:
+        from .twitch import AlarmasApi
+        alarmas = AlarmasApi(c.api_url, c.conductor_personaje, c.conductor_token_archivo, registrar=_registrar)
+    pod = Pod(c, construir_servicios(c, estado), estado, alarmas=alarmas)
     signal.signal(signal.SIGTERM, pod.pedir_parar)
     signal.signal(signal.SIGINT, pod.pedir_parar)
     return pod.correr()
@@ -753,8 +852,12 @@ def servir(c: Config | None = None) -> int:
 
 # ── la sonda de salud de Docker ─────────────────────────────────────
 
-def salud(c: Config | None = None, ahora: Callable[[], float] = time.time, frescura_s: float = 20.0) -> tuple[bool, str]:
-    """Sano = transmitiendo y con FFmpeg avanzando hace poco. Es lo que revisa el HEALTHCHECK."""
+def salud(c: Config | None = None, ahora: Callable[[], float] = time.time, frescura_s: float = 20.0,
+          *, pagina_max_s: float = 30.0) -> tuple[bool, str]:
+    """Sano = transmitiendo, con FFmpeg avanzando hace poco y con la página de escenas reportando
+    fresca (#125: más de `pagina_max_s` sin reportar = no sano, aunque FFmpeg siga mandando el
+    último cuadro). Es lo que revisa el HEALTHCHECK. Un estado viejo sin el dato de la página no
+    se castiga por él: el campo llegó con #125."""
     c = c or Config.desde_entorno()
     try:
         d = json.loads(c.ruta_estado.read_text("utf-8"))
@@ -766,4 +869,7 @@ def salud(c: Config | None = None, ahora: Callable[[], float] = time.time, fresc
         return False, "el supervisor dejó de actualizar su estado"
     if ahora() - d.get("ffmpeg_actualizado_epoch", 0) > frescura_s:
         return False, "FFmpeg no avanza"
+    muerta_s = d.get("pagina_muerta_s")
+    if isinstance(muerta_s, (int, float)) and muerta_s > pagina_max_s:
+        return False, f"la página de escenas lleva {muerta_s:.0f} s sin reportar fresca"
     return True, f"transmitiendo, {d.get('ffmpeg', {}).get('frame', '?')} fotogramas"

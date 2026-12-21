@@ -472,6 +472,153 @@ def test_la_salud_exige_que_ffmpeg_avance(tmp_path):
     verificar_la_salud_exige_que_ffmpeg_avance(tmp_path)
 
 
+# ── la página de escenas: vigilancia, alarma y sonda (#125) ─────────
+
+def verificar_la_salud_castiga_una_pagina_congelada(tmp_path):
+    c = cfg(tmp_path)
+    c.ruta_estado.parent.mkdir(parents=True)
+    ahora = time.time()
+    base = {"estado": "transmitiendo", "motivo": "", "actualizado_epoch": ahora,
+            "ffmpeg": {"frame": "9"}, "ffmpeg_actualizado_epoch": ahora}
+    c.ruta_estado.write_text(json.dumps({**base, "pagina_muerta_s": 45.0}))
+    ok, detalle = arranque.salud(c, ahora=lambda: ahora)
+    assert not ok and "página" in detalle and "45" in detalle
+    c.ruta_estado.write_text(json.dumps({**base, "pagina_muerta_s": 10.0}))
+    assert arranque.salud(c, ahora=lambda: ahora)[0]          # un bache corto no es una página congelada
+    c.ruta_estado.write_text(json.dumps(base))                # un estado anterior a #125, sin el dato: no se castiga
+    assert arranque.salud(c, ahora=lambda: ahora)[0]
+
+
+def test_la_salud_castiga_una_pagina_congelada(tmp_path):
+    verificar_la_salud_castiga_una_pagina_congelada(tmp_path)
+
+
+class AlarmasFalsas:
+    def __init__(self):
+        self.levantadas, self.resueltas = [], []
+
+    def levantar(self, clave, severidad, mensaje):
+        self.levantadas.append((clave, severidad, mensaje))
+        return True
+
+    def resolver(self, clave):
+        self.resueltas.append(clave)
+        return True
+
+
+def verificar_el_supervisor_alarma_con_la_pagina_congelada(tmp_path):
+    """Página que no reporta: a los 30 s alarma una sola vez y el estado lo dice; cuando vuelve,
+    la alarma se resuelve. FFmpeg ni se toca: vigilar no es reiniciar."""
+    reloj = {"t": 1000.0}
+    pagina = {"viva": False}
+    alarmas = AlarmasFalsas()
+    ff = Servicio("ffmpeg", py(DORMIR), log=tmp_path / "ff.log")
+    pod = pod_de(tmp_path, [ff], cfg=cfg(tmp_path),
+                 reloj=lambda: reloj["t"], pagina_revision_s=0.0, alarmas=alarmas,
+                 leer_pagina=lambda: {"pagina_viva": pagina["viva"], "pagina_lista": pagina["viva"],
+                                      "edad_ms": 120 if pagina["viva"] else 999999})
+    pod._vigilar_pagina()                                     # primera lectura: empieza la cuenta
+    reloj["t"] += 29.0
+    pod._vigilar_pagina()
+    assert not alarmas.levantadas, "antes de los 30 s no se alarma por un bache"
+    reloj["t"] += 2.0
+    pod._vigilar_pagina()
+    assert len(alarmas.levantadas) == 1 and alarmas.levantadas[0][0] == Pod.CLAVE_ALARMA_PAGINA
+    reloj["t"] += 120.0
+    pod._vigilar_pagina()
+    assert len(alarmas.levantadas) == 1, "la alarma no se duplica mientras la página sigue muerta"
+    pod.escribir_estado()
+    d = json.loads(pod.cfg.ruta_estado.read_text())
+    assert d["pagina_viva"] is False and d["pagina_muerta_s"] >= 30.0, d
+    pagina["viva"] = True
+    reloj["t"] += 5.0
+    pod._vigilar_pagina()
+    assert alarmas.resueltas == [Pod.CLAVE_ALARMA_PAGINA]
+    pod.escribir_estado()
+    d = json.loads(pod.cfg.ruta_estado.read_text())
+    assert d["pagina_viva"] is True and d["pagina_muerta_s"] is None
+
+
+def test_el_supervisor_alarma_con_la_pagina_congelada(tmp_path):
+    verificar_el_supervisor_alarma_con_la_pagina_congelada(tmp_path)
+
+
+def verificar_vigilar_la_pagina_no_retrasa_el_corte(tmp_path):
+    """Revisión del #137: leer la página (hasta 3 s de espera) o avisar al Núcleo (hasta 10 s) dentro del bucle
+    del supervisor retrasaba el corte directo justo cuando la página o el NAS no responden, que es el caso
+    para el que existe ese corte (#47). La vigilancia vive en su propio hilo: el corte sale en segundos aunque
+    la página tarde 3 s en contestar."""
+    def pagina_lenta():
+        time.sleep(3.0)
+        return {"pagina_viva": False, "edad_ms": 999999}
+    c = cfg(tmp_path)
+    ff = Servicio("ffmpeg", py(DORMIR), listo=lambda: True, log=tmp_path / "ffmpeg.log")
+    pod = pod_de(tmp_path, [ff], cfg=c, leer_pagina=pagina_lenta, pagina_revision_s=0.2)
+    hilo, resultado = arrancar_en_hilo(pod)
+    try:
+        assert esperar(lambda: estado_del_pod(c).get("estado") == "transmitiendo")
+        time.sleep(0.3)                                     # la primera lectura lenta ya está en curso
+        arranque.pedir_corte(c)
+        hilo.join(15)
+        assert not hilo.is_alive(), "el pod no se detuvo tras el corte"
+        estado = json.loads(c.ruta_estado.read_text())
+        assert estado["estado"] == "cortado"
+        assert estado["corte_ms"] is not None and estado["corte_ms"] < 1500, \
+            f"el corte tardó {estado['corte_ms']} ms con la página lenta: la vigilancia no puede estar en el bucle del supervisor"
+    finally:
+        parar_y_esperar(pod, hilo)
+
+
+def test_vigilar_la_pagina_no_retrasa_el_corte(tmp_path):
+    verificar_vigilar_la_pagina_no_retrasa_el_corte(tmp_path)
+
+
+def verificar_una_pagina_sin_salud_no_se_vigila(tmp_path):
+    """La página mínima (`python -m http.server`) no tiene `/v1/salud` y responde 404: ese modo no reporta la salud
+    de la página, así que el supervisor no la vigila ni alarma ni deja el pod no sano a los 30 s."""
+    reloj = {"t": 1000.0}
+    lecturas = []
+    alarmas = AlarmasFalsas()
+
+    def sin_salud():
+        lecturas.append(1)
+        return {"error": "el servidor de escenas respondió 404", "http": 404}
+    ff = Servicio("ffmpeg", py(DORMIR), log=tmp_path / "ff.log")
+    pod = pod_de(tmp_path, [ff], cfg=cfg(tmp_path), reloj=lambda: reloj["t"], pagina_revision_s=0.0,
+                 alarmas=alarmas, leer_pagina=sin_salud)
+    for _ in range(10):
+        pod._vigilar_pagina()
+        reloj["t"] += 60.0
+    assert not alarmas.levantadas, "una página sin salud propia no debe alarmar"
+    assert len(lecturas) == 1, "tras el primer 404 ya no se vuelve a leer"
+    pod.escribir_estado()
+    d = json.loads(pod.cfg.ruta_estado.read_text())
+    assert d["pagina_viva"] is None and d["pagina_muerta_s"] is None, d
+    ahora = time.time()
+    d.update({"estado": "transmitiendo", "actualizado_epoch": ahora, "ffmpeg": {"frame": "9"}, "ffmpeg_actualizado_epoch": ahora})
+    pod.cfg.ruta_estado.write_text(json.dumps(d))
+    assert arranque.salud(pod.cfg, ahora=lambda: ahora)[0]
+
+
+def test_una_pagina_sin_salud_no_se_vigila(tmp_path):
+    verificar_una_pagina_sin_salud_no_se_vigila(tmp_path)
+
+
+def test_la_lectura_de_salud_deja_el_codigo_http_de_un_servidor_sin_salud(tmp_path):
+    import functools
+    import http.server
+    from vtshow.pod import medir
+    servidor = http.server.ThreadingHTTPServer(
+        ("127.0.0.1", 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(tmp_path)))
+    threading.Thread(target=servidor.serve_forever, daemon=True).start()
+    try:
+        d = medir.leer_salud_escena(f"http://127.0.0.1:{servidor.server_address[1]}/")
+        assert d.get("http") == 404 and "respondió 404" in d["error"], d
+    finally:
+        servidor.shutdown()
+        servidor.server_close()
+
+
 def test_el_estado_lee_los_bloques_de_progreso_de_ffmpeg():
     e = EstadoPod(ahora=lambda: 42.0)
     for linea in ["frame=10\n", "fps=30.0\n", "dup_frames=1\n", "progress=continue\n", "frame=20\n", "dup_frames=3\n"]:

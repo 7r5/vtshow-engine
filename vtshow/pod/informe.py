@@ -360,22 +360,35 @@ def _cocina(filas: list[dict], t0: float, t_fin: float, u: Umbrales, desde_s: fl
             "cpu_wsl_media_pct": statistics.fmean(f.get("cpu_wsl", 0) for f in dentro) if any("cpu_wsl" in f for f in dentro) else None}
 
 
-def _pagina(muestras: list[dict]) -> dict | None:
-    """Si la página de escenas reportó fresca en cada muestra (#65): cuántas muestras la vieron viva y su `edad_ms`.
+def _pagina(muestras: list[dict], edad_max_ms: float = 10000.0) -> dict | None:
+    """Si la página de escenas reportó fresca en cada muestra (#65): cuántas muestras la vieron viva, su `edad_ms`,
+    en qué % de las muestras NO reportó fresca (las de error cuentan como no viva: no saber no es «página viva»)
+    y la ventana más larga con la edad por encima de `edad_max_ms`.
 
-    Informativo: que pase a ser parte del criterio lo decide el manager fijando el umbral ANTES de la próxima
-    corrida (queda en `docs/decisiones.md`); mientras tanto no cambia el veredicto. Mediciones viejas, sin
-    este dato en sus muestras, regresan None.
+    Desde #125 esto es una condición del criterio (`criterio.Umbrales.pagina_*`): una página congelada
+    deja el veredicto en NO_CONCLUYENTE. Mediciones viejas, sin este dato en sus muestras, regresan None.
     """
-    datos = [m["escena"] for m in muestras if isinstance(m.get("escena"), dict)]
-    if not datos:
+    pares = [(m["epoch_ms"] / 1000, m["escena"]) for m in muestras if isinstance(m.get("escena"), dict)]
+    if not pares:
         return None
+    datos = [d for _, d in pares]
     con_salud = [d for d in datos if "pagina_viva" in d]
     edades = [d["edad_ms"] for d in con_salud if isinstance(d.get("edad_ms"), (int, float))]
     ultima = datos[-1]
+    sobre_desde: float | None = None
+    edad_sobre_max_s = 0.0
+    for epoch, d in pares:
+        edad = d.get("edad_ms")
+        if isinstance(edad, (int, float)) and edad > edad_max_ms:
+            sobre_desde = epoch if sobre_desde is None else sobre_desde
+            edad_sobre_max_s = max(edad_sobre_max_s, epoch - sobre_desde)
+        else:
+            sobre_desde = None
     return {"muestras": len(datos), "con_salud": len(con_salud),
             "con_error": len(datos) - len(con_salud),
             "viva": sum(1 for d in con_salud if d["pagina_viva"]),
+            "no_viva_pct": sum(1 for d in datos if not d.get("pagina_viva")) / len(datos) * 100,
+            "edad_sobre_max_s": edad_sobre_max_s,
             "edad_ms_max": max(edades) if edades else None,
             "edad_ms_ultima": ultima.get("edad_ms") if isinstance(ultima.get("edad_ms"), (int, float)) else None,
             "ultima_error": ultima.get("error")}
@@ -438,7 +451,7 @@ def resumir(carpeta: Path, *, hilos_maquina: float = 16.0, umbrales: Umbrales = 
     r["desfase"] = _desfase(desfases)
     r["perfil_stream"] = _perfil(sondas, meta, umbrales)
     r["bitrate"] = _bitrate(muestras)
-    r["pagina"] = _pagina(muestras)
+    r["pagina"] = _pagina(muestras, umbrales.pagina_edad_max_ms)
     r["descriptores"] = _descriptores(muestras, t0, umbrales)
     r["capturas"] = _capturas(carpeta)
     r["cocina"] = _cocina(cargar_cocina(cocina_csv), t0, t1, umbrales, desde) if cocina_csv else None
@@ -552,23 +565,26 @@ def a_markdown(r: dict, v: Veredicto, u: Umbrales) -> str:
               f"audio {r['meta'].get('perfil', {}).get('audio_kbps', '?')} + envoltura).", ""]
     if r.get("pagina"):
         p = r["pagina"]
-        L += ["## Página de escenas (informativo; no cambia el veredicto)", ""]
+        L += ["## Página de escenas (condición del veredicto, #125)", ""]
         if p["con_salud"]:
             ultima = (f"error ({p['ultima_error']})" if p["ultima_error"] else
                       "—" if p["edad_ms_ultima"] is None else f"{p['edad_ms_ultima']:.0f}")
             L += [f"La página reportó fresca (`pagina_viva`) en {p['viva']} de {p['con_salud']} muestras con salud; "
+                  f"no reportó fresca en el {p['no_viva_pct']:.1f} % de las muestras; "
                   f"`edad_ms` mayor vista: {'—' if p['edad_ms_max'] is None else f'{p['edad_ms_max']:.0f}'}; "
+                  f"ventana mayor con la edad por encima del tope: {p['edad_sobre_max_s']:.0f} s; "
                   f"en la última muestra: {ultima}.", ""]
             if p["con_error"]:
                 L += [f"En {p['con_error']} de {p['muestras']} muestras no se pudo leer la salud de la página "
                       "(error): no cuentan como página viva ni salen de la razón en silencio.", ""]
         else:
             L += [f"En ninguna de las {p['muestras']} muestras se pudo leer la salud de la página (quedó el error en cada una).", ""]
-        L += ["Que esto pase a ser parte del criterio de aprobación espera el umbral que fije el manager antes de la próxima "
-              "corrida (ver `docs/decisiones.md`); la medición del 17 dic dejó de reportar a los ~57 min sin que nadie lo mirara (#65).", ""]
+        L += [f"Es condición del criterio desde #125: sin reportar fresca en más del {u.pagina_no_viva_max_pct:g} % de las muestras, "
+              f"o con la edad por encima de {u.pagina_edad_max_ms / 1000:g} s durante una ventana de {u.pagina_edad_ventana_s / 60:g} min, "
+              "el veredicto es NO_CONCLUYENTE — la medición del 17 dic dejó de reportar a los ~57 min y salió aprobada sin que nadie lo mirara (#65).", ""]
     else:
-        L += ["## Página de escenas (informativo; no cambia el veredicto)", "",
-              "Esta medición no trae la salud de la página en sus muestras (se agregó después, #65): no se sabe si reportó fresca todo el rato.", ""]
+        L += ["## Página de escenas (condición del veredicto, #125)", "",
+              "Esta medición no trae la salud de la página en sus muestras (se agregó después, #65): no se sabe si reportó fresca todo el rato, y sin ese dato no se aprueba.", ""]
     if r.get("descriptores"):
         d = r["descriptores"]
         L += ["## Descriptores del renderer de Chromium (informativo; no cambia el veredicto)", "",
@@ -607,7 +623,7 @@ def a_markdown(r: dict, v: Veredicto, u: Umbrales) -> str:
           f"- Memoria: memoria de trabajo del contenedor (como `docker stats`); la pendiente es de mínimos cuadrados, "
           f"después de {max(u.memoria_calentamiento_s, r.get('evaluar_desde_s') or 0):g} s de calentamiento.",
           "- Desfase: destello y pitido de la página de escena, leídos en el stream (ver `vtshow/pod/desfase.py`); resolución ±20 ms.",
-          "- Página de escenas: en cada muestra se lee su `/v1/salud` (`pagina_viva` y `edad_ms`, #65); por ahora es informativo y no cambia el veredicto.",
+          "- Página de escenas: en cada muestra se lee su `/v1/salud` (`pagina_viva` y `edad_ms`, #65); desde #125 es condición del veredicto (ver la sección «Página de escenas»).",
           "- Descriptores del renderer: en cada muestra se cuentan los de `/proc/<pid>/fd` de los procesos de Chromium con `--type=renderer`, con su tipo (memfd/shm, sockets, archivos…); informativo, no cambia el veredicto (#115).",
           "- La página de escena de la prueba es mínima: un avatar de relleno y un audio en bucle. El avatar real puede gastar más.", ""]
     return "\n".join(L)

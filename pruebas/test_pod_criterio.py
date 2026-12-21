@@ -18,6 +18,8 @@ def sano():
         "fotogramas": {"total": 200000, "duplicados": 100, "descartados": 50, "perdidos_pct": 0.075},
         "desfase": {"final_ms": -20.0, "inicial_ms": -15.0, "maximo_abs_ms": 30.0, "motivo": ""},
         "memoria": {"crecimiento_pct_h": 0.5, "pendiente_mb_h": 5.0, "inicio_mb": 1500.0, "fin_mb": 1510.0, "max_mb": 1520.0},
+        "pagina": {"muestras": 720, "con_salud": 720, "con_error": 0, "viva": 720, "no_viva_pct": 0.0,
+                   "edad_sobre_max_s": 0.0, "edad_ms_max": 120.0, "edad_ms_ultima": 120.0, "ultima_error": None},
     }
 
 
@@ -253,6 +255,52 @@ def test_la_duracion_que_cuenta_es_la_de_despues_del_calentamiento():
     assert prueba(v, "duracion").estado == OK
     v = evaluar(con(duracion_s=2.5 * 3600.0, evaluar_desde_s=3600.0))
     assert v.resultado == NO_CONCLUYENTE and "90.0 min" in prueba(v, "duracion").detalle
+
+
+# ── la página viva es condición (#125) ───────────────────────────────
+
+def verificar_una_pagina_congelada_no_se_aprueba():
+    """Lo del 17 dic (#65): la página dejó de reportar a los ~57 min y la medición salió APROBADA.
+    Con la página sin reportar en la mitad de las muestras, el veredicto es NO_CONCLUYENTE (no
+    NO_APROBADO: la página es condición, no medida) y la razón lo dice."""
+    v = evaluar(con(pagina={"viva": 360, "no_viva_pct": 50.0}))
+    assert v.resultado == NO_CONCLUYENTE, v.razones
+    p = prueba(v, "pagina_viva")
+    assert p.estado == FALLA and p.clase == "condicion" and "50.0" in p.detalle
+    assert any("pagina_viva" in r for r in v.razones)
+
+
+def test_una_pagina_congelada_no_se_aprueba():
+    verificar_una_pagina_congelada_no_se_aprueba()
+
+
+def test_la_pagina_al_filo_del_porcentaje():
+    assert prueba(evaluar(con(pagina={"no_viva_pct": 2.0})), "pagina_viva").estado == OK
+    assert evaluar(con(pagina={"no_viva_pct": 2.0})).resultado == APROBADO
+    v = evaluar(con(pagina={"no_viva_pct": 2.01}))
+    assert prueba(v, "pagina_viva").estado == FALLA and v.resultado == NO_CONCLUYENTE
+
+
+def test_una_ventana_de_edad_alta_invalida_aunque_el_porcentaje_pase():
+    """La página responde pero su edad se queda alta 5 min: el % de muestras puede pasar y aun así no vale."""
+    v = evaluar(con(pagina={"no_viva_pct": 0.5, "edad_sobre_max_s": 300.0}))
+    assert prueba(v, "pagina_viva").estado == FALLA and v.resultado == NO_CONCLUYENTE
+    assert "ventana" in prueba(v, "pagina_viva").detalle or "edad" in prueba(v, "pagina_viva").detalle
+    assert prueba(evaluar(con(pagina={"edad_sobre_max_s": 299.0})), "pagina_viva").estado == OK
+
+
+def test_sin_datos_de_la_pagina_no_se_aprueba():
+    v = evaluar(con(pagina=None))
+    assert v.resultado == NO_CONCLUYENTE
+    assert prueba(v, "pagina_viva").estado == SIN_DATOS and prueba(v, "pagina_viva").clase == "condicion"
+
+
+def test_un_resumen_anterior_a_125_sin_los_campos_nuevos_se_deriva():
+    r = sano()
+    r["pagina"] = {"muestras": 100, "con_salud": 100, "con_error": 0, "viva": 90,
+                   "edad_ms_max": 120.0, "edad_ms_ultima": 120.0, "ultima_error": None}
+    v = evaluar(r)
+    assert prueba(v, "pagina_viva").estado == FALLA and v.resultado == NO_CONCLUYENTE   # 10 % sin reportar, derivado
 
 
 def test_un_resumen_viejo_sin_ventanas_de_cocina_se_juzga_por_las_muestras():

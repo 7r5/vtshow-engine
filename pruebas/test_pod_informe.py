@@ -171,17 +171,28 @@ def test_el_informe_muestra_la_salud_de_la_pagina(tmp_path):
     assert "reportó fresca" in (tmp_path / "informe.md").read_text()
 
 
-def test_una_pagina_que_deja_de_reportar_se_ve_en_el_informe_sin_cambiar_el_veredicto(tmp_path):
+def test_una_pagina_que_deja_de_reportar_cambia_el_veredicto(tmp_path):
     # lo del 17 dic (#65): a los ~57 min la página dejó de reportar y el informe dijo APROBADO sin mirarlo.
-    # Ahora se ve (viva cae, edad_ms crece); el veredicto no cambia hasta que el manager fije el umbral.
+    # Desde #125 la página es condición: sin reportar en más del 2 % de las muestras (y con la edad
+    # disparada el resto de la medición) el veredicto es NO_CONCLUYENTE, y el informe lo dice.
     def escena(t):
         viva = t < 57 * 60
         return {"pagina_viva": viva, "pagina_lista": viva, "edad_ms": 120 if viva else int((t - 57 * 60) * 1000)}
     r, v = evaluar(tmp_path, escena=escena)
     p = r["pagina"]
     assert 0 < p["viva"] < p["con_salud"] and p["edad_ms_ultima"] > 3_600_000
-    assert v.resultado == APROBADO, v.razones
-    assert "no cambia el veredicto" in (tmp_path / "informe.md").read_text()
+    assert p["no_viva_pct"] > 2.0 and p["edad_sobre_max_s"] >= 300.0, p
+    assert v.resultado == NO_CONCLUYENTE, v.razones
+    assert "condición del veredicto" in (tmp_path / "informe.md").read_text()
+
+
+def test_la_ventana_de_edad_de_la_pagina_se_mide_en_el_resumen(tmp_path):
+    # La página «responde» pero su edad queda en 20 s durante 10 min seguidos: la ventana se mide.
+    def escena(t):
+        return {"pagina_viva": True, "pagina_lista": True, "edad_ms": 20000 if 600 <= t <= 1200 else 120}
+    r, v = evaluar(tmp_path, escena=escena)
+    assert r["pagina"]["edad_sobre_max_s"] >= 300.0, r["pagina"]
+    assert v.resultado == NO_CONCLUYENTE, v.razones
 
 
 def test_las_lecturas_de_salud_con_error_se_cuentan_y_se_dicen(tmp_path):
@@ -199,7 +210,10 @@ def test_las_lecturas_de_salud_con_error_se_cuentan_y_se_dicen(tmp_path):
         "la última muestra es la que manda: si falló, se dice el error, no la edad de una anterior"
     md = (tmp_path / "informe.md").read_text()
     assert "no se pudo leer la salud" in md and "503" in md
-    assert v.resultado == APROBADO, v.razones   # informativo: el veredicto no cambia (eso lo fija el manager)
+    # desde #125 las muestras con error cuentan como página no viva: más del 2 % sin leer la salud
+    # deja el veredicto en NO_CONCLUYENTE (no saber no es «página viva»)
+    assert r["pagina"]["no_viva_pct"] > 2.0
+    assert v.resultado == NO_CONCLUYENTE, v.razones
 
 
 def test_el_informe_muestra_los_descriptores_del_renderer_y_su_crecimiento(tmp_path):
