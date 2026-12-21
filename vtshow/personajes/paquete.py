@@ -50,7 +50,7 @@ FRASES_REQUERIDAS: dict[str, set[str]] = {
     "saludo_cumpleanos": {"nombre"},
     "sub": {"nombre", "cantidad"},
     "sub_regalo": {"nombre", "cantidad"},
-    "donacion": {"nombre"},
+    "donacion": {"nombre", "cantidad"},
     "bits": {"nombre", "cantidad"},
     "follow": {"nombre"},
     "acuse_cancion": {"nombre", "titulo"},
