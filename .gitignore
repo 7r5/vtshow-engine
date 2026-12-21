@@ -12,6 +12,17 @@ openai.key
 meta.yaml
 meta.key
 *.apikey
+# Y las de las demás redes y servicios (Twitch, YouTube, ElevenLabs, tokens de la API): sus archivos viven en
+# datos/secretos/ o en una ruta del anfitrión que el compose monta (VTSHOW_YOUTUBE_CLAVE_HOST y la de Twitch).
+# Por si alguien los deja en cualquier otro lugar del árbol (#129; la prueba pruebas/test_secretos_en_el_repo.py lo vigila):
+secretos/
+twitch*.yaml
+youtube*.yaml
+elevenlabs*.yaml
+tokens*.yaml
+kuma*.yaml
+*clave*.txt
+*.key
 
 # Binarios de arte: solo su SHA-256 en arte/manifiesto.yaml.
 *.pngRemix

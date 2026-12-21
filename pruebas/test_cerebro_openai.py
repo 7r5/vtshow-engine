@@ -670,25 +670,7 @@ def test_un_archivo_de_llave_mal_formado_no_repite_su_contenido(tmp_path):
     assert "ENUNALISTA" not in str(e.value)
 
 
-def test_en_el_repo_no_hay_ninguna_key_ni_su_archivo():
-    import re
-    import subprocess
-    from conftest import RAIZ
-    rastreados = subprocess.run(["git", "ls-files"], cwd=RAIZ, capture_output=True, text=True).stdout.split()
-    if not rastreados:                                    # una copia sin .git (la de las mutaciones)
-        rastreados = [str(a.relative_to(RAIZ)) for a in RAIZ.rglob("*") if a.is_file() and ".git" not in a.parts
-                      and "__pycache__" not in a.parts and ".pytest_cache" not in a.parts]
-    patron = re.compile(r"sk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,}|LLM_\d+_[A-Za-z0-9_-]{10,}")
-    for nombre in rastreados:
-        ruta = RAIZ / nombre
-        if ruta.suffix in {".png", ".pngRemix", ".mp3", ".wav", ".db"} or not ruta.is_file():
-            continue
-        for hallazgo in patron.findall(ruta.read_text(encoding="utf-8", errors="ignore")):
-            marcador = (hallazgo.startswith("sk-prueba-") or re.fullmatch(r"LLM_\d+_prueba[A-Za-z0-9_-]*", hallazgo)
-                        or re.fullmatch(r"sk-(?:(?:proj|svcacct|admin)-)?(.)\1+", hallazgo))
-            assert marcador, f"{nombre}: parece una API key"
-    assert not [n for n in rastreados if n.endswith("secretos/openai.yaml") or n.endswith("secretos/meta.yaml")
-                or n.startswith("datos/")]
+# (el escaneo del árbol, ahora con todos los formatos de secretos, vive en test_secretos_en_el_repo.py: #129)
 
 
 def test_git_ignora_los_secretos_y_el_compose_no_pone_la_key_en_el_entorno():
