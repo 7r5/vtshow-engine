@@ -40,9 +40,29 @@ limitador de ritmo), sin copiar código.
   la respuesta se pierde o el adaptador se cae (o el proceso se reinicia)
   entre publicar en YouTube y avisar al Núcleo, al volver ve la marca — de
   enviado o de en vuelo — en el archivo y solo avisa: no republica.
-- **Lo que no es texto no es de este adaptador.** Los Super Chat, Super
-  Sticker y membresías llegan en el mismo `list`, pero son eventos de
-  dinero/comunidad (#98): aquí se descartan, no se convierten en chat.
+- **El dinero y las membresías también se convierten (#98).** Llegan en
+  el mismo `list` y se mandan como los eventos que el Núcleo ya conoce,
+  con el mismo `mensaje_id` estable (sin duplicados):
+
+  | `snippet.type` de YouTube | Evento del Núcleo | Qué se manda |
+  |---|---|---|
+  | `superChatEvent` | `donacion` | nombre, cantidad legible (`amountDisplayString`), micros y moneda; el comentario como texto registrado |
+  | `superStickerEvent` | `donacion` | nombre y cantidad legible; sin texto |
+  | `newSponsorEvent` | `sub` | nombre y nivel de membresía |
+  | `memberMilestoneChatEvent` | `sub` | nombre, nivel, meses y el mensaje si lo trae |
+  | `membershipGiftingEvent` | `sub` | quien regala y cuántas membresías (`es_regalo`, una sola alerta) |
+  | `giftMembershipReceivedEvent` | ninguno (solo se cuenta) | evita una alerta por cada persona que recibe un regalo |
+
+  La cantidad va como texto legible y en micros con su moneda; el Núcleo
+  no convierte monedas. La frase de `donacion` puede usar `{cantidad}`
+  (la cantidad legible). El comentario de un Super Chat queda registrado
+  como interacción, pero la alerta solo dice nombre y cantidad: el texto
+  no se lee en la alerta, así que un texto que el filtro de salida
+  rechazaría no llega al aire y la alerta de dinero sí se da. Un tipo que
+  el adaptador no conoce no tumba la ingesta: se cuenta por tipo en
+  `conteo_tipos` (y en el log, sin el contenido), igual que los regalos
+  recibidos; el conteo pasa por el registro de vistos, así que una página
+  repetida no cuenta dos veces.
 - **Lo propio no se oye, ni tras un reinicio.** El `id` que regresa
   `liveChatMessages.insert` se guarda en un registro en disco
   (`ingesta-youtube-propios.json`) en cuanto la llamada vuelve, y al leer

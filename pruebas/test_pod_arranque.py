@@ -344,8 +344,15 @@ def verificar_el_conductor_se_reinicia_si_cae(tmp_path):
         assert esperar(lambda: pod.fase == "transmitiendo")
         assert esperar(lambda: con.reinicios == 1 and con.vivo()), "el Conductor cayó y nadie lo repuso"
         assert pod.fase == "transmitiendo" and h.is_alive(), "el pod tenía que seguir transmitiendo"
-        estado = json.loads(pod.cfg.ruta_estado.read_text())
-        assert estado["servicios"]["conductor"]["reinicios"] == 1, "el reinicio se cuenta en el estado, no se esconde"
+        # El archivo de estado se reescribe en la vuelta siguiente del supervisor, no en el mismo instante en que
+        # cuenta el reinicio: con la máquina cargada leerlo de golpe veía todavía el 0 anterior.
+        def reinicios_en_el_estado():
+            try:
+                return json.loads(pod.cfg.ruta_estado.read_text())["servicios"]["conductor"]["reinicios"]
+            except (OSError, ValueError, KeyError):
+                return None
+        assert esperar(lambda: reinicios_en_el_estado() == 1), \
+            f"el reinicio se cuenta en el estado, no se esconde (estado: {reinicios_en_el_estado()})"
         pod.pedir_parar()
         h.join(10)
         assert res.get("codigo") == arranque.SALIDA_OK
@@ -485,6 +492,7 @@ def test_el_pod_real_son_cinco_piezas_en_este_orden(tmp_path):
     assert [x.nombre for x in s] == ["xvfb", "pulseaudio", "escena", "chromium", "ffmpeg"]
     por = {x.nombre: x for x in s}
     assert por["ffmpeg"].senal_de_cierre == signal.SIGINT and 255 in por["ffmpeg"].cierre_normal
+    assert por["ffmpeg"].argv == arranque.cmd.argv_ffmpeg_pod(c)          # sin páginas enormes en Linux (issue #15)
     assert por["chromium"].reposo_s == c.reposo_s == 8.0
     assert por["pulseaudio"].entorno["PULSE_SERVER"].startswith("unix:") and por["chromium"].entorno["DISPLAY"] == ":99"
     assert por["escena"].argv[:3] == ["python", "-m", "http.server"]

@@ -23,9 +23,13 @@ import yaml
 # token es el que el pod usa por defecto para esa consulta— y el cliente `pod`, pensado para darle
 # al relé un token propio que no puede hacer NADA más: ni con `autonomia` ni con el token del
 # Conductor el pod puede autorizarse a sí mismo (eso sigue siendo `comandos`, del manager).
+# `pod_alarmas` (issue #100) solo sirve para levantar y resolver las alarmas DEL POD con clave
+# (`POST …/pod/alarmas`, prefijo `pod-`): es lo que el relé de YouTube usa para avisar de su caída
+# sin poder tocar las alarmas de nadie más. Como `voz_precalentar`, un token anterior a este
+# alcance no lo gana solo: hay que reponerlo.
 ALCANCES_POR_CLIENTE: dict[str, set[str]] = {
-    "conductor": {"fila", "voz", "autonomia"},
-    "pod": {"autonomia"},
+    "conductor": {"fila", "voz", "autonomia", "pod_alarmas"},
+    "pod": {"autonomia", "pod_alarmas"},
     "ingesta": {"eventos", "chat"},
     "cerebro": {"cerebro", "voz_precalentar"},
     "cocina": {"cocina"},
