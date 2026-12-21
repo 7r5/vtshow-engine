@@ -72,6 +72,13 @@ class Conductor:
         self.reintento_inicial_ms = reintento_inicial_ms
         self.reintento_max_ms = reintento_max_ms
         self._ultimo_latido = 0
+        # ¿Está el bucle principal ejecutando una tarea? Lo lee el bucle de reporte del
+        # pod como guarda extra para pedir la escena inicial (#28): quien decide es el
+        # estado de la sesión en el Núcleo (ver `servicio._vuelta_de_reporte`), porque
+        # un Conductor recién reiniciado no ha ejecutado nada y aun así puede haber un
+        # show al aire. `ultima_tarea_en` queda como dato, ya no como decisión.
+        self.tarea_en_curso = False
+        self.ultima_tarea_en: int | None = None
 
     # ── ciclo ─────────────────────────────────────────────────────
 
@@ -106,6 +113,7 @@ class Conductor:
     def _ejecutar(self, tarea: dict) -> None:
         tid = tarea["id"]
         self._ultimo_latido = self.reloj.ahora()
+        self.tarea_en_curso = True
         self.nucleo.sonando(tid, self.dueno)
         try:
             if not tarea["pasos"]:
@@ -121,6 +129,9 @@ class Conductor:
         except _Interrumpida:
             self.voz.detener()
             self._volver_a_en_vivo(tarea)
+        finally:
+            self.tarea_en_curso = False
+            self.ultima_tarea_en = self.reloj.ahora()
 
     def _precargar_cantos(self, tarea: dict) -> None:
         """Al tomar la tarea: la mezcla de cada paso «cantar» empieza a bajar ya, mientras suenan
