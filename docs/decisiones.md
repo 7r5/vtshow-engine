@@ -17,7 +17,7 @@ API y hitos 1–2», y por qué.
 | Frenos viejos | El preflight revoca solo los frenos puestos antes del stream y deja aviso | Evita el incidente del `stop.txt` del mediodía sin bloquear la apertura |
 | Preflight | Hoy revisa frenos viejos y que el pod sondee la fila | Ruteo de audio, escena inicial y OBS se agregan como chequeos en los hitos 2–3 |
 | Manager en canciones | Una canción pedida por el manager se presenta «para todos» | Su alias público no se usa como destinatario |
-| `reprogramar_inicio` | `modo` se registra y regresa en el resultado; quien lo ejecuta es el pod (hito 2+) | El Núcleo solo mueve el turno y la sesión |
+| `reprogramar_inicio` | El `modo` se guarda en el turno y en la sesión (con `aire_desde`) y lo ejecuta el Programador: con `al_aire_en_espera` la sesión sale al aire en la escena ESPERA a la hora que el público ya esperaba y la apertura llega a la hora nueva; con `abrir_tarde` nada sale hasta la hora nueva (#27) | El resultado del comando se pierde al terminar la llamada: sin guardarlo nadie podría actuar a la hora, y el Conductor ejecuta lo que el Programador encola (la tarea «espera» con su paso de escena) |
 | Respaldos | Servicio aparte en Compose que lee las bases con la API de respaldo de SQLite | Es la única excepción a «solo el Núcleo abre las bases», y solo lee |
 | Ranking de fans | Tabla lista, cálculo pendiente | La fórmula y los niveles viven hoy en el sistema actual; se portan con `fans.json` en el hito 5 |
 
@@ -214,13 +214,55 @@ sincronía). Todo se probó con un modelo sintético de 40 estados (`pruebas/mod
 
 ### Pendiente de calibrar (con el modelo real y a oído)
 
-1. **Ajuste fino de la boca (`boca_adelanto_ms`, 0):** con la envolvente de la cocina ya no hay un −0.63 s que acertar; queda solo el retardo del códec y de la salida, que se calibra escuchando. El 630 ms (`guia_adelanto_ms`) solo vale para canciones sin envolvente: ahí el motor lee la guía en `cursor + 630` y, si «la guía va 630 ms antes» quiere decir lo contrario, es un signo en `avatar.js`.
-2. **Amplitud del balanceo:** hoy es el pico a cada lado (± `amplitud_px`); si en el canto en vivo era pico a pico, se divide a la mitad en `canto.yaml`.
+1. **Ajuste fino de la boca (`boca_adelanto_ms`, 0):** con la envolvente de la cocina ya no hay un −0.63 s que acertar; queda solo el retardo del códec y de la salida, que se calibra escuchando. El 630 ms (`guia_adelanto_ms`) solo vale para canciones sin envolvente: ahí el motor lee la guía en `cursor + 630`. (El signo quedó confirmado en código contra el sistema en vivo el 2026-12-20: no se invierte; falta la mirada con una canción sin envolvente. Ver «Confirmado con el modelo real».) **La parte del códec ya se midió** (2026-12-20, `vtshow boca calibrar`, #20): en 6 canciones reales ya cocinadas, la mezcla MP3 decodificada suena **+5 ms** después de la guía (±5 ms; correlación de ataques y GCC-PHAT por ventanas, el mismo número en las 6) — el decodificador compensa el retardo del códec con la cabecera del MP3. Es menos que un paso de la envolvente (20 ms) y que un cuadro a 30 fps (33 ms): el `boca_adelanto_ms` que compensa lo medido es ≈ −5, despreciable, y el 0 actual ya está bien a nivel de archivo. Lo que queda por calibrar a oído es solo el retardo de la salida del pod (navegador/HDMI/tele), que no está en los archivos: candidatos −20, 0 y +20.
+2. **Amplitud del balanceo:** hoy es el pico a cada lado (± `amplitud_px`); si en el canto en vivo era pico a pico, se divide a la mitad en `canto.yaml`. (Confirmado el 2026-12-20: en vivo también era «px a cada lado»; no se divide nada. Ver «Confirmado con el modelo real».)
 3. **«Wobble» del Remix:** la fórmula (seno por eje, Hz) es nuestra lectura; hay que compararla con el modelo real, y qué hacen los tipos que no sean Wobble.
-4. **Umbrales de la boca:** el absoluto (0.08) salió del canto en vivo sobre otra normalización de la señal, y el de la envolvente (0.12 / 0.04 de la voz más fuerte) es una primera estimación: probar con una canción real.
+4. **Umbrales de la boca:** el absoluto (0.08) salió del canto en vivo sobre otra normalización de la señal, y el de la envolvente (0.12 / 0.04 de la voz más fuerte) es una primera estimación: probar con una canción real. **Ya probado sobre envolventes reales** (2026-12-20, `vtshow boca calibrar`, #20): 6 canciones, 432 ataques de voz. Con 0.12/0.04 la voz fuerte se cubre al 99.2 % y el ataque mediano abre en 20 ms (un paso), pero el **13.7 % de los ataques se pierde entero** — frases suaves que nunca llegan al umbral, sobre todo en baladas (25 % en dos de las seis canciones). Con 0.08/0.03 los ataques perdidos bajan a 9.3 % y con 0.06/0.02 a 4.9 %, sin abrir de más (57 % del tiempo contra 53 %) y con menos aperturas por minuto (57–59 contra 65: la boca aguanta abierta entre sílabas en vez de parpadear). La voz suave sostenida que se pierde es ≤ 0.7 % con cualquier candidato. Candidatos que quedan para la decisión a oído del manager: **0.12 (hoy), 0.08 y 0.06**.
 5. **Sincronía de imagen y sonido:** `sincronia.ajuste_ms` (0 por defecto) compensa la latencia del pod; se mide en el hito 2 con el video real.
-6. **Memoria con las 133 capas reales:** el presupuesto de 256 MB es una suposición; medir el consumo del Chromium del pod.
-7. **`/audio` y la cocina:** el avatar lee el audio de `datos/personajes/<slug>/` (`canciones/…`); hay que confirmar que la cocina de la PC lo deja ahí.
+6. **Memoria con las capas reales:** el presupuesto de 256 MB era una suposición. Medido el 2026-12-20 (ver «Confirmado con el modelo real»): en el peor caso de lo fijado (hasta seis estados) alcanza con ~1.6× de holgura; queda solo la foto de RSS por proceso, que sale del informe por programa de la medición del issue #19.
+7. **`/audio` y la cocina:** el avatar lee el audio de `datos/personajes/<slug>/` (`canciones/…`). La raíz está confirmada en código y en el compose del pod; la carpeta de canciones aún no existe en la PC (ver «Confirmado con el modelo real»).
+8. **Frecuencia del balanceo en el `canto.yaml` privado:** los valores portados (`golpes = 1/bps`) hacen el vaivén al doble de la frecuencia del canto en vivo. Pendiente explícito para el paquete privado: pasar los valores a `golpes_por_tiempo = 1/(2·bps)` o confirmarlos a propósito cuando el manager lo vea al BPM de tres canciones; no se cierra con el issue #21.
+
+### Confirmado con el modelo real (2026-12-20, issue #21)
+
+Medido sobre el paquete real servido en la PC (40 estados), sin levantar el pod: la medición del issue #19
+estaba por arrancar en la misma máquina y esta foto no la necesitaba.
+
+- **Memoria:** el modelo real trae 105 capas únicas (109 referencias desde los 40 estados, 178 cuadros).
+  Decodificadas a tamaño natural suman 753.9 MB: no caben todas a la vez en el presupuesto de 256 MB, ni
+  hace falta — la caché es LRU y lo fijado no se suelta. Lo fijado es hasta seis estados: la base, la cara
+  actual, la pedida y tres expresiones del plan (`fijarCache` toma la vigente y las dos que siguen).
+  El estado más pesado suma 26.3 MB decodificado, así que el peor caso de lo
+  fijado es ≤ 6 × 26.3 ≈ 158 MB: no pasa el presupuesto, el aviso de `excedido` no se dispara con este
+  modelo y sobra ~1.6×. El calentamiento llena hasta el 60 % (153.6 MB) y para, por diseño. El paquete real no
+  redefine `memoria.presupuesto_mb`: queda el default de 256, sin cambios. El pod entero con este modelo
+  en la escena EN VIVO ya se midió el 2026-12-17 (3 h): 1810 → 1829 MB, máximo 1865.
+- **Amplitud del balanceo:** la convención es la misma que en el canto en vivo, cuyo propio código la
+  documenta: «amp = px a cada lado». El motor aplica ±`amplitud_px`: es pico en los dos sistemas y no se
+  divide nada en `canto.yaml`. Lo que sí cambió al portar es la frecuencia: el sistema viejo contaba
+  tiempos por lado (`bps`: un vaivén completo cada 2·bps tiempos) y el motor cuenta vaivenes completos
+  por tiempo (`golpes_por_tiempo`); los valores portados (`golpes = 1/bps`) hacen el vaivén al doble de
+  frecuencia que en vivo. La conversión fiel es `golpes_por_tiempo = 1/(2·bps)`. Queda como pendiente
+  explícito para el `canto.yaml` privado (donde viven los valores, sin código que cambiar aquí): pasar a
+  `1/(2·bps)` o confirmarlo a propósito cuando el manager lo vea; ver el punto 8 de «Pendiente de calibrar».
+- **Signo de la guía:** no se invierte. El sistema en vivo arrancaba la guía adelantada en contenido
+  0.63 s (valor fijado a oído por el manager el 2026-12-02: retraso −0.63, «la guía arranca 0.63 s
+  adelantada»). La web no toca la guía: lee su RMS en `cursor + guia_adelanto_ms`, que adelanta la boca
+  los mismos 630 ms sobre la mezcla. Invertir el signo la atrasaría 630 ms, lo contrario de lo afinado.
+  Queda la mirada final con una canción sin envolvente.
+- **«Wobble» y el único «Float»:** los 40 estados traen movimiento propio; 79 de las 80 fases son
+  «Wobble» y una sola es «Float» (en callada, amplitud vertical de 80.7 px a 10 Hz). La web la dibuja
+  como Wobble con esos mismos números y deja el aviso, como está decidido. Es el estado a comparar
+  contra el Remix cuando el manager mire.
+- **Sincronía:** el paquete real no redefine `sincronia.ajuste_ms` (default 0). Con la página real el
+  pod midió un desfase final de −25 ms el 2026-12-17 (umbral < 100 ms): no hay corrección que meter por
+  ahora; la calibración fina sigue en el issue #20 y la remedición en el #19.
+- **Raíz de audio:** confirmada en código (`vtshow/avatar/servidor.py`: `/audio/<ref>` sale de
+  `datos/personajes/<slug>`) y en el pod (`compose.escenas.yaml` monta ahí, en solo lectura, la carpeta
+  de canciones de la cocina: `VTSHOW_CANCIONES_HOST`, obligatoria y sin crearla si falta). Pero hoy esa
+  carpeta no existe todavía en la PC ni hay `.env` del pod con escenas: nace con la primera entrega real
+  de la cocina del sistema nuevo o al armar el pod del primer stream. En el NAS, el `datos/personajes/`
+  del Núcleo v2 solo trae la base: tampoco hay `canciones/` aún.
 
 ## Cocina: una a la vez, y una atorada no se reintenta sola (2026-12-16)
 
@@ -261,6 +303,7 @@ paquete la corre como proceso, no la importa). Código: `vtshow/cocina/`; guía 
 | Avisos | El resultado puede traer `avisos`; el Núcleo levanta una alarma de aviso por canción | Sin guía, BPM fuera de rango o sin letra se canta igual, pero el manager se entera |
 | Género | Se busca por internet (MusicBrainz) con título y artista, solo si la grabación **coincide**; la PC reporta etiquetas con votos y el **Núcleo** elige la primera con rotación propia en el personaje (canción antes que artista, luego votos). El del manager siempre gana (`genero_fuente`: `manager`/`internet`/`cocina`); sin coincidencia o sin rotación no se inventa y se avisa qué etiquetas se vieron | Pregunta del manager (2026-12-16): «con una llamada api o buscar en internet». Quién decide qué es «ranchera» para el personaje es el personaje, no la PC; y el género nunca se inventa |
 | Boca | La cocina mide la voz guía **una vez** (nivel cada 20 ms) y entrega la envolvente (`canciones.boca`, migración 0009); la escena la lee con el cursor de la mezcla. La guía queda de respaldo (con `guia_adelanto_ms`) para canciones sin envolvente; `boca_adelanto_ms` (0) es el único ajuste fino | Respuesta del manager: el desfase salía de dos reproducciones que arrancan con latencias distintas y «si puedes arreglarlo, mejor». Con un solo reloj no hay latencia aparte que compensar con un número fijo. La mezcla se arma con ambas pistas desde el segundo 0, así que la guía ya está en la línea de tiempo de la mezcla |
+| Octava del BPM (#57) | Al entregar, el adaptador reestima el tempo desde la envolvente de la voz (intervalos entre inicios plegados solo al rango amplio de periodos de 40–250 BPM — 240–1500 ms, más de dos octavas, NO a una sola octava —; la mediana manda) y compara con el medido y sus octavas: si la envolvente apoya el medido, queda; si apoya la otra octava con claridad, se corrige con aviso SOLO si el medido está fuera del rango conservador 70–140 y la corrección cae dentro de él (si el medido ya está en 70–140, se queda aunque la envolvente apunte a otra octava, y va dudoso con aviso); si nada lo confirma, la canción se entrega con aviso «BPM dudoso» SIEMPRE que no sea seguro — también cuando el medido ya cae en 70–140: el valor conservador es el medido, pero el aviso va igual — y el balanceo usa el medido plegado al rango conservador 70–140. El pliegue amplio tiene una limitación deliberada: un intervalo de dos tiempos dentro del rango no se pliega al tiempo (a 86 BPM, 1395 ms se quedan en 1395 ms y apoyan 43), así que una voz que mezcla negras y blancas baja la claridad en vez de apoyar un solo tempo. Código: `vtshow/cocina/bpm.py` | Los datos de #56: el estimador NO sale siempre al doble (de 8 canciones: 4 bien, 1 cerca, 1 error confirmado a la mitad — 63 contra 127 publicado — y 2 dudosas hasta en las fuentes). Plegar siempre rompería las buenas; no hacer nada deja el error en el balanceo. La envolvente es la única segunda señal disponible al entregar, y donde no alcanza, manda el valor conservador con aviso, no el silencio. La guarda de la corrección y el aviso siempre salen de la revisión del PR #114 (2026-12-20): la envolvente se equivoca de octava igual que el estimador — sus inicios siguen el canto, no el pulso: en blancas «apoya» la mitad y en corcheas el doble — y sin guarda «corregía» BPM buenos (86→43, 120→60, 100→200, 110→220) |
 | Envolvente inservible | Guía ilegible, en silencio o que no dura lo de la mezcla (±2 s): se entrega igual, sin envolvente, con aviso; el Núcleo vuelve a validar y descarta una que no cuadre | Una mejora de la boca no debe tumbar una canción de 20 minutos de cocina |
 | Servicio externo | MusicBrainz: una petición por segundo, `User-Agent` propio sin contacto inventado (`contacto` opcional), tiempo máximo total, un reintento tras 429/503. Si falla, aviso y la entrega sigue | Un servicio de terceros no puede frenar ni tumbar la cocina; y no se manda ningún dato del proyecto fuera |
 | Fuente | Con link: solo YouTube, un video suelto, no en vivo, 45 s–12 min, normalizado a `watch?v=<id>`. Sin link: búsqueda y subida claramente oficial; si no, `no_encontrada` | «Un link cualquiera no basta». Sin aprobación del manager, un fan podría mandar cualquier URL |
@@ -579,7 +622,7 @@ Hito 3, la voz: ElevenLabs con caché, y una voz local para probar sin keys. Có
 | Caché a 44.1 kHz (costo del #22) | El WAV cacheado a 44.1 kHz pesa el doble por segundo que el de 22.05 kHz, así que un mismo `max_cache_bytes` guarda la mitad de voz; el «~3× menos peso» de la fila «Formato» es solo de la descarga (MP3 contra `pcm_22050`), no de la caché. Además, como el formato entra en la `huella`, cada línea ya cacheada se vuelve a sintetizar y pagar **una sola vez** tras el despliegue del #22. **Pendiente (decisión del manager):** subir el tope de la caché — hoy ningún llamador pasa `max_cache_bytes` a `crear_servicio`/`ServicioVoz`, así que no hay un tope vigente que subir sin cablearlo primero; no se sube en este PR. | La caché es WAV decodificado, no el MP3 descargado; anotarlo evita contar el ahorro de descarga como si fuera también de disco |
 | Nada se corta | El proveedor se acepta solo si el audio dura al menos 30 ms por letra y no es silencio (si no, se reintenta); `ClienteVoz` exige que el SHA-256 y la duración que manda el servidor coincidan; `estado()` dice «terminado» hasta el último milisegundo; solo `detener()` interrumpe, y solo lo llama el Conductor al interrumpir una tarea | Regla del manager: ninguna frase ni canto se corta |
 | Una vez por clave | `VozReal.reproducir` no vuelve a empezar una clave que ya suena o ya sonó | Un Conductor que se reinicia pregunta primero (`estado`) y nunca repite una frase |
-| Si ElevenLabs falla | 3 intentos (0.5 s y 1.5 s de espera) para 429, 5xx y red caída; sin reintento para key rechazada o petición inválida. Si no se logra, la línea falla con su código (`voz_proveedor_caido`…) y el Conductor la reintenta o la falla con alarma. **No** se rellena con la voz local | Una voz robótica entre frases de Pixela es peor que reportar el fallo |
+| Si ElevenLabs falla | 3 intentos (0.5 s y 1.5 s de espera) para 429, 5xx y red caída; sin reintento para key rechazada o petición inválida. Si no se logra, la línea suena con la **voz local de respaldo** (decisión del manager, #23): el audio de respaldo se guarda con la clave de la voz local, nunca con la del proveedor (al volver, la línea se le pide a la voz real), el `Dicho` lo marca (`de_respaldo`), el estado cuenta caídas y líneas con respaldo, y el Núcleo levanta la alarma `voz_en_respaldo`. Si también cae la local, la línea falla con su código como antes | El manager decidió (2026-12-18) que el default ante una caída a media transmisión es el TTS local: mejor la voz chafa que el silencio |
 | Voz sonidera | `grave_eco` con los parámetros de `emociones.yaml` tal cual: remuestreo a 0.40 y vuelta a la duración original (tono grave a velocidad normal), eco de 0.08 y 0.03, ganancia 1.9 recortada a ±31000. Orden: tono, eco, ganancia | Es la voz aprobada el 2026-12-12; el orden y el recorte son los del reproductor de siempre |
 | Volver a la duración | Se alinea la onda de cada ventana con la anterior (WSOLA). El reproductor de siempre traslapaba ventanas sin alinear | Sin alinear, las ventanas se restan entre sí y el 0.40 se deshace (medido: 66 Hz en vez de 80 Hz) |
 | Cola del eco | El audio dura la frase más el último retardo de eco; no se recorta | Ninguna frase se corta, tampoco su eco |
@@ -596,8 +639,8 @@ Hito 3, la voz: ElevenLabs con caché, y una voz local para probar sin keys. Có
    250 y 500 ms (la cola de 0.5 s que midió el reproductor de siempre). Se cambian en `emociones.yaml` con
    `eco_retardos_ms` sin tocar código.
 2. **El filtro `robotico`** no tenía definición: es una modulación de 50 Hz mezclada al 60 %, inventada. Afinarla a oído.
-3. **Fallar antes que degradar.** Si ElevenLabs cae, la línea falla y no suena la voz local. Si el manager prefiere
-   que suene la local (mejor algo que nada), es un cambio de una línea en `api/voz.py`.
+3. ~~**Fallar antes que degradar.**~~ Resuelto por el manager (#23, 2026-12-18): si ElevenLabs cae a media
+   transmisión, el default es la voz local de respaldo (ver la fila «Si ElevenLabs falla»).
 4. **30 ms por letra** como piso de un audio completo (una voz normal dice unas 60). Si una voz muy rápida lo
    dispara, se baja en `proveedores.MS_MINIMOS_POR_LETRA`.
 5. **Voz local `es-419`** de `espeak-ng` para `es-MX`.
@@ -751,8 +794,26 @@ sesión terminada); lo que faltaba era que el corte quedara **verificado, medido
    un volumen de Docker (`VTSHOW_POD_CORTE_DIR=/corte`): `vtshow pod reanudar` se puede correr con el
    contenedor detenido vía `docker compose run --rm --no-deps pod vtshow pod reanudar` (comparte el
    volumen; `docker exec` no corre en un contenedor detenido), y el servicio del pod vuelve a
-   `restart: unless-stopped` — tras reiniciar la PC vuelve solo, y si hay corte pedido, arranca, lo
-   ve y sale con 0 sin transmitir.
+   `restart: unless-stopped` — tras reiniciar la PC vuelve solo, y si hay corte pedido, arranca y
+   lo ve sin transmitir (que se quede esperando en vez de salir con 0 lo cierra el punto 7).
 6. **«Ninguna frase se corta» también tras una caída.** Nueva prueba: el Conductor se cae con una línea
    simple sonando (no una canción) y el siguiente la deja terminar — la línea se dice una sola vez y
    entera. Solo un corte pedido (interrumpir, silenciar, saltar) rompe una frase, como ya era la regla.
+7. **Segunda re-review de este PR (2026-12-20).** Cuatro cierres:
+   - **La suspensión dura hasta que la sesión termina, no hasta el fin programado.** Con un corte a un
+     minuto del fin, al pasar el fin el tramo de autorización de después volvía a cubrir el instante y
+     la suspensión dejaba de verse: el relé no cortaba nunca. `suspender_turno` ahora parte la
+     autorización y registra la suspensión hasta `max(fin, corte + CIERRE_MAXIMO_MS)`.
+   - **La señal del corte queda consultable para `/autonomia` de #103.** El endpoint y el relé viven
+     en #103; lo de este PR es el estado que ese endpoint consulta: `Anfitrion.estado_autonomia`
+     devuelve `vigente`/`hasta` y `cortada` (la suspensión vigente), para que al entrar #103 su
+     respuesta exponga `cortada: true` y el vigilante corte en esa revisión. Sin esto, #47 no se
+     cierra. Al mezclar este PR con #103, `escribir_estado` del pod conserva AMBOS: los campos
+     `corte_*` de este PR y el `destino_efectivo` de #103.
+   - **`unless-stopped` ya no borra la medición del corte ni entra en ciclo.** El arranque con un
+     corte pedido ya no sale con 0 (Docker levantaba el mismo contenedor una y otra vez, y cada
+     arranque reescribía `pod.json` con `corte_ms` en None): se queda esperando sin transmitir, el
+     arranque relee el estado previo para conservar `corte_ms`/`corte_en_epoch`, y al quitarse el
+     corte arranca la salida en el mismo proceso.
+   - **La migración de suspensiones se renumeró a `0005`:** al mezclar con main, el `0004` del
+     anfitrión ya era `0004_reprogramar_modo` (#27); ambas conviven y el esquema queda en 2.0.4.

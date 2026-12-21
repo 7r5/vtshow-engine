@@ -87,6 +87,64 @@ def test_si_la_ingesta_muere_hay_alarma_en_menos_de_2_minutos(nucleo_sim):
     assert ultimos_kuma and max(ultimos_kuma) <= momento_caida, "Kuma deja de recibir pushes cuando muere"
 
 
+def _reprogramar_en(sim, momento, nuevo_inicio, modo, clave):
+    """Agenda el comando `reprogramar_inicio` para que caiga en `momento` de la simulación."""
+    from datetime import datetime
+    p = sim.p
+    hora = datetime.fromtimestamp(nuevo_inicio / 1000, p.paquete.tz).isoformat()
+    sim.reloj.en(momento, lambda: sim.n.comandos["pixela"].recibir(
+        clave=clave, comando="reprogramar_inicio", args={"hora": hora, "modo": modo}))
+
+
+def test_simulacion_reprogramar_al_aire_en_espera_sin_sesion_abierta(nucleo_sim):
+    """El comando llega antes de que la sesión abra: a la hora de siempre el show
+    sale al aire en la escena de espera, y a la hora nueva abre de verdad (#27)."""
+    sim = Simulacion(nucleo_sim, "pixela", Escenario(duracion_ms=HORA, mensajes=40, personas=10,
+                                                     canciones=0, subs=0, pedido_sin_encontrar=False))
+    sim.preparar()
+    nuevo = sim.inicio + 25 * MINUTO
+    _reprogramar_en(sim, sim.inicio - 5 * MINUTO, nuevo, "al_aire_en_espera", "sim-rep-1")
+
+    sim.correr_hasta(sim.inicio + MINUTO)
+    s = sim.p.fila.sesion_activa()
+    assert s["estado"] == "en_vivo" and s["espera_al_aire_en"] == sim.inicio
+    assert sim.p.db.uno("SELECT 1 FROM tareas WHERE clave_idempotencia = ?", (f"espera-{s['id']}",))
+    assert sim.p.db.uno("SELECT 1 FROM tareas WHERE clave_idempotencia = ?",
+                        (f"apertura-{s['id']}",)) is None, "la apertura no puede salir antes de la hora nueva"
+    assert sim.escena.actual() == sim.p.paquete.escenas["ESPERA"]
+
+    sim.correr_hasta(nuevo + 2 * MINUTO)
+    s = sim.p.fila.sesion_activa()
+    assert sim.p.db.uno("SELECT 1 FROM tareas WHERE clave_idempotencia = ? AND estado = 'hecha'",
+                        (f"apertura-{s['id']}",)), "a la hora nueva la apertura se ejecuta"
+    assert sim.escena.actual() == sim.p.paquete.escenas["EN_VIVO"]
+
+
+def test_simulacion_reprogramar_con_la_sesion_ya_abierta(nucleo_sim):
+    """El comando llega con la sesión ya abierta (en «espera», tras el preflight):
+    el modo se aplica a esa sesión (#27)."""
+    sim = Simulacion(nucleo_sim, "pixela", Escenario(duracion_ms=HORA, mensajes=40, personas=10,
+                                                     canciones=0, subs=0, pedido_sin_encontrar=False))
+    sim.preparar()
+    # La sesión abre 10 min antes del inicio (preflight); el comando cae 5 min antes.
+    nuevo = sim.inicio + 20 * MINUTO
+    _reprogramar_en(sim, sim.inicio - 5 * MINUTO, nuevo, "al_aire_en_espera", "sim-rep-2")
+
+    sim.correr_hasta(sim.inicio - 4 * MINUTO)
+    s = sim.p.fila.sesion_activa()
+    assert s is not None and s["inicio_programado"] == nuevo and s["aire_desde"] == sim.inicio
+
+    sim.correr_hasta(sim.inicio + MINUTO)
+    s = sim.p.fila.sesion_activa()
+    assert s["estado"] == "en_vivo" and s["espera_al_aire_en"] == sim.inicio
+    assert sim.escena.actual() == sim.p.paquete.escenas["ESPERA"]
+
+    sim.correr_hasta(nuevo + 2 * MINUTO)
+    assert sim.p.db.uno("SELECT 1 FROM tareas WHERE clave_idempotencia = ? AND estado = 'hecha'",
+                        (f"apertura-{s['id']}",))
+    assert sim.escena.actual() == sim.p.paquete.escenas["EN_VIVO"]
+
+
 def test_respaldo_restaurado_conserva_el_estado(nucleo, p, reloj, datos, personajes_dir, tmp_path, mundo):
     en_vivo(p, reloj)
     chat(p, "ana", "hola")
