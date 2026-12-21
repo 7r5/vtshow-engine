@@ -129,6 +129,9 @@ class Voz(BaseModel):
     # Tope duro del Núcleo para lo que le pide precalentar quien NO es el Conductor (el Cerebro): letras por hora.
     # Lo que pasa del tope no se sintetiza (suena igual, solo que se sintetiza al decirlo). Ver docs/decisiones.md.
     precalentar_max_caracteres_hora: int = Field(15_000, ge=1)
+    # Tope de la caché de audio en el disco del Núcleo, en MB (0 = sin tope). Se poda lo menos usado, nunca lo de la
+    # última hora. VTSHOW_VOZ_CACHE_MAX_MB lo cambia sin tocar el paquete. Ver docs/decisiones.md (#128).
+    cache_max_mb: int = Field(2048, ge=0)
 
     @field_validator("pronunciaciones")
     @classmethod

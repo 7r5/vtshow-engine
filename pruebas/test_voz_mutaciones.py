@@ -181,3 +181,23 @@ def test_se_nota_que_la_linea_se_quede_muda_si_el_proveedor_cae(tmp_path):
 
     detecta(lambda mp: mp.setattr(ServicioVoz, "_con_respaldo", sin_respaldo),
             test_voz.verificar_si_el_proveedor_cae_la_linea_suena_con_el_respaldo, tmp_path / "mutacion")
+
+
+# ── el tope de la caché de audio (#128) ───────────────────────────
+
+def test_la_cache_nota_que_el_servicio_deje_de_podar_mientras_guarda(tmp_path):
+    import test_voz_cache_tope
+    carpetas = iter(range(100))
+    detecta(lambda mp: mp.setattr(ServicioVoz, "_quizas_podar", lambda self: None),
+            lambda: test_voz_cache_tope.verificar_la_cache_vuelve_a_su_tope_sin_tocar_lo_de_la_fila(
+                tmp_path / str(next(carpetas))))
+
+
+def test_la_cache_nota_que_la_poda_se_lleve_lo_de_la_fila(tmp_path):
+    """Sin la protección de lo usado hace poco, la poda borraría el audio que el Cerebro acaba de precalentar."""
+    import test_voz_cache_tope
+    real = CacheVoz.podar
+    carpetas = iter(range(100))
+    detecta(lambda mp: mp.setattr(CacheVoz, "podar", lambda self, max_bytes, **kw: real(self, max_bytes)),
+            lambda: test_voz_cache_tope.verificar_lo_protegido_no_se_poda_aunque_solo_ya_pase_del_tope(
+                tmp_path / str(next(carpetas))))
