@@ -18,6 +18,13 @@ TZ = ZoneInfo("America/Mexico_City")
 DIA1 = int(datetime(2026, 1, 5, 12, tzinfo=TZ).timestamp() * 1000)
 DIA2 = int(datetime(2026, 1, 6, 12, tzinfo=TZ).timestamp() * 1000)
 
+_contador = {"n": 0}
+
+
+def _sufijo() -> str:
+    _contador["n"] += 1
+    return str(_contador["n"])
+
 
 def detecta(parche, verificacion, p):
     """La verificación pasa sola, y con la regla rota (el parche) falla."""
@@ -29,14 +36,17 @@ def detecta(parche, verificacion, p):
 
 
 def _verificar_ejemplo(p):
-    """El ejemplo numérico del issue: 65 puntos, nivel A (ver test_comunidad_ranking)."""
-    pid = p.comunidad.crear_persona("Fan Mutante")
-    iid, _ = p.comunidad.identidad("instagram", "id-mutante", "fanmutante", persona_id=pid)
+    """El ejemplo numérico del issue: 65 puntos, nivel A (ver test_comunidad_ranking).
+    Datos frescos por corrida (sufijo único): la limpia y la rota comparten la
+    misma base del fixture, como en las demás mutaciones de la comunidad."""
+    s = _sufijo()
+    pid = p.comunidad.crear_persona(f"Fan Mutante {s}")
+    iid, _ = p.comunidad.identidad("instagram", f"id-mutante-{s}", f"fanmutante{s}", persona_id=pid)
     datos = [
-        ("mut1", DIA1, "comentario", "https://ejemplo.test/p/1", "positivo"),
-        ("mut2", DIA1, "comentario", "https://ejemplo.test/p/2", None),
-        ("mut3", DIA2, "comentario", "https://ejemplo.test/p/1", None),
-        ("mut4", DIA2, "respuesta_hilo", None, "vulgar"),
+        (f"mut{s}-1", DIA1, "comentario", "https://ejemplo.test/p/1", "positivo"),
+        (f"mut{s}-2", DIA1, "comentario", "https://ejemplo.test/p/2", None),
+        (f"mut{s}-3", DIA2, "comentario", "https://ejemplo.test/p/1", None),
+        (f"mut{s}-4", DIA2, "respuesta_hilo", None, "vulgar"),
     ]
     for mensaje_id, cuando, tipo, url, clasificacion in datos:
         p.comunidad.registrar_interaccion(
