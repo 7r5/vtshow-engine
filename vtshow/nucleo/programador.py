@@ -46,10 +46,22 @@ def chequeo_conductor_vivo(p: "NucleoPersonaje") -> str | None:
 
 
 def chequeo_frenos_viejos(p: "NucleoPersonaje") -> str | None:
-    """Un freno puesto antes del stream se revoca solo: nunca más un stop.txt olvidado."""
+    """Un freno puesto antes del stream se revoca solo: nunca más un stop.txt olvidado.
+
+    Solo se revocan los frenos puestos ANTES de que se abriera la sesión en preflight
+    (su `creada_en`). Como el preflight se reevalúa en cada tick hasta la hora de
+    inicio, revocar «todo freno vigente» revocaba también el que el manager pone
+    DURANTE esos minutos — justo cuando ve que el pod falla — y el stream salía sin
+    el freno en cuanto el pod se curaba (review de Claudio en #105). Un freno puesto
+    desde la apertura de la sesión es una orden para ESTE stream y no se toca.
+    Sin sesión activa no hay apertura contra la que comparar: no se revoca nada.
+    """
+    s = p.fila.sesion_activa()
+    if s is None:
+        return None
     ahora = p.reloj.ahora()
     viejos = p.db.todos("SELECT id, nombre, autor, motivo FROM interruptores WHERE revocado_en IS NULL "
-                        "AND caduca_en > ?", (ahora,))
+                        "AND caduca_en > ? AND desde < ?", (ahora, s["creada_en"]))
     for f in viejos:
         p.db.ejecutar("UPDATE interruptores SET revocado_en = ?, revocado_por = 'preflight' WHERE id = ?",
                       (ahora, f["id"]))

@@ -72,9 +72,11 @@ class Conductor:
         self.reintento_inicial_ms = reintento_inicial_ms
         self.reintento_max_ms = reintento_max_ms
         self._ultimo_latido = 0
-        # ¿Hay show en curso? Lo lee el bucle de reporte del pod para saber cuándo es seguro
-        # pedir la escena inicial (#28): con una tarea ejecutándose o recién terminada, la
-        # escena es del show y no se toca.
+        # ¿Está el bucle principal ejecutando una tarea? Lo lee el bucle de reporte del
+        # pod como guarda extra para pedir la escena inicial (#28): quien decide es el
+        # estado de la sesión en el Núcleo (ver `servicio._vuelta_de_reporte`), porque
+        # un Conductor recién reiniciado no ha ejecutado nada y aun así puede haber un
+        # show al aire. `ultima_tarea_en` queda como dato, ya no como decisión.
         self.tarea_en_curso = False
         self.ultima_tarea_en: int | None = None
 

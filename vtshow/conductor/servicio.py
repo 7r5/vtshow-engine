@@ -190,21 +190,30 @@ def _bucle_reporte_pod(conductor: Conductor, parar: threading.Event, url_escenas
     except Exception as e:  # la config del pod no cargó: sin reporte, y que se sepa por qué
         log.warning("sin reporte del pod: no se pudo leer su configuración (%s)", e)
         return
-    from ..pod import reporte as reporte_pod
-    from ..reloj import MINUTO
     while not parar.is_set():
         try:
-            # Sin show en curso (ni tarea ejecutándose ni una terminada hace menos de
-            # 5 min), la página debe estar en la escena inicial: el cierre anterior la
-            # dejó en la de despedida y el preflight del siguiente stream abortaría por
-            # eso. Se pide ANTES de reportar, y el preflight verifica la escena de vuelta
-            # en los reportes siguientes (reevalúa hasta la hora de inicio).
-            ultima = conductor.ultima_tarea_en
-            sin_show = not conductor.tarea_en_curso and \
-                (ultima is None or conductor.reloj.ahora() - ultima > 5 * MINUTO)
-            if sin_show:
-                reporte_pod.pedir_escena_inicial(url_escenas)
-            conductor.nucleo.reportar_pod(reporte_pod.armar_reporte(cfg, url_escenas=url_escenas))
+            _vuelta_de_reporte(conductor, cfg, url_escenas)
         except Exception as e:  # un reporte perdido no es un Conductor caído
             log.warning("el reporte del pod no llegó: %s", e)
         parar.wait(intervalo_s)
+
+
+def _vuelta_de_reporte(conductor: Conductor, cfg, url_escenas: str) -> None:
+    """Una vuelta del reporte del pod: reportar y, solo si no hay show, pedir la escena inicial.
+
+    La escena inicial se pide DESPUÉS de reportar, con lo que el Núcleo responde: el
+    estado de la sesión. Antes se decidía con el reloj local del Conductor
+    (`ultima_tarea_en`), y un Conductor recién reiniciado — o un BRB de más de 5 min —
+    cuenta como «sin show» para ese reloj: al reiniciar a media transmisión, la
+    primera vuelta mandaba la página a la escena inicial EN VIVO (review de Claudio
+    en #105). El Núcleo es quien sabe si hay show: se pide la escena solo sin sesión
+    activa o con la sesión en `preflight`/`espera` (todavía no sale al aire), y
+    además solo si el bucle principal no está ejecutando una tarea en este proceso.
+    El preflight verifica la escena de vuelta en los reportes siguientes (reevalúa
+    hasta la hora de inicio).
+    """
+    from ..pod import reporte as reporte_pod
+    respuesta = conductor.nucleo.reportar_pod(reporte_pod.armar_reporte(cfg, url_escenas=url_escenas))
+    sesion = (respuesta or {}).get("sesion")
+    if sesion in (None, "preflight", "espera") and not conductor.tarea_en_curso:
+        reporte_pod.pedir_escena_inicial(url_escenas)

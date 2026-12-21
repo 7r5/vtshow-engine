@@ -215,6 +215,29 @@ def test_un_freno_olvidado_se_revoca_antes_del_stream(nucleo, p, reloj):
     assert any("revoqué el freno" in a["mensaje"] for a in p.salud.alarmas_abiertas())
 
 
+def test_un_freno_puesto_durante_el_preflight_no_se_revoca(nucleo, p, reloj):
+    """El freno que el manager pone DURANTE el preflight es una orden para este stream:
+    la reevaluación de cada tick no lo revoca, ni cuando el pod se cura (review #105)."""
+    nucleo.anfitrion.autorizar("pixela", desde=reloj.ahora(), hasta=reloj.ahora() + 3 * HORA)
+    turno_en(nucleo, reloj)
+    reloj.avanzar(3 * MINUTO)
+    conductor_vivo(p)
+    pod_sano(p, audio_db=-120.0)  # el preflight falla: el pod reporta silencio
+    nucleo.programador.tick()
+    assert p.fila.sesion_activa()["estado"] == "preflight"
+    # El manager ve que el pod falla y pone el freno, ya con la sesión abierta.
+    p.db.ejecutar("INSERT INTO interruptores (nombre, autor, motivo, desde, caduca_en) VALUES "
+                  "('silencio', 'manager', 'el pod se oye mal', ?, ?)", (reloj.ahora(), reloj.ahora() + 20 * HORA))
+    nucleo.programador.tick()
+    assert p.fila.interruptores_vigentes() == {"silencio"}, "la reevaluación revocó el freno del manager"
+    conductor_vivo(p)  # el pod se cura y el Conductor sigue sondeando
+    reloj.avanzar(MINUTO)
+    nucleo.programador.tick()
+    assert p.fila.sesion_activa()["estado"] == "espera"
+    assert p.fila.interruptores_vigentes() == {"silencio"}, "el stream quedó en espera sin el freno puesto"
+    assert p.db.valor("SELECT revocado_en FROM interruptores") is None
+
+
 def test_los_turnos_salen_del_horario_del_personaje(nucleo, p, reloj):
     nucleo.programador.tick()
     tz = p.paquete.tz
