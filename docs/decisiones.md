@@ -19,7 +19,7 @@ API y hitos 1–2», y por qué.
 | Manager en canciones | Una canción pedida por el manager se presenta «para todos» | Su alias público no se usa como destinatario |
 | `reprogramar_inicio` | El `modo` se guarda en el turno y en la sesión (con `aire_desde`) y lo ejecuta el Programador: con `al_aire_en_espera` la sesión sale al aire en la escena ESPERA a la hora que el público ya esperaba y la apertura llega a la hora nueva; con `abrir_tarde` nada sale hasta la hora nueva (#27) | El resultado del comando se pierde al terminar la llamada: sin guardarlo nadie podría actuar a la hora, y el Conductor ejecuta lo que el Programador encola (la tarea «espera» con su paso de escena) |
 | Respaldos | Servicio aparte en Compose que lee las bases con la API de respaldo de SQLite | Es la única excepción a «solo el Núcleo abre las bases», y solo lee |
-| Ranking de fans | Tabla lista, cálculo pendiente | La fórmula y los niveles viven hoy en el sistema actual; se portan con `fans.json` en el hito 5 |
+| Ranking de fans | Cálculo portado del sistema actual (`fans-db/ranking.py`): la fórmula vive en `comunidad.yaml` del paquete (pesos y niveles), el motor solo la ejecuta, recalcula al cerrar cada sesión y el nivel se ve en `ver_persona` | La fórmula y los niveles son del personaje, no del motor: otra VTuber puede premiar otra cosa sin tocar código. En este motor una respuesta en hilo es su propia interacción (peso propio, no se suma al de comentario) y un post distinto es una URL distinta en la misma red |
 
 ## La Biblia (2026-12-16)
 
@@ -441,6 +441,14 @@ del documento de diseño, con estas cifras:
   trae la sección «Páginas enormes (THP) y el escalón de FFmpeg», que dice el mayor salto de FFmpeg y qué parte de él son
   páginas enormes. Es informativa: no cambia el veredicto, ni la regla de memoria ni el pod. Falta una corrida con esta versión
   (puede ser la de la página real, issue 19) y, si se confirma, solo queda evitar el escalón.
+  **Hecho (issue 15, parte 2: evitarlo):** el diagnóstico de solo lectura del 2026-12-20 en la PC mostró que el kernel
+  de WSL2 está en modo `always` (no `madvise`, como suponía arriba) y que FFmpeg ya tenía 252 de sus 314 MB anónimos en páginas
+  enormes a los 2 min de vida. Desde ahí el pod lanza FFmpeg con `PR_SET_THP_DISABLE` (`vtshow/pod/sin_thp.py`: pone la marca y
+  hace `execvp`; el kernel la conserva en el `execve` y la hereda a los hijos), así que ni `always` ni `MADV_HUGEPAGE` le dan
+  páginas enormes. Si el kernel lo niega, avisa y FFmpeg arranca igual (sin stream sería peor que con escalón). Se eligió evitar
+  el escalón y no cambiar la regla `memoria_estable`, que queda como el manager la confirmó (issue 16). `VTSHOW_POD_FFMPEG_THP=1`
+  deja THP para medir el «antes». **Falta confirmarlo:** la medición larga del issue 19 (o una de ~90 min) con esta versión debe
+  dar `thp_bytes` de FFmpeg ≈ 0 y ningún escalón después del minuto 50; con eso se cierra el issue 15.
 - **El desfase final fue la peor lectura de la serie** (−48 ms; 6 de 7 pares, con 69 ms de dispersión): pasa, pero
   conviene medir más pares al final en la próxima. **Hecho (issue 17):** la lectura final dura 26 s (~12 pares) y va marcada
   `final` en `desfases.jsonl`; el informe muestra mediana, rango y dispersión. Una lectura final con más de 40 ms de
@@ -856,6 +864,32 @@ sesión terminada); lo que faltaba era que el corte quedara **verificado, medido
    con solo rutas de secretos en su argv), antes de FFmpeg y sin reinicios silenciosos: si cae, cae el
    pod, como las demás piezas que pintan o suenan.
 
+## El espejo a YouTube: un repartidor local y el mismo relé por destino (issue #100) (2026-12-20)
+
+1. **Una sola codificación: FFmpeg transmite al repartidor, no a dos destinos.** Con el espejo
+   encendido (`VTSHOW_POD_YOUTUBE=1`), el destino de FFmpeg es el repartidor local
+   (`vtshow/pod/reparto.py`, pieza `repartidor` del supervisor): copia cada mensaje RTMP a los dos
+   relés con el parser y el troceador del propio relé. La alternativa del muxer `tee` de FFmpeg se
+   descartó: el tee no reconecta un destino caído por su cuenta ni avisa al Núcleo, y dos procesos
+   FFmpeg codificando por separado costarían el doble de CPU en la PC del show.
+2. **Cada destino, su relé y su clave.** El relé del #96 se generalizó (`ReleTwitch` con `nombre` y
+   avisos de caída/recuperación): Twitch y YouTube son dos procesos de la misma pieza, cada uno con
+   su clave de su secreto montado y la misma autorización de autonomía. El repartidor no conoce
+   ninguna clave: reparte mensajes con el marcador, como FFmpeg.
+3. **El principal manda; el espejo nunca tumba nada.** Si el relé de Twitch no acepta o se cae más
+   de la espera del principal, el repartidor cierra la conexión de FFmpeg y el pod actúa como
+   cuando el relé rechazaba la conexión directa. Si YouTube se cae, solo se descartan sus mensajes
+   y se reconecta con espera creciente; al volver recibe el preámbulo de la sesión y sigue con el
+   vivo. Las respuestas del destino principal vuelven a FFmpeg; las del espejo se drenan.
+4. **La caída de YouTube es una alarma del Núcleo, `salida_youtube`.** El relé de YouTube la levanta
+   al perder el remoto y la resuelve al recuperarlo, por `POST …/pod/alarmas` con el alcance nuevo
+   `pod_alarmas` (prefijo `pod-`, como el `cerebro-` del Cerebro): lo traen los tokens `pod` y
+   `conductor` creados desde este cambio; uno anterior hay que reponerlo. Avisar nunca corta la
+   salida: si la API no contesta, el aviso se pierde y queda en el registro del relé.
+5. **El destino de YouTube se valida contra el ingest oficial.** Solo `rtmps://` a
+   `a.rtmps.youtube.com` o `b.rtmps.youtube.com` (los hosts de la documentación de YouTube Live):
+   otro host es un «no arrancó» del pod, no una sorpresa al aire. El perfil de codificación no
+   cambia: 720p30 con fotograma clave cada 2 s cumple la ingesta de ambos servicios.
 
 ## Ingesta de Twitch: eventos del #33 (2026-12-20)
 

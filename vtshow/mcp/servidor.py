@@ -117,7 +117,7 @@ HERRAMIENTAS: dict[str, Herramienta] = {h.nombre: h for h in [
     Herramienta("buscar_personas", "comunidad", "Busca personas de la comunidad por nombre o usuario.",
                 "GET", "personas", en_consulta={"q": {"type": "string", "description": "texto a buscar"}},
                 solo_lectura=True),
-    Herramienta("ver_persona", "comunidad", "Ficha de una persona: identidades, temas, reglas y últimas interacciones.",
+    Herramienta("ver_persona", "comunidad", "Ficha de una persona: identidades, temas, reglas, últimas interacciones y su nivel y puntos del ranking de fans.",
                 "GET", "personas/{persona_id}", en_ruta=("persona_id",), solo_lectura=True),
     Herramienta("poner_regla_persona", "comunidad",
                 "Agrega una regla sobre una persona (no recordar, ignorar tema, tono serio, permiso, no es fan).",

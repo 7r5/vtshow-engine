@@ -467,6 +467,22 @@ def crear_app(nucleo: Nucleo, tokens: Tokens, *, programar_cada_s: float | None 
         p.salud.resolver(f"ingesta-{cuerpo.clave}")
         return {"ok": True}
 
+    pod_alarmas_ = personaje_con("pod_alarmas")
+
+    @app.post(P + "/pod/alarmas")
+    def alarma_pod(cuerpo: AlarmaCerebroIn, p: NucleoPersonaje = Depends(pod_alarmas_)):
+        """Las alarmas del pod (issue #100), con clave y prefijo propio como las del Cerebro: una
+        caída abierta no se duplica y el pod no toca las claves de otros. Es la ruta de la alarma
+        `salida_youtube` del relé del espejo. El alcance `pod_alarmas` no sirve para nada más."""
+        mensaje_limpio = consumo.LLAVE.sub("«key»", cuerpo.mensaje)
+        clave = f"pod-{cuerpo.clave}" if cuerpo.clave else None
+        return {"alarma_id": p.salud.alarma("pod", cuerpo.severidad, mensaje_limpio, clave=clave)}
+
+    @app.post(P + "/pod/alarmas/resolver")
+    def resolver_alarma_pod(cuerpo: ResolverAlarmaCerebroIn, p: NucleoPersonaje = Depends(pod_alarmas_)):
+        p.salud.resolver(f"pod-{cuerpo.clave}")
+        return {"ok": True}
+
     @app.get(P + "/cerebro/config")
     def config_cerebro(p: NucleoPersonaje = Depends(cerebro_)):
         """Modelo, precios, topes y memoria: no son secretos y el trabajador no necesita el paquete."""
