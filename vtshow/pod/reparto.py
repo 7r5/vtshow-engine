@@ -14,8 +14,8 @@ Las reglas del reparto:
   a ninguna parte, tampoco a YouTube).
 - **El espejo (YouTube) nunca tumba al principal.** Si su relé no está o se cae, sus mensajes se
   descartan y se reconecta con espera creciente (1 s → 30 s); al volver recibe primero el
-  **preámbulo** de la sesión (los mensajes hasta el primer audio/video: `connect`, `publish`, la
-  metadata y las cabeceras de códec) y sigue con el vivo — el siguiente fotograma clave llega en
+  **preámbulo** de la sesión (los mensajes hasta la primera cabecera de video y la primera de audio: `connect`,
+  `publish`, la metadata y las cabeceras de códec) y sigue con el vivo — el siguiente fotograma clave llega en
   ≤ `clave_cada_s` segundos. Su alarma la levanta su propio relé, no el repartidor.
 - **Nada de claves aquí.** El repartidor solo ve el marcador, como FFmpeg: las claves viven en
   los relés. Lo que reparte son mensajes con el marcador intacto.
@@ -208,6 +208,7 @@ class _Sesion:
     def __init__(self, destinos: dict[str, int]):
         self.preambulo: list[Mensaje] = []
         self.preambulo_listo = False
+        self._av_vistos: set[int] = set()
         self.colas: dict[str, queue.Queue] = {n: queue.Queue() for n in destinos}
         self.cerrar = threading.Event()
         self.lock = threading.Lock()
@@ -215,9 +216,18 @@ class _Sesion:
     def repartir(self, m: Mensaje) -> None:
         with self.lock:
             if not self.preambulo_listo:
-                self.preambulo.append(m)
-                if m.tipo in _TIPOS_AV:
+                # El preámbulo llega hasta tener la primera cabecera de video Y la primera de audio: FFmpeg
+                # (el muxer FLV) manda metadata, cabecera del video, cabecera del audio y luego los cuadros.
+                # Un destino que se reconecta sin la cabecera del audio recibe el audio sin su configuración
+                # y se queda sin sonido. Si llega un segundo mensaje del mismo tipo antes de que aparezca el
+                # otro, la fuente es de un solo tipo: el preámbulo termina ahí (sin ese cuadro).
+                if m.tipo in _TIPOS_AV and m.tipo in self._av_vistos:
                     self.preambulo_listo = True
+                else:
+                    self.preambulo.append(m)
+                    if m.tipo in _TIPOS_AV:
+                        self._av_vistos.add(m.tipo)
+                        self.preambulo_listo = self._av_vistos >= set(_TIPOS_AV)
         for cola in self.colas.values():
             if cola.qsize() > 8192:                # un destino caído no acumula el show entero:
                 try:                               # su cola se recorta y al volver recibe el

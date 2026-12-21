@@ -5,6 +5,7 @@ Todo contra el ingest de mentira de `test_pod_twitch` (RTMP de verdad, en esta m
 sale a YouTube de verdad. La prueba real va en el ensayo (#50) y el primer stream (#52).
 """
 import socket
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -255,6 +256,51 @@ def verificar_alarma_al_caer_youtube():
         cliente.close()
     finally:
         rele.detener()
+
+
+def _rele_con_fuente_conectada():
+    """Un relé de YouTube con su ingest de mentira, y la fuente ya transmitiendo (handshake y comandos)."""
+    alarmas = AlarmasFalsas()
+    ingest = IngestFalso().iniciar()
+    rele = hacer_rele_yt(ingest, alarmas=alarmas)
+    rele.iniciar()
+    cliente = cliente_del_rele(rele)
+    handshake_y_comandos(cliente)
+    assert esperar(lambda: CLAVE_YT.encode() in bytes(ingest.recibido))
+    return alarmas, ingest, rele, cliente
+
+
+def verificar_el_fin_de_la_fuente_no_levanta_la_alarma():
+    """Que FFmpeg termine (fin del stream, reinicio) no es que YouTube se haya caído: sin falsas alarmas."""
+    alarmas, ingest, rele, cliente = _rele_con_fuente_conectada()
+    try:
+        cliente.close()
+        time.sleep(1.5)
+        assert alarmas.levantadas == [], alarmas.levantadas
+    finally:
+        rele.detener()
+        ingest.detener()
+
+
+def verificar_la_caida_de_youtube_a_media_transmision_levanta_la_alarma():
+    alarmas, ingest, rele, cliente = _rele_con_fuente_conectada()
+    try:
+        for conexion in list(ingest.conexiones):          # YouTube cierra la conexión con el stream al aire
+            conexion.close()
+        assert esperar(lambda: len(alarmas.levantadas) == 1)
+        assert alarmas.levantadas[0][0] == "salida_youtube"
+        cliente.close()
+    finally:
+        rele.detener()
+        ingest.detener()
+
+
+def test_el_fin_de_la_fuente_no_levanta_la_alarma_de_youtube():
+    verificar_el_fin_de_la_fuente_no_levanta_la_alarma()
+
+
+def test_la_caida_de_youtube_a_media_transmision_levanta_la_alarma():
+    verificar_la_caida_de_youtube_a_media_transmision_levanta_la_alarma()
 
 
 def test_las_alarmas_del_pod_exigen_su_alcance(api):
