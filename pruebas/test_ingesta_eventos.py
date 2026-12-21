@@ -409,6 +409,34 @@ def test_el_respaldo_de_la_sub_suelta_sigue_siendo_el_de_sub(p, reloj, tmp_path)
     assert not any("regalar" in x for x in textos), textos
 
 
+def test_una_lista_vacia_de_raid_o_canje_no_tumba_la_entrada(p, reloj, tmp_path):
+    """Re-review del #106 (19:32): `raid: []` o `canje: []` cuenta como
+    frase AUSENTE, no como «tiene frases»: antes pasaba la revisión de
+    `eventos._alerta` y `elegir_frase` lanzaba RecetaInvalida, tumbando
+    `bucle_entrada`. El evento se registra sin alerta hablada y el bucle
+    sigue con el mensaje siguiente."""
+    en_vivo(p, reloj)
+    p.paquete.frases["raid"] = []
+    p.paquete.frases["canje"] = []
+    mensajes = [
+        _notificacion_cruda("channel.raid", {
+            "from_broadcaster_user_id": "777", "from_broadcaster_user_login": "canalvecino",
+            "from_broadcaster_user_name": "CanalVecino", "to_broadcaster_user_id": "111",
+            "viewers": 42}, "meta-raid-vacia"),
+        _notificacion_cruda("channel.channel_points_custom_reward_redemption.add", {
+            "id": "canje-vacio", "user_id": "999", "user_login": "ana", "user_name": "Ana",
+            "broadcaster_user_id": "111", "user_input": "¡ese sombrero!",
+            "status": "unfulfilled", "redeemed_at": "2026-12-18T14:00:00.000Z",
+            "reward": {"id": "rec-1", "title": "Cambia el sombrero", "cost": 300}}, "meta-canje-vacio"),
+        t.mensaje_chat("m-despues", "sigo aquí"),
+    ]
+    ad = _adaptador_con(p, tmp_path, mensajes)
+    ad.bucle_entrada(max_mensajes=4)
+    assert p.db.todos("SELECT id FROM tareas WHERE tipo = 'alerta'") == []
+    textos = [f["texto"] for f in p.db.todos("SELECT texto FROM interacciones ORDER BY id")]
+    assert "sigo aquí" in textos, textos
+
+
 def test_una_frase_raid_o_canje_con_variable_mala_no_pasa_validar(personajes_dir):
     """`raid` y `canje` no son obligatorias, pero si existen se validan sus
     variables: una mal escrita (`{viewers}`) pasaba `validar` y en vivo el
