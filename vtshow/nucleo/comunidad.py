@@ -205,6 +205,7 @@ class Comunidad:
             elif f["tipo"] == "chat":
                 # El chat cuenta como comentario, pero con tope por sesión: sin
                 # tope, diez mensajes en una sola sesión ya daban el nivel máximo.
+                # El chat sin sesión (fuera de un stream) comparte un solo tope.
                 vistos = e["chat_por_sesion"].get(f["sesion_id"], 0) + 1
                 e["chat_por_sesion"][f["sesion_id"]] = vistos
                 if vistos <= cfg.chat_tope_por_sesion:

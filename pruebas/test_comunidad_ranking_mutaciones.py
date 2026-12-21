@@ -152,8 +152,11 @@ def _verificar_tipos_que_cuentan(p):
     sesión (#122): 2 × 10 + 3 × 10 = 50; los demás tipos no suman ese peso."""
     s = _sufijo()
     pid, iid = _fan(p, f"Fan Tipos {s}")
+    sesion = p.abrir_sesion(turno_ref=None, inicio=p.reloj.ahora(), fin=p.reloj.ahora() + 3_600_000)
+    p.poner_estado_sesion(sesion, "en_vivo")
+    p.poner_estado_sesion(sesion, "terminada")   # solo puede haber una sesión activa a la vez
     datos = [("comentario", None), ("post", None), ("dm", None), ("whisper", None),
-             ("donacion", None), ("sub", None), ("bits", None)] + [("chat", 7)] * 10
+             ("donacion", None), ("sub", None), ("bits", None)] + [("chat", sesion)] * 10
     for n, (tipo, sesion) in enumerate(datos):
         p.comunidad.registrar_interaccion(
             identidad_id=iid, red="instagram", mensaje_id=f"tip{s}-{n}", tipo=tipo,

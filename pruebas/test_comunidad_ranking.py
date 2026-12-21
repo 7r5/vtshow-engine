@@ -38,6 +38,15 @@ def _decir(p, iid, cuando: int, *, tipo: str = "comentario", url: str | None = N
         url=url, clasificacion=clasificacion, sesion_id=sesion_id)
 
 
+def _sesion(p) -> int:
+    """Una sesión de verdad, ya terminada: `interacciones.sesion_id` es una llave foránea y
+    solo puede haber una sesión activa a la vez."""
+    sid = p.abrir_sesion(turno_ref=None, inicio=p.reloj.ahora(), fin=p.reloj.ahora() + 3_600_000)
+    p.poner_estado_sesion(sid, "en_vivo")
+    p.poner_estado_sesion(sid, "terminada")
+    return sid
+
+
 def _fila(p, pid: int):
     return p.db.uno("SELECT puntos, nivel FROM ranking WHERE persona_id = ?", (pid,))
 
@@ -190,14 +199,28 @@ def test_el_chat_cuenta_con_tope_por_sesion(p):
     cfg = p.paquete.comunidad.ranking
     assert cfg.chat_tope_por_sesion == 3
     pid, iid = _fan(p, "Fan Chat")
+    primera, segunda = _sesion(p), _sesion(p)
     for _ in range(10):
-        _decir(p, iid, DIA1, tipo="chat", sesion_id=1, red="twitch")
+        _decir(p, iid, DIA1, tipo="chat", sesion_id=primera, red="twitch")
     p.comunidad.recalcular_ranking(cfg)
     assert _fila(p, pid)["puntos"] == 30
     for _ in range(10):
-        _decir(p, iid, DIA1, tipo="chat", sesion_id=2, red="twitch")
+        _decir(p, iid, DIA1, tipo="chat", sesion_id=segunda, red="twitch")
     p.comunidad.recalcular_ranking(cfg)
     assert _fila(p, pid)["puntos"] == 60
+
+
+def test_el_chat_sin_sesion_comparte_un_solo_tope(p):
+    """El chat que no ocurrió durante un stream (`sesion_id` vacío) no es de ninguna
+    sesión: todo él comparte un solo tope, así que fuera del aire nadie suma más de
+    3 comentarios de chat."""
+    cfg = p.paquete.comunidad.ranking
+    pid, iid = _fan(p, "Fan Chat Suelto")
+    for dia in (DIA1, DIA2):
+        for _ in range(5):
+            _decir(p, iid, dia, tipo="chat", red="twitch")
+    p.comunidad.recalcular_ranking(cfg)
+    assert _fila(p, pid)["puntos"] == 30 + 10   # 3 de chat + un día activo extra
 
 
 def test_los_tipos_que_cuentan_viven_en_el_paquete(p, personajes_dir):
