@@ -47,6 +47,13 @@ services:
       # Corrige un desfase CONSTANTE de audio medido (+ atrasa el audio, − lo adelanta). Por defecto 0: se calibra
       # en la PC con una medición corta (docs/pod-pc.md, «Calibrar») y se pone en despliegue/pod/.env.
       VTSHOW_POD_AUDIO_RETARDO_MS: ${VTSHOW_POD_AUDIO_RETARDO_MS:-0}
+      # El espejo a YouTube (issue #100): apagado por defecto. Al encenderlo hacen falta también la salida a
+      # Twitch (VTSHOW_POD_TWITCH=1 y su clave, ver docs/pod-pc.md) y el archivo de la clave de YouTube montado
+      # como secreto, igual que el del token del Conductor: con un compose propio del despliegue que monte
+      # ${VTSHOW_YOUTUBE_CLAVE_HOST} en /run/secrets/clave_youtube (solo lectura, create_host_path: false).
+      # Aquí solo viaja la RUTA del archivo, nunca la clave.
+      VTSHOW_POD_YOUTUBE: ${VTSHOW_POD_YOUTUBE:-0}
+      VTSHOW_POD_YOUTUBE_CLAVE_ARCHIVO: /run/secrets/clave_youtube
     volumes:
       # Los datos crudos de cada medición (muestras, capturas, informe). Sobreviven al contenedor.
       - ${VTSHOW_MEDICION_HOST:-./medicion}:/medicion
