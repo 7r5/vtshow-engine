@@ -787,8 +787,8 @@ sesión terminada); lo que faltaba era que el corte quedara **verificado, medido
 5. **Correcciones de la re-review de este PR (2026-12-20).** Suspender el turno ya no es revocar la
    semana: `suspender_turno` parte cada autorización alrededor del turno cortado (el resto de la semana
    sigue autorizada) y registra la suspensión en `suspensiones_turno` — esa es la señal explícita de
-   «cortada» que el relé de #103 debe consultar para cortar de inmediato, distinta de un fallo de red
-   (la parte del relé y de su endpoint vive en #103). El instante del corte se lee de la base (el
+   «cortada» que el relé debe consultar para cortar de inmediato, distinta de un fallo de red
+   (su exposición en `/autonomia` y la lectura del relé son de este PR: punto 7). El instante del corte se lee de la base (el
    `creada_en` de la suspensión del turno), no de la memoria del Programador: un reinicio del
    Núcleo a media despedida ya no reinicia el tope de 15 min. Y el archivo `corte` del pod se mueve a
    un volumen de Docker (`VTSHOW_POD_CORTE_DIR=/corte`): `vtshow pod reanudar` se puede correr con el
@@ -818,6 +818,14 @@ sesión terminada); lo que faltaba era que el corte quedara **verificado, medido
      corte arranca la salida en el mismo proceso.
    - **La migración de suspensiones se renumeró a `0005`:** al mezclar con main, el `0004` del
      anfitrión ya era `0004_reprogramar_modo` (#27); ambas conviven y el esquema queda en 2.0.4.
+8. **Tercera re-review de este PR (2026-12-20).** Un corte durante la espera al aire nunca cortaba
+   la salida: la rama de `cerrar_ahora` para «al_aire_en_espera» no llamaba a `suspender_turno`, y
+   `/autonomia` seguía dando `vigente: True, cortada: False` con el stream ya en la escena de
+   espera. Ahora esa rama también suspende el turno, y `suspender_turno` acepta `aire_desde`: la
+   suspensión y el hueco en la autorización empiezan en `min(aire_desde, inicio_programado)` —o en
+   el instante del corte si es anterior—, no en el inicio programado, para que el tramo de antes
+   no cubra la ventana al aire. Prueba nueva: corte en la escena de espera → `cortada: True` y
+   `vigente: False` desde el corte y hasta que la sesión termina.
 ## La salida a Twitch del pod: un relé local con la clave fuera de FFmpeg (issue #96) (2026-12-20)
 
 1. **FFmpeg transmite al relé, nunca a Twitch.** Su destino es `rtmp://127.0.0.1:<puerto>/app/PON-AQUI-LA-CLAVE`:

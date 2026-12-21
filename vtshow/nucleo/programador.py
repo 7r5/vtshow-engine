@@ -563,6 +563,12 @@ class Programador:
                 p.poner_estado_sesion(s["id"], "abortada", motivo)
                 if s["turno_ref"]:
                     self.anfitrion.poner_estado_turno(s["turno_ref"], "cancelado", motivo)
+                # El corte suspende el turno también en esta rama: la salida está
+                # al aire (en la escena de espera) y, sin suspensión, `/autonomia`
+                # seguiría dando vigente y el relé no cortaría nunca (re-review
+                # del #112 sobre 9ffe9d5).
+                self.anfitrion.suspender_turno(p.slug, s["inicio_programado"], s["fin_programado"],
+                                                motivo="corte del manager", aire_desde=s["aire_desde"])
                 return {"sesion_id": s["id"], "estado": "abortada"}
             despedida_id = p.fila.encolar(
                 tipo="seccion", prioridad=4, origen="sistema", clave=f"despedida-{s['id']}",
@@ -573,6 +579,15 @@ class Programador:
             p.poner_estado_sesion(s["id"], "cierre")
             if s["turno_ref"]:
                 self.anfitrion.poner_estado_turno(s["turno_ref"], "cerrando")
+            # Como en `iniciar_cierre(corte=True)`: el corte suspende SOLO este
+            # turno y su instante queda registrado para los topes del cierre. Con
+            # `aire_desde` la suspensión y el hueco cubren desde que el stream
+            # salió al aire en la escena de espera, no desde el inicio programado:
+            # sin suspender aquí, `/autonomia` seguía vigente:True/cortada:False
+            # y el relé nunca cortaba esta salida (re-review del #112 sobre 9ffe9d5).
+            self._cortes[s["id"]] = self.reloj.ahora()
+            self.anfitrion.suspender_turno(p.slug, s["inicio_programado"], s["fin_programado"],
+                                            motivo="corte del manager", aire_desde=s["aire_desde"])
             return {"sesion_id": s["id"], "estado": "cierre"}
         if s["estado"] == "en_vivo":
             self.iniciar_cierre(p, s["id"], corte=True)
