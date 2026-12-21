@@ -1,12 +1,12 @@
 name: docs
 
-# Para los PR que solo tocan documentación: ci.yml y pod.yml no corren ahí (tardan ~20 min), así que este es su check.
-# Es ligero a propósito (~1 min) pero no es un pase automático: revisa que los enlaces relativos de los .md existan y
-# que el repo (documentación incluida) no traiga ninguna clave ni archivo de secretos.
+# Check ligero (~1 min) pero no un pase automático: revisa que los enlaces relativos de los .md existan y que el
+# repo (documentación incluida) no traiga ninguna clave ni archivo de secretos.
+# Sin filtro de rutas (decisión del manager, #132): corre en CADA PR. La protección de main exige el check docs
+# en todo PR y un check requerido que nunca reporta bloquea el merge para siempre; con la lista de rutas anterior,
+# un PR que no tocaba documentación nunca lo disparaba y quedaba imposible de mezclar.
 on:
   pull_request:
-    # También cuando cambia este mismo check (si no, un cambio en el revisor de enlaces nunca se probaría en un PR).
-    paths: ['docs/**', '*.md', '.github/workflows/docs.yml', '.github/scripts/**']
 
 # Permisos mínimos (#132): los jobs solo leen el código; ninguno escribe en el repo ni en los PR.
 permissions:
