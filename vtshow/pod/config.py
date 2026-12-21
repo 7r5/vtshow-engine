@@ -108,6 +108,7 @@ class Config:
     conductor_token_archivo: str = ""      # el secreto montado con el token «conductor»: solo su ruta, nunca el token
     conductor_audio: str = ""              # la carpeta de audio que sirve el avatar; vacío: $VTSHOW_DATOS/personajes/<slug>
     conductor_max_reinicios: int = 3       # caídas del Conductor que el supervisor repone antes de declarar el pod caído
+    conductor_esperas: str = ""            # archivo donde el Conductor anota cuánto tarda en arrancar cada canción (#133); vacío: no anota
     # La salida a Twitch (issue #96): FFmpeg transmite al relé local y el relé a Twitch con la clave.
     twitch: bool = False                   # apagada por defecto: sin esto, el pod es el del hito 2 (solo local)
     twitch_destino: str = "rtmps://live.twitch.tv:443/app"   # el ingest de Twitch, SIN la clave (va en su secreto)
@@ -287,6 +288,7 @@ class Config:
             conductor_token_archivo=e.get("VTSHOW_POD_CONDUCTOR_TOKEN_ARCHIVO", ""),
             conductor_audio=e.get("VTSHOW_POD_CONDUCTOR_AUDIO", ""),
             conductor_max_reinicios=_entero(e, "VTSHOW_POD_CONDUCTOR_MAX_REINICIOS", 3, 0, 20),
+            conductor_esperas=e.get("VTSHOW_POD_CONDUCTOR_ESPERAS", ""),
             twitch=e.get("VTSHOW_POD_TWITCH") == "1",
             twitch_destino=texto("VTSHOW_POD_TWITCH_DESTINO", "twitch_destino"),
             twitch_clave_archivo=e.get("VTSHOW_POD_TWITCH_CLAVE_ARCHIVO", ""),

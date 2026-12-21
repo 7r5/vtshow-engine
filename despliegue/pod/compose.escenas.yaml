@@ -55,6 +55,9 @@ services:
       VTSHOW_API_URL: ${VTSHOW_API_URL:-}
       VTSHOW_POD_CONDUCTOR_TOKEN_ARCHIVO: /run/secrets/token_conductor
       VTSHOW_POD_CONDUCTOR_AUDIO: /datos/personajes/${VTSHOW_PERSONAJE}
+      # Para medir `espera_canto_ms` con la red real (#133): ruta donde el Conductor anota cuánto tarda en arrancar cada canción,
+      # p. ej. /medicion/esperas-canto.jsonl (el volumen de las mediciones). Vacío: no anota. Se resume con `vtshow conductor-esperas`.
+      VTSHOW_POD_CONDUCTOR_ESPERAS: ${VTSHOW_POD_CONDUCTOR_ESPERAS:-}
     volumes:
       - type: bind
         source: ${VTSHOW_PERSONAJES_HOST:-../../personajes}

@@ -992,3 +992,13 @@ Del 17 al 21 de diciembre `ci` de `main` falló 8 veces sin que nada del código
 | `main` en rojo | **No se mezcla ningún otro PR hasta que `main` vuelva a verde**, salvo el PR que lo arregla. Es lo que ya cuidaban las revisiones; ahora queda escrito | Mezclar encima de un rojo esconde si el siguiente PR rompió algo y deja a todos sin saber qué es culpa de quién |
 | Repetir un job fallido | Se puede, pero se anota en el PR con el **nombre de la prueba que falló** y el enlace a la corrida; sin esa nota no hay repetición | Repetir en silencio es justo lo que dejó pasar 8 rojos sin que nadie supiera cuáles pruebas eran |
 | El límite de 80 ms del balanceo | Se prueba con un desfase inyectado en el mundo falso (`test_la_regla_de_los_80_ms_es_exacta_con_un_reloj_falso`: 79, 80 y −80 no avisan; 81, −81 y 150 sí), sin navegador ni reloj real. La prueba con la página real sigue, con holgura (`deriva_maxima_ms` 250 en la copia del plan), porque comprueba el camino entero y no la precisión | La precisión del balanceo medida con un reloj real depende de qué tan cargada vaya la máquina, y esa prueba fue una de las que dejó `main` en rojo |
+
+## `espera_canto_ms`: cómo se mide (issue #133) (2026-12-21)
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| Qué se anota | Por cada paso «cantar» el Conductor puede anotar una línea JSON (`--registro-esperas`, `VTSHOW_CONDUCTOR_ESPERAS`, en el pod `VTSHOW_POD_CONDUCTOR_ESPERAS`): `arranque_ms` (de `cantar` a «reproduciendo»), `desde_precarga_ms`, `espera_ms`, `resultado` (`arranco`/`agotada`), título y hora. Apagado por defecto | El issue pedía guardar la espera en un archivo; el Conductor no la anotaba en ningún lado |
+| Qué NO se mide | El instante en que la página «confirma precargar»: la página no lo expone y el Conductor la sondea cada 250 ms | Se anota lo que el Conductor sí ve; `desde_precarga_ms` acota la bajada de la mezcla sin tocar la página |
+| El anotado no tumba el show | Si no se puede escribir, se avisa una vez y la canción sigue | Es una medición, no parte del show |
+| Veredicto | `vtshow conductor-esperas ARCHIVO`: mínimo, mediana, p95 (rango más cercano) y máximo; el p95 por encima del **60 %** de la espera, o cualquier `agotada`, dice «corta»; por debajo del **20 %**, «holgada» | El 60 % es el del issue; el 20 % es mi criterio para «sobra mucho» y se puede mover con una prueba |
+| Valor actual | **Sigue en 5 s, sin medir con la red real**: la medición (10 canciones con el pod de la PC y el Núcleo del NAS) es de Muse, con los pasos de `docs/pod-pc.md` | Cerrar el issue sin esos números sería repetir lo que dejó abierto #85 |

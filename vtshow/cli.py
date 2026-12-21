@@ -660,7 +660,20 @@ def cmd_conductor(args) -> int:
     carpeta = Path(args.audio) if args.audio else _datos(args) / "personajes" / args.personaje
     return servicio.servir(api=args.api, slug=args.personaje, carpeta_audio=carpeta,
                            token_archivo=args.token_archivo, url_avatar=args.avatar_url,
-                           url_escenas=args.escenas_url, espera_canto_ms=args.espera_canto_ms)
+                           url_escenas=args.escenas_url, espera_canto_ms=args.espera_canto_ms,
+                           registro_esperas=args.registro_esperas or os.environ.get("VTSHOW_CONDUCTOR_ESPERAS") or None)
+
+
+def cmd_conductor_esperas(args) -> int:
+    """Resume lo que el Conductor anotó de cuánto tarda en arrancar cada canción (#133)."""
+    from .conductor import esperas
+    ruta = Path(args.archivo)
+    if not ruta.is_file():
+        print(f"✗ no existe {ruta}: arranca el Conductor con --registro-esperas (o VTSHOW_POD_CONDUCTOR_ESPERAS en el pod) y deja cantar canciones", file=sys.stderr)
+        return 2
+    registros = esperas.leer(ruta)
+    print(esperas.texto(esperas.resumir(registros, args.limite_ms)))
+    return 0 if registros else 1
 
 
 def cmd_cerebro(args) -> int:
@@ -861,7 +874,15 @@ def crear_parser() -> argparse.ArgumentParser:
     s.add_argument("--avatar-url", default="http://127.0.0.1:8772", help="el servidor del avatar del pod")
     s.add_argument("--espera-canto-ms", type=int, default=5000,
                    help="cuánto se espera a que una canción arranque tras precargarla (la página baja la mezcla y verifica su SHA-256)")
+    s.add_argument("--registro-esperas", metavar="ARCHIVO",
+                   help="anota en este archivo (una línea JSON por canción) cuánto tarda en arrancar cada una, para medir "
+                        "--espera-canto-ms con la red real (por defecto $VTSHOW_CONDUCTOR_ESPERAS); se resume con `vtshow conductor-esperas`")
     s.set_defaults(f=cmd_conductor)
+    s = sub.add_parser("conductor-esperas", help="resume el archivo de esperas del Conductor: mín., mediana, p95 y máx. del "
+                                                 "arranque de las canciones y si `--espera-canto-ms` está corta o sobra")
+    s.add_argument("archivo")
+    s.add_argument("--limite-ms", type=int, help="la espera contra la que se compara (por defecto, la anotada en el archivo)")
+    s.set_defaults(f=cmd_conductor_esperas)
 
     cer = sub.add_parser("cerebro", help="el Cerebro (OpenAI o Meta): servicio, key y prueba")
     cer.add_argument("sub", nargs="?", choices=["servir", "llave", "probar"], default="servir")

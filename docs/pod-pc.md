@@ -321,11 +321,24 @@ vtshow conductor --api <URL del Núcleo> --personaje <slug> --token-archivo /run
   Conductor). Su registro va en `/run/vtshow/logs/conductor.log`.
 - **Al cantar, primero precarga:** el Conductor manda `precargar` al tomar la tarea, por cada paso
   `cantar` (la página baja la mezcla y verifica su SHA-256 mientras suena la presentación) y espera el
-  arranque de la canción hasta 5 s (`--espera-canto-ms`), no los 3 s de un cambio de escena: medido con
-  la red real queda pendiente de ajustar en la PC/NAS (#31).
+  arranque de la canción hasta 5 s (`--espera-canto-ms`), no los 3 s de un cambio de escena. Esos 5 s salen de la prueba del
+  avatar, no de la red real: para medirlos (#133) ver «Medir cuánto tarda en arrancar cada canción».
 - **Variables:** `VTSHOW_POD_CONDUCTOR` (0 por defecto: un pod de medición sin NAS no lo puede alimentar),
   `VTSHOW_API_URL`, `VTSHOW_VOZ_HOST` (la carpeta de los WAV de voz; por defecto `./voz-del-pod` junto al
   compose) y `VTSHOW_POD_CONDUCTOR_MAX_REINICIOS`.
+
+**Medir cuánto tarda en arrancar cada canción** (#133, `espera_canto_ms`). Con el pod de la PC y el Núcleo del NAS:
+
+1. En `despliegue/pod/.env` agrega `VTSHOW_POD_CONDUCTOR_ESPERAS=/medicion/esperas-canto.jsonl` y recrea el pod (la carpeta `/medicion`
+   es el volumen de las mediciones: el archivo queda en `VTSHOW_MEDICION_HOST` del host, no se pierde si el contenedor cae).
+2. Haz cantar **10 canciones** de ejemplo por la fila (con la API del Núcleo; una por una, como en un show). El Conductor agrega una línea
+   por canción: `arranque_ms` (de mandar `cantar` a que la página dice «reproduciendo»), `desde_precarga_ms` (desde que se mandó
+   precargar, al tomar la tarea), `espera_ms` (el tope que tenía), `resultado` (`arranco` o `agotada`) y la hora.
+3. Resume: `docker compose exec <servicio del pod> vtshow conductor-esperas /medicion/esperas-canto.jsonl` (o, en el host,
+   `vtshow conductor-esperas <VTSHOW_MEDICION_HOST>/esperas-canto.jsonl`). Da mínimo, mediana, p95 y máximo, y compara el p95 con la
+   espera: **más del 60 %** o alguna `agotada` = corta (subir `--espera-canto-ms` o mandar `precargar` antes); **menos del 20 %** = holgada (se puede bajar).
+4. Pega las cifras y la hora de cada corrida en #133 y deja el valor justificado en `docs/decisiones.md`. Con menos de 10 canciones el
+   resumen avisa que todavía no alcanza. La resolución es la del sondeo del Conductor (250 ms): la página no avisa «ya bajé la mezcla».
 
 **Poner en marcha el show completo** (en `despliegue/pod/.env`, además de las del hito 3):
 
@@ -374,6 +387,7 @@ figura que respira, un audio en bucle) y las escenas web ([`escenas.md`](escenas
 | `VTSHOW_API_URL` | — | La API del Núcleo por la red privada; obligatoria y privada si el Conductor está encendido |
 | `VTSHOW_POD_CONDUCTOR_TOKEN_ARCHIVO` | — | La ruta del secreto montado con el token `conductor` (solo la ruta: el token nunca es una variable) |
 | `VTSHOW_POD_CONDUCTOR_MAX_REINICIOS` | 3 | Caídas del Conductor que el supervisor repone antes de declarar el pod caído |
+| `VTSHOW_POD_CONDUCTOR_ESPERAS` | — | Archivo donde el Conductor anota cuánto tarda en arrancar cada canción (#133); en el pod, `/medicion/esperas-canto.jsonl`. Vacío: no anota |
 
 ## Cómo se comporta
 
