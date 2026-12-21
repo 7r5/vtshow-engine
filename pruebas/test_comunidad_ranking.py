@@ -230,3 +230,11 @@ def test_los_tipos_que_cuentan_viven_en_el_paquete(p, personajes_dir):
     assert cfg.tipos_comentario == ["comentario", "post"]
     crudo = yaml.safe_load((personajes_dir / "_plantilla" / "comunidad.yaml").read_text(encoding="utf-8"))
     assert ComunidadYaml(**crudo).ranking == cfg
+
+
+def test_un_paquete_sin_esos_datos_usa_la_decision_del_manager():
+    """Un `comunidad.yaml` hecho antes de #122 (sin `tipos_comentario` ni `chat_tope_por_sesion`)
+    sigue cargando y aplica la decisión: solo comentario y post, y el chat hasta 3 por sesión."""
+    cfg = RankingYaml()
+    assert cfg.tipos_comentario == ["comentario", "post"]
+    assert cfg.chat_tope_por_sesion == 3
