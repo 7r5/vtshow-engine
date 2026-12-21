@@ -68,6 +68,38 @@ services:
     mem_limit: 128m
     cpus: 0.25
 
+  # La copia de los respaldos FUERA del pool (#127). Apagada: solo corre con `docker compose --profile copia-fuera up -d`,
+  # cuando el manager elija el destino (un disco externo o un equipo de la red privada, montado en el NAS) y lo ponga en
+  # VTSHOW_COPIA_FUERA_HOST. Copia cada 24 h el respaldo más reciente de cada base, verificado con SHA-256, y conserva 14 días.
+  # Su salud es la edad de la última copia COMPLETA (tope de 26 h): si falla o falta una, queda unhealthy.
+  # El destino debe poder escribirlo el uid 1000 y NO puede estar en el mismo pool que VTSHOW_RESPALDOS_HOST (si no, no sirve).
+  copia-fuera:
+    image: vtshow-nucleo:2.0.0a1
+    profiles: ["copia-fuera"]
+    restart: unless-stopped
+    depends_on:
+      respaldo:
+        condition: service_healthy
+    command: ["vtshow", "copiar-respaldos", "--origen", "/respaldos", "--destino", "/copia", "--cada-h", "24", "--conservar-dias", "14"]
+    healthcheck:
+      test: ["CMD", "vtshow", "copiar-respaldos", "--revisar", "--destino", "/copia", "--maximo-h", "26"]
+      interval: 10m
+      timeout: 30s
+      start_period: 30m
+      retries: 1
+    volumes:
+      - type: bind
+        source: ${VTSHOW_RESPALDOS_HOST:?define VTSHOW_RESPALDOS_HOST en .env}
+        target: /respaldos
+        read_only: true
+      - type: bind
+        source: ${VTSHOW_COPIA_FUERA_HOST:-/mnt/copia-fuera-sin-configurar}
+        target: /copia
+        bind:
+          create_host_path: false        # un destino mal escrito falla fuerte: nunca crea la carpeta en el mismo disco
+    mem_limit: 128m
+    cpus: 0.25
+
   # El puente del manager (Muse) por MCP: una capa delgada sobre la API con
   # los mismos tokens. Publica su puerto solo en la interfaz que elija
   # VTSHOW_MCP_BIND (por defecto 127.0.0.1) y siempre exige token.

@@ -458,6 +458,30 @@ def cmd_respaldar(args) -> int:
         time.sleep(args.cada_min * 60)
 
 
+def cmd_copiar_respaldos(args) -> int:
+    """Copia los respaldos más recientes fuera del pool (#127), o con --revisar dice si la última copia está al día."""
+    from .reloj import RelojReal
+    from . import respaldo_fuera
+    reloj = RelojReal()
+    destino = Path(args.destino)
+    if args.revisar:
+        al_dia, texto = respaldo_fuera.revisar(destino, reloj, maximo_h=args.maximo_h)
+        print(("✓ " if al_dia else "✗ ") + texto)
+        return 0 if al_dia else 1
+    if not args.origen:
+        print("✗ falta --origen (la carpeta de los respaldos: <respaldos>/<base>/*.db)", file=sys.stderr)
+        return 2
+    while True:
+        estado = respaldo_fuera.copiar_fuera(Path(args.origen), destino, reloj, conservar_dias=args.conservar_dias)
+        for e in estado["errores"]:
+            print(f"✗ {e}", flush=True)
+        print(f"{'✓' if not estado['errores'] else '✗'} {len(estado['bases'])} base(s) copiadas a {destino}: "
+              + ", ".join(f"{b['base']} ({b['bytes']} B, {b['sha256'][:12]})" for b in estado["bases"]), flush=True)
+        if not args.cada_h:
+            return 1 if estado["errores"] else 0
+        time.sleep(args.cada_h * 3600)
+
+
 def cmd_restaurar(args) -> int:
     from .respaldo import restaurar
     destino = restaurar(Path(args.respaldo), Path(args.destino), forzar=args.forzar)
@@ -818,6 +842,15 @@ def crear_parser() -> argparse.ArgumentParser:
     s.add_argument("--cada-min", type=int, default=0, help="repetir cada N minutos (0 = una vez)")
     s.set_defaults(f=cmd_respaldar)
 
+    s = sub.add_parser("copiar-respaldos", help="copia el respaldo más reciente de cada base a OTRO destino (fuera del pool), "
+                                                "verificada con SHA-256, y deja su estado; con --revisar dice si la última copia está al día")
+    s.add_argument("--origen", help="la carpeta de los respaldos (<respaldos>/<base>/*.db), la que llena `respaldar`")
+    s.add_argument("--destino", required=True, help="la carpeta de afuera del pool (un disco externo o un equipo montado)")
+    s.add_argument("--conservar-dias", type=int, default=14, help="cuántos días de copias se guardan (siempre quedan las 3 más nuevas)")
+    s.add_argument("--cada-h", type=float, default=0, help="repite cada tantas horas (0: una sola vez)")
+    s.add_argument("--revisar", action="store_true", help="no copia: sale con 1 si la última copia completa tiene más de --maximo-h")
+    s.add_argument("--maximo-h", type=float, default=26, help="la edad máxima de la última copia completa para --revisar")
+    s.set_defaults(f=cmd_copiar_respaldos)
     s = sub.add_parser("restaurar", help="restaura una base desde un respaldo (el origen debe ser un archivo "
                                          "de respaldo, sin un -wal al lado; no una base viva)")
     s.add_argument("respaldo", help="archivo de respaldo de origen (sin -wal al lado)")

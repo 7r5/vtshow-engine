@@ -1002,3 +1002,13 @@ Del 17 al 21 de diciembre `ci` de `main` falló 8 veces sin que nada del código
 | El anotado no tumba el show | Si no se puede escribir, se avisa una vez y la canción sigue | Es una medición, no parte del show |
 | Veredicto | `vtshow conductor-esperas ARCHIVO`: mínimo, mediana, p95 (rango más cercano) y máximo; el p95 por encima del **60 %** de la espera, o cualquier `agotada`, dice «corta»; por debajo del **20 %**, «holgada» | El 60 % es el del issue; el 20 % es mi criterio para «sobra mucho» y se puede mover con una prueba |
 | Valor actual | **Sigue en 5 s, sin medir con la red real**: la medición (10 canciones con el pod de la PC y el Núcleo del NAS) es de Muse, con los pasos de `docs/pod-pc.md` | Cerrar el issue sin esos números sería repetir lo que dejó abierto #85 |
+
+## La copia de los respaldos fuera del pool (issue #127) (2026-12-21)
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| Qué se entrega | El mecanismo, apagado: `vtshow copiar-respaldos` y el servicio `copia-fuera` (perfil de compose, no arranca solo). **El destino lo elige el manager**: sin eso no hay copia fuera del pool y `docs/despliegue-nas.md` lo sigue diciendo | El issue pide una decisión del manager (disco externo, otro equipo o nube cifrada); no se adivina |
+| Qué se copia | El respaldo más reciente de cada base, no las 72 horarias: una al día, verificada (`integrity_check` del origen, SHA-256 idéntico y `integrity_check` de la copia antes de darla por buena), con 14 días de retención y las 3 más nuevas siempre | Lo que se quiere salvar de una falla del pool es la última foto buena, no el histórico por hora |
+| Alarma | Healthcheck del servicio: edad de la última copia **completa** > 26 h = `unhealthy`; una base que falla no adelanta la edad. No es una alarma del Núcleo | El servicio `respaldo` se vigila igual (#66); una alarma del Núcleo pediría un token y un alcance nuevos para un job de afuera. Si el manager quiere verla en la salud del Núcleo, es el siguiente paso |
+| Cifrado | No se cifra en esta herramienta; el destino lo cifra (volumen cifrado) si no es de confianza | Cifrar con una clave nuestra sin decidir dónde vive esa clave sería peor que no cifrar |
+| Lo que sigue abierto | Elegir destino, correr la primera copia en el NAS, probar la alarma apagando el servicio y restaurar desde la copia con los conteos de filas | Es el «Hecho cuando» del issue: necesita el NAS |
