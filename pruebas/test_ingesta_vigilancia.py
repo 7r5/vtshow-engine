@@ -39,6 +39,12 @@ def revocacion() -> str:
                                                     "status": "authorization_revoked"}}})
 
 
+def revocacion_de(tipo: str) -> str:
+    return json.dumps({"metadata": {"message_type": "revocation"},
+                       "payload": {"subscription": {"type": tipo,
+                                                    "status": "authorization_revoked"}}})
+
+
 class PararQueRegistra:
     """El `parar` de un adaptador de mentira: registra las esperas pedidas
     y no bloquea de verdad (un respiro de 1 ms para no girar en vacío)."""
@@ -216,6 +222,26 @@ def test_la_revocacion_borra_la_actividad_aunque_el_socket_siga(p, tmp_path):
     assert ad.actividad_reciente(servicio.VENTANA_ACTIVIDAD_S) is False
     assert servicio.pulso_latido(espia, ad) is False
     assert espia.latidos == 0
+
+
+def test_la_revocacion_de_otro_tipo_no_mata_la_actividad(p, tmp_path):
+    """Re-review del #106 (19:32): revocar un tipo que NO es el chat (p. ej.
+    `channel.subscribe`, como cae al revocarse el OAuth del canal) no apaga
+    la actividad: el chat sigue vivo en el mismo socket, así que el mensaje
+    y el keepalive que llegan después cuentan como actividad, el latido
+    sigue y el tipo revocado queda en `fallos_suscripcion`."""
+    mono = RelojMonotono()
+    espia = ClienteEspia(ClienteLocal(p))
+    ad = adaptador(p, tmp_path, t.TransporteFalso(
+        [t.bienvenida(), revocacion_de("channel.subscribe"),
+         t.mensaje_chat("m-1"), keepalive()]), mono)
+    ad.cliente = espia
+    ad.bucle_entrada(max_mensajes=4)
+    assert ad.sesion.suscripcion_activa is True
+    assert [f["tipo"] for f in ad.sesion.fallos_suscripcion] == ["channel.subscribe"]
+    assert ad.actividad_reciente(servicio.VENTANA_ACTIVIDAD_S) is True
+    assert servicio.pulso_latido(espia, ad) is True
+    assert espia.latidos == 1
 
 
 def test_toda_reconexion_espera_con_jitter_y_el_welcome_la_reinicia(p, tmp_path):

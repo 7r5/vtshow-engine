@@ -17,8 +17,9 @@ if TYPE_CHECKING:
     from .personaje import NucleoPersonaje
 
 TIPOS = {"chat", "llegada", "sub", "donacion", "bits", "canje", "automod_retenido", "follow", "raid"}
-# Dinero primero (TOP 0); un follow es una alerta normal.
-PRIORIDAD_ALERTA = {"sub": 0, "donacion": 0, "bits": 0, "follow": 3}
+# Dinero primero (TOP 0); un follow es una alerta normal. La raid trae gente
+# nueva de golpe (prioridad 2) y el canje de puntos es comunidad, como el follow.
+PRIORIDAD_ALERTA = {"sub": 0, "donacion": 0, "bits": 0, "raid": 2, "follow": 3, "canje": 3}
 TIPO_INTERACCION = {"chat": "chat", "sub": "sub", "donacion": "donacion", "bits": "bits", "canje": "canje",
                     "automod_retenido": "chat"}
 
@@ -81,8 +82,10 @@ def procesar(p: "NucleoPersonaje", ev: Evento) -> dict:
         if pedido:
             resultado["pedido_id"] = pedido
 
-    if sesion_en_vivo and ev.tipo in ("sub", "donacion", "bits", "follow"):
-        resultado["tarea_id"] = _alerta(p, ev, persona_id, interaccion_id)
+    if sesion_en_vivo and ev.tipo in ("sub", "donacion", "bits", "follow", "raid", "canje"):
+        tarea_id = _alerta(p, ev, persona_id, interaccion_id)
+        if tarea_id is not None:
+            resultado["tarea_id"] = tarea_id
         if ev.tipo in ("donacion", "bits"):
             p.comunidad.agregar_pendiente(persona_id, "reconocimiento_siguiente_stream",
                                           "reconocer por nombre en el siguiente stream")
@@ -90,15 +93,34 @@ def procesar(p: "NucleoPersonaje", ev: Evento) -> dict:
     return resultado
 
 
-def _alerta(p: "NucleoPersonaje", ev: Evento, persona_id: int, interaccion_id: int | None) -> int:
+def _alerta(p: "NucleoPersonaje", ev: Evento, persona_id: int, interaccion_id: int | None) -> int | None:
     nombre = p.db.valor("SELECT nombre_publico FROM personas WHERE id = ?", (persona_id,)) or ev.usuario
     if not p.filtro.permite(nombre):
         nombre = "alguien muy especial"
     # Los cheers son un evento, no un mensaje: «<nombre> donó N bits», por nombre y en corto.
     prioridad = PRIORIDAD_ALERTA[ev.tipo]
     if ev.tipo == "sub" and "sub" in p.paquete.recetas:
-        tarea_id = p.encolar_receta("sub", tipo="alerta", prioridad=prioridad, clave=f"alerta-{ev.red}-{ev.mensaje_id}",
-                                    variables={"nombre": nombre}, origen="alerta", payload=p.voz_de("alerta"))
+        # Un regalo de subs NO es una sub suelta: quien regala no se
+        # suscribió. Por eso tiene receta y frase de respaldo propias
+        # (`sub_regalo`, con {nombre} y {cantidad} = el total regalado): la
+        # frase `sub` no puede llevar {cantidad}, porque en una sub suelta
+        # llega vacía y el respaldo sonaba «gracias por la sub» también para
+        # un regalo de 5. Sin receta `sub_regalo`, el regalo cae a la de
+        # `sub` con la cantidad en las variables, como antes.
+        es_regalo = bool(ev.datos.get("es_regalo"))
+        receta = "sub_regalo" if es_regalo and "sub_regalo" in p.paquete.recetas else "sub"
+        variables = {"nombre": nombre,
+                     "cantidad": ev.datos.get("cantidad", "") if es_regalo else ""}
+        tarea_id = p.encolar_receta(receta, tipo="alerta", prioridad=prioridad, clave=f"alerta-{ev.red}-{ev.mensaje_id}",
+                                    variables=variables, origen="alerta", payload=p.voz_de("alerta"))
+    elif ev.tipo in ("raid", "canje") and not p.paquete.frases.get(ev.tipo):
+        # Raids y canjes se agradecen por nombre (#33), pero un personaje sin
+        # frases de ese tipo no puede inventarlas: el evento queda registrado
+        # (y la llegada saludada) sin alerta hablada, no un error. Una lista
+        # VACÍA (`raid: []`) cuenta como ausente: con `not in` pasaba como
+        # «tiene frases» y `elegir_frase` lanzaba RecetaInvalida, tumbando
+        # `bucle_entrada` (re-review del #106, 19:32).
+        return None
     else:
         cantidad = ev.datos.get("cantidad", "")
         variables = {"nombre": nombre, "cantidad": cantidad}
