@@ -935,6 +935,20 @@ def test_se_nota_si_el_reparto_no_copia_al_espejo():
             rep.verificar_los_dos_destinos_reciben)
 
 
+def test_se_nota_si_el_preambulo_termina_en_el_primer_audio_o_video():
+    """El preámbulo que se corta en la cabecera del video deja a YouTube reconectado sin la del audio."""
+    def preambulo_corto(self, m):
+        with self.lock:
+            if not self.preambulo_listo:
+                self.preambulo.append(m)
+                if m.tipo in reparto_mod._TIPOS_AV:
+                    self.preambulo_listo = True
+        for cola in self.colas.values():
+            cola.put(m)
+    detecta(lambda mp: mp.setattr(reparto_mod._Sesion, "repartir", preambulo_corto),
+            rep.verificar_youtube_reconectado_recibe_las_cabeceras_de_video_y_de_audio)
+
+
 def test_se_nota_si_la_caida_del_espejo_tumba_la_fuente():
     """Si el vigilante cerrara la fuente por CUALQUIER destino caído (y no solo por el principal),
     Twitch dejaría de recibir al caer YouTube: la verificación lo nota."""
@@ -969,6 +983,21 @@ def test_se_nota_si_el_rele_de_youtube_no_revisa_la_autorizacion():
 def test_se_nota_si_la_caida_de_youtube_no_levanta_alarma():
     detecta(lambda mp: mp.setattr(twitch_mod.ReleTwitch, "_avisar_perdida", lambda self, motivo: None),
             yt.verificar_alarma_al_caer_youtube)
+
+
+def test_se_nota_si_el_fin_de_la_fuente_levanta_la_alarma_de_youtube():
+    """Si todo cierre contara como caída del destino, cada fin de stream dejaría una alarma abierta."""
+    original = twitch_mod.Conexion.cerrar
+    detecta(lambda mp: mp.setattr(twitch_mod.Conexion, "cerrar",
+                                  lambda self, motivo="", por_remoto=False: original(self, motivo, True)),
+            yt.verificar_el_fin_de_la_fuente_no_levanta_la_alarma)
+
+
+def test_se_nota_si_la_caida_de_youtube_a_media_transmision_no_levanta_alarma():
+    original = twitch_mod.Conexion.cerrar
+    detecta(lambda mp: mp.setattr(twitch_mod.Conexion, "cerrar",
+                                  lambda self, motivo="", por_remoto=False: original(self, motivo, False)),
+            yt.verificar_la_caida_de_youtube_a_media_transmision_levanta_la_alarma)
 
 
 def test_se_nota_que_el_estado_se_aplique_antes_del_chunk_entero():

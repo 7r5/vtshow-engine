@@ -143,6 +143,47 @@ def test_cuando_youtube_vuelve_recibe_el_preambulo_y_el_vivo(escenario):
     s.close()
 
 
+CABECERA_VIDEO = b"\x17\x00CABECERA-VIDEO"
+CABECERA_AUDIO = b"\xaf\x00CABECERA-AUDIO"
+
+
+def _fuente_con_cabeceras_como_ffmpeg(s: socket.socket) -> None:
+    """El orden real del muxer FLV de FFmpeg: metadata, cabecera del video, cabecera del audio, cuadros."""
+    s.sendall(trocear(4, 18, 1, b"\x02\x00\x0aonMetaData"))
+    s.sendall(trocear(8, 9, 1, CABECERA_VIDEO))
+    s.sendall(trocear(7, 8, 1, CABECERA_AUDIO))
+
+
+def verificar_youtube_reconectado_recibe_las_cabeceras_de_video_y_de_audio():
+    """Sin la cabecera del audio, YouTube reconectado recibe audio sin configuración: se queda sin sonido
+    hasta que el pod se reinicie."""
+    repartidor, tw, yt = _escenario_propio()
+    try:
+        s = fuente(repartidor)
+        comandos_fuente(s)
+        _fuente_con_cabeceras_como_ffmpeg(s)
+        mensajes_av(s, 3)
+        assert esperar(lambda: av_recibidos(yt.ingest) >= 8)
+        yt.apagar()
+        mensajes_av(s, 3)
+        nuevo = yt.encender()
+        assert esperar(lambda: av_recibidos(nuevo) >= 2), "al volver recibe el preámbulo"
+        mensajes_av(s, 2)
+        assert esperar(lambda: av_recibidos(nuevo) >= 6), "y sigue con el vivo"
+        cargas = [p for tipo, p, *_ in nuevo.parser.mensajes if tipo in (8, 9)]
+        assert CABECERA_VIDEO in cargas, "al volver recibe la cabecera del video"
+        assert CABECERA_AUDIO in cargas, "al volver recibe la cabecera del audio"
+        s.close()
+    finally:
+        repartidor.detener()
+        tw.apagar()
+        yt.apagar()
+
+
+def test_cuando_youtube_vuelve_recibe_las_cabeceras_de_video_y_de_audio():
+    verificar_youtube_reconectado_recibe_las_cabeceras_de_video_y_de_audio()
+
+
 # ── verificaciones para las mutaciones (test_pod_mutaciones) ───────
 
 def _escenario_propio():

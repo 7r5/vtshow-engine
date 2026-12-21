@@ -573,15 +573,17 @@ class Conexion:
         self.timeout_remoto_al_conectar: float | None = remoto.gettimeout()   # None: sin timeout heredado
         self.cerrada = False
         self.motivo_cierre = ""
+        self.cierre_por_remoto = False      # ¿el primer motivo vino del lado del destino (y no de la fuente o de un corte propio)?
         self._lock = threading.Lock()
 
-    def cerrar(self, motivo: str = "") -> None:
+    def cerrar(self, motivo: str = "", por_remoto: bool = False) -> None:
         with self._lock:
             if self.cerrada:
                 return
             self.cerrada = True
             if motivo and not self.motivo_cierre:
                 self.motivo_cierre = motivo
+                self.cierre_por_remoto = por_remoto
         for s in (self.cliente, self.remoto):
             try:
                 s.shutdown(socket.SHUT_RDWR)
@@ -762,7 +764,9 @@ class ReleTwitch:
                     self.conexiones.remove(conexion)
             if conexion.motivo_cierre:
                 self.registrar(f"conexión cerrada: {conexion.motivo_cierre}")
-                if not self._parar.is_set():
+                # Solo la caída del DESTINO es una caída de la salida: que la fuente termine (fin del stream,
+                # FFmpeg reiniciado) o que el vigilante corte por la autorización no levanta la alarma.
+                if conexion.cierre_por_remoto and not self._parar.is_set():
                     self._avisar_perdida(conexion.motivo_cierre)
 
     # avisos de caída y recuperación del remoto (el espejo de YouTube, issue #100)
@@ -799,6 +803,7 @@ class ReleTwitch:
         pregunta-respuesta y no puede esperar al siguiente trozo para recibir lo que ya mandó.
         Todo cierre deja su motivo en la conexión, que `_atender` registra."""
         motivo = ""
+        por_remoto = False       # el fallo fue del lado del destino: su lectura, o escribirle a él
         try:
             origen.settimeout(None)
             destino.settimeout(None)
@@ -814,12 +819,14 @@ class ReleTwitch:
                             destino.sendall(resto)
                         except OSError as e:
                             motivo = f"el destino dejó de aceptar datos al soltar lo retenido ({type(e).__name__})"
+                            por_remoto = destino is conexion.remoto
                             break
                     continue
                 try:
                     datos = origen.recv(65536)
                 except OSError as e:
                     motivo = f"error de lectura ({type(e).__name__})"
+                    por_remoto = origen is conexion.remoto
                     break
                 if not datos:
                     resto = filtro.soltar()
@@ -829,6 +836,7 @@ class ReleTwitch:
                         except OSError:
                             pass
                     motivo = motivo or "el otro lado cerró la conexión"
+                    por_remoto = origen is conexion.remoto
                     break
                 salida = filtro.alimentar(datos)
                 if salida:
@@ -836,11 +844,12 @@ class ReleTwitch:
                         destino.sendall(salida)
                     except OSError as e:
                         motivo = f"el destino dejó de aceptar datos ({type(e).__name__})"
+                        por_remoto = destino is conexion.remoto
                         break
         except (OSError, ValueError) as e:
             motivo = motivo or f"error en la bomba ({type(e).__name__})"
         finally:
-            conexion.cerrar(motivo)
+            conexion.cerrar(motivo, por_remoto)
 
     def _vigilar(self) -> None:
         """Si la autorización se revoca o vence a media transmisión, la salida se corta y queda el
