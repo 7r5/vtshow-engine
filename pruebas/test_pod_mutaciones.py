@@ -915,6 +915,62 @@ def test_se_nota_que_el_reescritor_no_suelte_lo_retenido():
             tw.verificar_soltar_del_reescritor)
 
 
+# ── el espejo a YouTube (issue #100): el reparto, su relé y su alarma ──
+
+import test_pod_reparto as rep
+import test_pod_youtube as yt
+from vtshow.pod import reparto as reparto_mod
+from vtshow.pod import youtube as youtube_mod
+
+
+def test_se_nota_si_el_reparto_no_copia_al_espejo():
+    """El equivalente a quitar el `onfail=ignore` al revés: si el repartidor solo alimentara al
+    principal, el espejo no recibiría nada y la prueba de los dos destinos lo nota."""
+    def solo_principal(self, m):
+        with self.lock:
+            if not self.preambulo_listo:
+                self.preambulo.append(m)
+        self.colas["twitch"].put(m)
+    detecta(lambda mp: mp.setattr(reparto_mod._Sesion, "repartir", solo_principal),
+            rep.verificar_los_dos_destinos_reciben)
+
+
+def test_se_nota_si_la_caida_del_espejo_tumba_la_fuente():
+    """Si el vigilante cerrara la fuente por CUALQUIER destino caído (y no solo por el principal),
+    Twitch dejaría de recibir al caer YouTube: la verificación lo nota."""
+    def vigilante_de_todos(self, sesion):
+        import time as _t
+        limite = _t.monotonic() + self.espera_principal_s
+        while not sesion.cerrar.wait(0.5):
+            if all(self._destino_ok.values()):
+                limite = _t.monotonic() + self.espera_principal_s
+                continue
+            if _t.monotonic() >= limite:
+                sesion.cerrar.set()
+                self._cerrar_cliente()
+                return
+    detecta(lambda mp: mp.setattr(reparto_mod.Repartidor, "_vigilar_principal", vigilante_de_todos),
+            rep.verificar_youtube_caido_no_tumba_al_principal)
+
+
+def test_se_nota_si_youtube_acepta_cualquier_destino():
+    detecta(lambda mp: mp.setattr(youtube_mod, "es_destino_youtube", lambda url: True),
+            yt.verificar_destino_youtube_oficial)
+
+
+def test_se_nota_si_el_rele_de_youtube_no_sustituye_la_clave():
+    detecta(_sin_reescritura_a_nivel_de_mensaje, yt.verificar_la_clave_de_youtube_llega)
+
+
+def test_se_nota_si_el_rele_de_youtube_no_revisa_la_autorizacion():
+    detecta(_sin_revisar_autorizacion, yt.verificar_sin_autorizacion_youtube_no_sale)
+
+
+def test_se_nota_si_la_caida_de_youtube_no_levanta_alarma():
+    detecta(lambda mp: mp.setattr(twitch_mod.ReleTwitch, "_avisar_perdida", lambda self, motivo: None),
+            yt.verificar_alarma_al_caer_youtube)
+
+
 def test_se_nota_que_el_estado_se_aplique_antes_del_chunk_entero():
     """Y esta aplica el delta de un fmt 1/2 al PARSEAR la cabecera, antes de saber si el chunk
     llegó entero — el bug de timestamps de la re-review anterior —: partido en dos trozos, el

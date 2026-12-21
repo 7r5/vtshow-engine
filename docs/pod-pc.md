@@ -172,7 +172,7 @@ AAC); y la letra del karaoke con la tipografía de verdad del personaje (`fuente
 está probado en Chromium con una fuente generada por la prueba; falta verla dentro del pod con el arte real). Tampoco está nada que mande órdenes al show
 desde fuera: las canciones ya entran al pod por su carpeta, pero quien las manda a cantar es el Conductor (ver la sección siguiente).
 
-## Salida a Twitch (issue #96)
+## Salida a Twitch y YouTube (issues #96 y #100)
 
 Por defecto el pod solo transmite al MediaMTX local. Con `VTSHOW_POD_TWITCH=1` la salida va a Twitch,
 pero **FFmpeg nunca ve la clave de transmisión**: transmite a un relé local del propio pod
@@ -220,6 +220,41 @@ VTSHOW_API_URL=http://<nucleo-en-la-red-privada>:<puerto>
   tiene tomado, la sonda conectaría con ese otro y diría «listo» mientras el relé muere.
 
 La prueba real contra Twitch no va aquí: va en el ensayo (#50) y el primer stream (#52).
+
+### El espejo a YouTube (issue #100)
+
+Con `VTSHOW_POD_YOUTUBE=1` (y la salida a Twitch encendida), el mismo stream sale también por
+YouTube, de **una sola codificación**: FFmpeg transmite al **repartidor** local
+(`vtshow.pod.reparto`, la pieza `repartidor` del supervisor) y este copia cada mensaje RTMP a los
+dos relés — el de Twitch y el de YouTube (`vtshow.pod.youtube`, la pieza `rele-youtube`), que es la
+misma pieza del #96 con su propia clave y su propio destino.
+
+```text
+VTSHOW_POD_YOUTUBE=1
+VTSHOW_POD_YOUTUBE_DESTINO=rtmps://a.rtmps.youtube.com:443/live2   (sin la clave)
+VTSHOW_POD_YOUTUBE_CLAVE_ARCHIVO=/run/secrets/clave_youtube        (solo la ruta: el secreto montado)
+VTSHOW_POD_YOUTUBE_PERSONAJE=<slug>                                (vacío: el de Twitch)
+VTSHOW_POD_YOUTUBE_RELE_PUERTO=1937
+VTSHOW_POD_REPARTO_PUERTO=1938
+```
+
+- **El destino se valida contra el ingest oficial**: solo `rtmps://` a `a.rtmps.youtube.com` o
+  `b.rtmps.youtube.com`; otro host hace que el pod no arranque, con el «no arrancó» de siempre.
+- **La misma autorización**: el relé de YouTube pregunta por la misma autorización de autonomía y
+  con el mismo token (el alcance nuevo `pod_alarmas` de ese token es solo para sus alarmas: un
+  token `pod`/`conductor` creado antes de este cambio hay que reponerlo para que lo traiga). Sin
+  autorización no sale ninguno de los dos; al revocarse se cortan los dos.
+- **Si YouTube se cae, Twitch sigue.** El repartidor descarta los mensajes del espejo y reconecta
+  con espera creciente; al volver, YouTube recibe el preámbulo de la sesión y sigue con el vivo
+  (el siguiente fotograma clave llega en ≤2 s). La caída levanta la alarma **`salida_youtube`** en
+  el Núcleo (`POST …/pod/alarmas`, clave `pod-salida_youtube`) y la vuelta la resuelve sola. Si el
+  que se cae es Twitch (el principal), el repartidor cierra la conexión de FFmpeg y el pod actúa
+  como cuando el relé de Twitch rechazaba la conexión.
+- **La clave de YouTube, como la de Twitch**: se lee una sola vez de su secreto montado y nunca
+  aparece en argumentos, entorno, registros ni errores; el repartidor ni la conoce (reparte el
+  marcador).
+
+La prueba real contra YouTube va con la de Twitch: el ensayo (#50) y el primer stream (#52).
 
 ## El Conductor dentro del pod (issue 26)
 

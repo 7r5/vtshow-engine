@@ -517,6 +517,41 @@ class AutorizacionApi:
             return None
 
 
+class AlarmasApi:
+    """Levanta y resuelve alarmas del pod en el Núcleo (issue #100): `POST …/pod/alarmas` con
+    clave, como las del Cerebro — una caída abierta no se duplica, y al recuperarse se resuelve
+    con la misma clave. El token se lee de su archivo en cada aviso (el mismo archivo que usa
+    `AutorizacionApi`: el alcance `pod_alarmas` viaja con él, ver `vtshow/api/auth.py`).
+    Avisar es lo último que puede fallar en silencio: si la API no contesta, se registra y se
+    sigue — la salida no se corta por no poder avisar de la otra."""
+
+    def __init__(self, api_url: str, slug: str, token_archivo: str, *, timeout_s: float = 10.0,
+                 registrar: Callable[[str], None] = _registrar):
+        self.base = f"{api_url.rstrip('/')}/v1/personajes/{slug}/pod/alarmas"
+        self.token_archivo = token_archivo
+        self.timeout_s = timeout_s
+        self.registrar = registrar
+
+    def _post(self, ruta: str, cuerpo: dict) -> bool:
+        import httpx
+        try:
+            token = Path(self.token_archivo).read_text("utf-8").strip()
+            r = httpx.post(self.base + ruta, json=cuerpo,
+                           headers={"Authorization": f"Bearer {token}"},
+                           timeout=self.timeout_s, trust_env=False)
+            r.raise_for_status()
+            return True
+        except Exception as e:
+            self.registrar(f"no se pudo avisar al Núcleo ({type(e).__name__}): el aviso se pierde, la salida sigue")
+            return False
+
+    def levantar(self, clave: str, severidad: str, mensaje: str) -> bool:
+        return self._post("", {"severidad": severidad, "mensaje": mensaje[:500], "clave": clave})
+
+    def resolver(self, clave: str) -> bool:
+        return self._post("/resolver", {"clave": clave})
+
+
 # ── el relé ─────────────────────────────────────────────────────────
 
 class Conexion:
@@ -568,18 +603,29 @@ class ReleTwitch:
                  timeout_conexion_s: float = TIMEOUT_CONEXION_S,
                  fallos_para_cortar: int = FALLOS_PARA_CORTAR,
                  conectar: Callable[[str, int, float], socket.socket] | None = None,
-                 envolver: Callable[[socket.socket, str], socket.socket] | None = None):
+                 envolver: Callable[[socket.socket, str], socket.socket] | None = None,
+                 nombre: str = "twitch",
+                 al_perder_remoto: Callable[[str], None] | None = None,
+                 al_recuperar_remoto: Callable[[], None] | None = None):
         partes = urlsplit(destino)
         if partes.scheme not in ("rtmp", "rtmps") or not partes.hostname:
-            raise ErrorArranque(f"twitch: el destino tiene que ser rtmps://<host>[:puerto]/…, no «{destino.split('/')[0]}//…»")
+            raise ErrorArranque(f"{nombre}: el destino tiene que ser rtmps://<host>[:puerto]/…, no «{destino.split('/')[0]}//…»")
         try:
             puerto_destino = partes.port or (443 if partes.scheme == "rtmps" else 1935)
         except ValueError:
-            raise ErrorArranque("twitch: el puerto del destino no es un número válido") from None
+            raise ErrorArranque(f"{nombre}: el puerto del destino no es un número válido") from None
         if not 1 <= puerto_destino <= 65535:
-            raise ErrorArranque(f"twitch: el puerto del destino va de 1 a 65535, no {puerto_destino}")
+            raise ErrorArranque(f"{nombre}: el puerto del destino va de 1 a 65535, no {puerto_destino}")
         if not 1 <= puerto <= 65535:
-            raise ErrorArranque(f"twitch: el puerto local del relé va de 1 a 65535, no {puerto}")
+            raise ErrorArranque(f"{nombre}: el puerto local del relé va de 1 a 65535, no {puerto}")
+        # El nombre del servicio («twitch» o «youtube», issue #100): el mismo relé sirve a los dos
+        # destinos, cada uno con su clave y su proceso. Los avisos de caída/recuperación del remoto
+        # los usa el espejo de YouTube para levantar y resolver su alarma en el Núcleo; sin ellos
+        # (Twitch) el comportamiento es el de siempre: registrar y seguir.
+        self.nombre = nombre
+        self.al_perder_remoto = al_perder_remoto
+        self.al_recuperar_remoto = al_recuperar_remoto
+        self._remoto_perdido = False
         self.puerto = puerto
         self.host = host
         self.destino_host = partes.hostname
@@ -610,7 +656,7 @@ class ReleTwitch:
             oidor.bind((self.host, self.puerto))
         except OSError as e:
             oidor.close()
-            raise ErrorArranque(f"twitch: el puerto local del relé ({self.puerto}) está ocupado o no se "
+            raise ErrorArranque(f"{self.nombre}: el puerto local del relé ({self.puerto}) está ocupado o no se "
                                 f"puede abrir ({type(e).__name__})") from e
         oidor.listen(4)
         oidor.settimeout(0.25)
@@ -688,8 +734,10 @@ class ReleTwitch:
             remoto = self._abrir_remoto()
         except OSError as e:
             self.registrar(f"no se pudo conectar con el destino ({type(e).__name__}): la conexión se cierra")
+            self._avisar_perdida(f"no se pudo conectar con el destino ({type(e).__name__})")
             cliente.close()
             return
+        self._avisar_recuperacion()
         conexion = Conexion(cliente, remoto, self._clave,
                             al_faltar_marcador=lambda: self.registrar(
                                 "aviso: un comando con playpath llegó sin el marcador, o la ventana "
@@ -714,6 +762,33 @@ class ReleTwitch:
                     self.conexiones.remove(conexion)
             if conexion.motivo_cierre:
                 self.registrar(f"conexión cerrada: {conexion.motivo_cierre}")
+                if not self._parar.is_set():
+                    self._avisar_perdida(conexion.motivo_cierre)
+
+    # avisos de caída y recuperación del remoto (el espejo de YouTube, issue #100)
+    def _avisar_perdida(self, motivo: str) -> None:
+        """Una sola vez por caída: el llamador de turno (p. ej. la alarma `salida_youtube`) no
+        quiere un aviso por cada reintento, sino el paso a «caído» y el paso a «recuperado»."""
+        with self._lock:
+            if self._remoto_perdido:
+                return
+            self._remoto_perdido = True
+        if self.al_perder_remoto is not None:
+            try:
+                self.al_perder_remoto(motivo)
+            except Exception as e:      # avisar jamás tumba el relé
+                self.registrar(f"el aviso de caída del destino falló ({type(e).__name__})")
+
+    def _avisar_recuperacion(self) -> None:
+        with self._lock:
+            if not self._remoto_perdido:
+                return
+            self._remoto_perdido = False
+        if self.al_recuperar_remoto is not None:
+            try:
+                self.al_recuperar_remoto()
+            except Exception as e:      # avisar jamás tumba el relé
+                self.registrar(f"el aviso de recuperación del destino falló ({type(e).__name__})")
 
     def _bombear(self, conexion: Conexion, origen: socket.socket, destino: socket.socket,
                  filtro) -> None:

@@ -113,11 +113,22 @@ class Config:
     twitch_personaje: str = ""             # el slug cuya autorización de autonomía manda; vacío: el del Conductor
     twitch_rele_puerto: int = 1936         # el puerto local del relé (FFmpeg → relé → Twitch)
     twitch_token_archivo: str = ""         # el token para consultar la autorización a la API; vacío: el del Conductor
+    # El espejo a YouTube (issue #100): la misma codificación, repartida en local a los dos relés.
+    youtube: bool = False                  # apagado por defecto: sin esto, la salida es solo Twitch (o solo local)
+    youtube_destino: str = "rtmps://a.rtmps.youtube.com:443/live2"   # el ingest oficial de YouTube, SIN la clave
+    youtube_clave_archivo: str = ""        # el secreto montado con la clave de YouTube: solo su ruta
+    youtube_rele_puerto: int = 1937        # el puerto local del relé de YouTube (repartidor → relé → YouTube)
+    reparto_puerto: int = 1938             # el puerto local del repartidor (FFmpeg → repartidor → los dos relés)
+    youtube_personaje: str = ""            # el slug cuya autorización manda; vacío: el de Twitch
 
     @property
     def destino_efectivo(self) -> str:
-        """A dónde transmite FFmpeg de verdad: con la salida a Twitch, al relé local con el marcador
-        en el lugar de la clave (la clave jamás llega a FFmpeg: ni a su argv, ni a su registro)."""
+        """A dónde transmite FFmpeg de verdad: con el espejo, al repartidor local; con solo Twitch,
+        a su relé local; siempre con el marcador en el lugar de la clave (la clave jamás llega a
+        FFmpeg: ni a su argv, ni a su registro)."""
+        if self.youtube:
+            from .twitch import MARCADOR
+            return f"rtmp://127.0.0.1:{self.reparto_puerto}/app/{MARCADOR}"
         if self.twitch:
             from .twitch import MARCADOR
             return f"rtmp://127.0.0.1:{self.twitch_rele_puerto}/app/{MARCADOR}"
@@ -126,6 +137,10 @@ class Config:
     @property
     def personaje_twitch(self) -> str:
         return self.twitch_personaje or self.conductor_personaje
+
+    @property
+    def personaje_youtube(self) -> str:
+        return self.youtube_personaje or self.personaje_twitch
 
     @property
     def token_twitch(self) -> str:
@@ -183,6 +198,23 @@ class Config:
             if not self.token_twitch:
                 raise ConfigPodInvalida("config_pod", "con la salida a Twitch hace falta el archivo del token para consultar "
                                                       "la autorización (VTSHOW_POD_TWITCH_TOKEN_ARCHIVO o el del Conductor)")
+        if self.youtube:
+            if not self.twitch:
+                raise ConfigPodInvalida("config_pod", "el espejo a YouTube reparte la salida a Twitch: sin VTSHOW_POD_TWITCH=1 "
+                                                      "no hay nada que espejar")
+            from .youtube import revisar_destino_youtube
+            try:
+                revisar_destino_youtube(self.youtube_destino)
+            except Exception as e:
+                raise ConfigPodInvalida("config_pod", str(getattr(e, "detalle", "") or e)) from e
+            if not self.youtube_clave_archivo:
+                raise ConfigPodInvalida("config_pod", "con el espejo a YouTube hace falta el archivo de su clave "
+                                                      "(VTSHOW_POD_YOUTUBE_CLAVE_ARCHIVO): la clave entra como secreto montado, nunca en una variable")
+            if not self.personaje_youtube:
+                raise ConfigPodInvalida("config_pod", "con el espejo a YouTube hace falta su personaje "
+                                                      "(VTSHOW_POD_YOUTUBE_PERSONAJE, VTSHOW_POD_TWITCH_PERSONAJE o el del Conductor)")
+            if len({self.twitch_rele_puerto, self.youtube_rele_puerto, self.reparto_puerto}) < 3:
+                raise ConfigPodInvalida("config_pod", "los puertos locales de los dos relés y del repartidor tienen que ser distintos")
 
     @property
     def fotogramas_por_clave(self) -> int:
@@ -243,6 +275,12 @@ class Config:
             twitch_personaje=e.get("VTSHOW_POD_TWITCH_PERSONAJE", ""),
             twitch_rele_puerto=_entero(e, "VTSHOW_POD_TWITCH_RELE_PUERTO", 1936, 1, 65535),
             twitch_token_archivo=e.get("VTSHOW_POD_TWITCH_TOKEN_ARCHIVO", ""),
+            youtube=e.get("VTSHOW_POD_YOUTUBE") == "1",
+            youtube_destino=texto("VTSHOW_POD_YOUTUBE_DESTINO", "youtube_destino"),
+            youtube_clave_archivo=e.get("VTSHOW_POD_YOUTUBE_CLAVE_ARCHIVO", ""),
+            youtube_rele_puerto=_entero(e, "VTSHOW_POD_YOUTUBE_RELE_PUERTO", 1937, 1, 65535),
+            reparto_puerto=_entero(e, "VTSHOW_POD_REPARTO_PUERTO", 1938, 1, 65535),
+            youtube_personaje=e.get("VTSHOW_POD_YOUTUBE_PERSONAJE", ""),
         )
 
 
