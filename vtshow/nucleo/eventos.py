@@ -113,10 +113,13 @@ def _alerta(p: "NucleoPersonaje", ev: Evento, persona_id: int, interaccion_id: i
                      "cantidad": ev.datos.get("cantidad", "") if es_regalo else ""}
         tarea_id = p.encolar_receta(receta, tipo="alerta", prioridad=prioridad, clave=f"alerta-{ev.red}-{ev.mensaje_id}",
                                     variables=variables, origen="alerta", payload=p.voz_de("alerta"))
-    elif ev.tipo in ("raid", "canje") and ev.tipo not in p.paquete.frases:
+    elif ev.tipo in ("raid", "canje") and not p.paquete.frases.get(ev.tipo):
         # Raids y canjes se agradecen por nombre (#33), pero un personaje sin
         # frases de ese tipo no puede inventarlas: el evento queda registrado
-        # (y la llegada saludada) sin alerta hablada, no un error.
+        # (y la llegada saludada) sin alerta hablada, no un error. Una lista
+        # VACÍA (`raid: []`) cuenta como ausente: con `not in` pasaba como
+        # «tiene frases» y `elegir_frase` lanzaba RecetaInvalida, tumbando
+        # `bucle_entrada` (re-review del #106, 19:32).
         return None
     else:
         cantidad = ev.datos.get("cantidad", "")

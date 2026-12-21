@@ -596,6 +596,16 @@ class SesionEventSub:
         if tipo == "revocation":
             sub = payload.get("subscription") or {}
             log.error("EventSub revocó la suscripción %s (%s)", sub.get("type"), sub.get("status"))
+            if sub.get("type") != TIPO_CHAT:
+                # Solo la del chat apaga la actividad: revocar otro tipo
+                # (p. ej. `channel.subscribe` al revocarse el OAuth del
+                # canal) no mata el chat, que sigue vivo en el mismo
+                # socket. Ese tipo queda registrado como fallo de
+                # suscripción y en el log, sin tocar `suscripcion_activa`
+                # ni la actividad (re-review del #106, 19:32).
+                self.fallos_suscripcion.append(
+                    {"tipo": sub.get("type"), "error": f"revocada ({sub.get('status')})"})
+                return "otro"
             self._suscrito = False
             self.suscripcion_activa = False
             return "revocacion"
@@ -660,9 +670,13 @@ class AdaptadorTwitch:
         self.ultima_actividad = self.ahora()
 
     def borrar_actividad(self) -> None:
-        """La suscripción se revocó: el chat está muerto aunque el socket siga
-        abierto y lleguen keepalives; la actividad se borra para que el
-        latido se detenga y la alarma salga."""
+        """La suscripción DEL CHAT se revocó: el chat está muerto aunque el
+        socket siga abierto y lleguen keepalives; la actividad se borra para
+        que el latido se detenga y la alarma salga. Solo llega aquí la
+        revocación de `channel.chat.message`: `SesionEventSub.procesar`
+        devuelve «revocacion» únicamente para ese tipo; la de cualquier
+        otro tipo se registra como fallo de suscripción sin tocar la
+        actividad (re-review del #106, 19:32)."""
         self.ultima_actividad = None
 
     def _esperar_reconexion(self) -> bool:

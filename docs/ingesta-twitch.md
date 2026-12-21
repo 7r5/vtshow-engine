@@ -161,7 +161,7 @@ token sin filtrar secretos. Los eventos del #33 (conversión por tipo, tabla
 de suscripciones, bits y follows agradecidos por nombre en vivo, reentrega
 sin duplicar y retenido restringido) están en
 `pruebas/test_ingesta_eventos.py`. Las mutaciones de esas reglas están en
-`pruebas/test_ingesta_mutaciones.py` (`pytest -m mutacion`).`pruebas/test_ingesta_mutaciones.py` (`pytest -m mutacion`).
+`pruebas/test_ingesta_mutaciones.py` (`pytest -m mutacion`).
 
     pytest pruebas/test_ingesta_twitch.py -q
     pytest -m mutacion pruebas/test_ingesta_mutaciones.py
