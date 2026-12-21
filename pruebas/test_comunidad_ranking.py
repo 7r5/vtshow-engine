@@ -29,12 +29,13 @@ def _fan(p, nombre: str, red: str = "instagram"):
 
 
 def _decir(p, iid, cuando: int, *, tipo: str = "comentario", url: str | None = None,
-           clasificacion: str | None = None, red: str = "instagram"):
+           clasificacion: str | None = None, red: str = "instagram",
+           sesion_id: int | None = None):
     _contador["n"] += 1
     return p.comunidad.registrar_interaccion(
         identidad_id=iid, red=red, mensaje_id=f"ej{_contador['n']}", tipo=tipo,
         texto="mensaje de ejemplo", registrada_por="muse", ocurrio_en=cuando,
-        url=url, clasificacion=clasificacion)
+        url=url, clasificacion=clasificacion, sesion_id=sesion_id)
 
 
 def _fila(p, pid: int):
@@ -165,3 +166,44 @@ def test_una_persona_olvidada_no_vuelve_al_ranking(p):
     assert _fila(p, pid) is None
     assert p.comunidad.recalcular_ranking(cfg) == 0
     assert _fila(p, pid) is None
+
+
+# ── qué cuenta como comentario (#122) ────────────────────────────
+
+def test_solo_comentario_y_post_cuentan_como_comentario(p):
+    """Decisión del manager (2026-12-21): `dm`, `whisper`, `donacion`, `sub` y
+    `bits` no suman como comentario; `comentario` y `post` sí, con el peso de
+    siempre (2 × 10 = 20, un solo día activo, sin posts con URL ni positivos)."""
+    pid, iid = _fan(p, "Fan Tipos")
+    _decir(p, iid, DIA1, tipo="comentario")
+    _decir(p, iid, DIA1, tipo="post")
+    for tipo in ("dm", "whisper", "donacion", "sub", "bits"):
+        _decir(p, iid, DIA1, tipo=tipo)
+    p.comunidad.recalcular_ranking(p.paquete.comunidad.ranking)
+    assert _fila(p, pid)["puntos"] == 20
+
+
+def test_el_chat_cuenta_con_tope_por_sesion(p):
+    """El chat cuenta como comentario hasta el tope por sesión del personaje
+    (3 en el paquete): 10 mensajes en una sesión dan 30, no los 100 que daban
+    el nivel máximo; en otra sesión el conteo vuelve a correr hasta el tope."""
+    cfg = p.paquete.comunidad.ranking
+    assert cfg.chat_tope_por_sesion == 3
+    pid, iid = _fan(p, "Fan Chat")
+    for _ in range(10):
+        _decir(p, iid, DIA1, tipo="chat", sesion_id=1, red="twitch")
+    p.comunidad.recalcular_ranking(cfg)
+    assert _fila(p, pid)["puntos"] == 30
+    for _ in range(10):
+        _decir(p, iid, DIA1, tipo="chat", sesion_id=2, red="twitch")
+    p.comunidad.recalcular_ranking(cfg)
+    assert _fila(p, pid)["puntos"] == 60
+
+
+def test_los_tipos_que_cuentan_viven_en_el_paquete(p, personajes_dir):
+    """Los tipos que cuentan y el tope son datos del personaje: están en su
+    `comunidad.yaml` (la plantilla trae los mismos) y no en el motor."""
+    cfg = p.paquete.comunidad.ranking
+    assert cfg.tipos_comentario == ["comentario", "post"]
+    crudo = yaml.safe_load((personajes_dir / "_plantilla" / "comunidad.yaml").read_text(encoding="utf-8"))
+    assert ComunidadYaml(**crudo).ranking == cfg

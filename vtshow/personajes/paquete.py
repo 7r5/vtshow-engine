@@ -504,11 +504,18 @@ class RankingYaml(BaseModel):
 
     En el sistema actual un «comentario» es cada interacción del fan; una «respuesta
     en hilo» es su respuesta dentro de un hilo de la VTuber. Aquí las interacciones
-    ya son filas propias: cuentan como comentario todas menos las de tipo
-    «respuesta_hilo», que cuentan con su propio peso. Un «post distinto» es una URL
+    ya son filas propias y qué cuenta como comentario lo deciden estos datos
+    (decisión del manager del 2026-12-21, #122): solo los tipos de
+    `tipos_comentario` cuentan con `por_comentario`; el `chat` en vivo también
+    cuenta, pero hasta `chat_tope_por_sesion` mensajes por sesión y persona, para
+    que una sola sesión de chat no infle el nivel; los demás tipos (`dm`,
+    `whisper`, `donacion`, `sub`, `bits`, …) no cuentan como comentario. La
+    «respuesta_hilo» sigue con su propio peso. Un «post distinto» es una URL
     distinta en la misma red (el post_id del sistema actual) y un «día activo», un
     día con interacciones en la zona horaria del personaje."""
     por_comentario: int = Field(10, ge=0)
+    tipos_comentario: list[str] = ["comentario", "post"]   # qué tipos cuentan con por_comentario (#122)
+    chat_tope_por_sesion: int = Field(3, ge=0)             # el chat cuenta como comentario hasta este tope por sesión (#122)
     por_respuesta_hilo: int = Field(20, ge=0)
     por_post_distinto_extra: int = Field(6, ge=0)
     por_dia_activo_extra: int = Field(10, ge=0)
