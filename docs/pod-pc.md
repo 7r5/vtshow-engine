@@ -92,6 +92,14 @@ Para mirarlo en un pod que ya está corriendo, sin cambiar nada (solo lectura; d
 tiene en páginas enormes cada programa): `docker compose -f despliegue/pod/compose.yaml exec -T pod sh -s < despliegue/pod/diagnostico-thp.sh`
 (con los mismos `-f` con que se levantó). Si `AnonHugePages` de FFmpeg ronda los 130 MB o más con ~500 MB residentes, el escalón es de ahí.
 
+**FFmpeg arranca sin páginas enormes (issue #15).** El pod lanza FFmpeg con `python -m vtshow.pod.sin_thp -- ffmpeg …`, que le pone
+`PR_SET_THP_DISABLE` y luego se reemplaza por FFmpeg (mismo pid, mismas señales). El diagnóstico de arriba lo muestra: la línea de
+`ffmpeg` trae `THP_enabled: 0` y `AnonHugePages` cerca de 0. Si el kernel no deja poner la marca, el registro de FFmpeg dice
+«no se pudieron apagar las páginas enormes» y FFmpeg arranca igual. Para medir el «antes» a propósito, `VTSHOW_POD_FFMPEG_THP=1`
+en el `.env` del pod deja a FFmpeg con THP. **Cómo se confirma:** en la medición larga del issue #19 (o una de ~90 min con
+`vtshow pod medir --minutos 90`) la sección de THP del informe debe dar FFmpeg con casi 0 MB en páginas enormes y sin el escalón de
+~+135 MB después del minuto 50.
+
 ## El criterio y el veredicto
 
 | Medida (umbral del documento de diseño) | Cómo se calcula aquí |

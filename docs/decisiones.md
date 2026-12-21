@@ -441,6 +441,14 @@ del documento de diseño, con estas cifras:
   trae la sección «Páginas enormes (THP) y el escalón de FFmpeg», que dice el mayor salto de FFmpeg y qué parte de él son
   páginas enormes. Es informativa: no cambia el veredicto, ni la regla de memoria ni el pod. Falta una corrida con esta versión
   (puede ser la de la página real, issue 19) y, si se confirma, solo queda evitar el escalón.
+  **Hecho (issue 15, parte 2: evitarlo):** el diagnóstico de solo lectura del 2026-12-20 en la PC mostró que el kernel
+  de WSL2 está en modo `always` (no `madvise`, como suponía arriba) y que FFmpeg ya tenía 252 de sus 314 MB anónimos en páginas
+  enormes a los 2 min de vida. Desde ahí el pod lanza FFmpeg con `PR_SET_THP_DISABLE` (`vtshow/pod/sin_thp.py`: pone la marca y
+  hace `execvp`; el kernel la conserva en el `execve` y la hereda a los hijos), así que ni `always` ni `MADV_HUGEPAGE` le dan
+  páginas enormes. Si el kernel lo niega, avisa y FFmpeg arranca igual (sin stream sería peor que con escalón). Se eligió evitar
+  el escalón y no cambiar la regla `memoria_estable`, que queda como el manager la confirmó (issue 16). `VTSHOW_POD_FFMPEG_THP=1`
+  deja THP para medir el «antes». **Falta confirmarlo:** la medición larga del issue 19 (o una de ~90 min) con esta versión debe
+  dar `thp_bytes` de FFmpeg ≈ 0 y ningún escalón después del minuto 50; con eso se cierra el issue 15.
 - **El desfase final fue la peor lectura de la serie** (−48 ms; 6 de 7 pares, con 69 ms de dispersión): pasa, pero
   conviene medir más pares al final en la próxima. **Hecho (issue 17):** la lectura final dura 26 s (~12 pares) y va marcada
   `final` en `desfases.jsonl`; el informe muestra mediana, rango y dispersión. Una lectura final con más de 40 ms de

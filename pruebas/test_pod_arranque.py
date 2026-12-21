@@ -485,6 +485,7 @@ def test_el_pod_real_son_cinco_piezas_en_este_orden(tmp_path):
     assert [x.nombre for x in s] == ["xvfb", "pulseaudio", "escena", "chromium", "ffmpeg"]
     por = {x.nombre: x for x in s}
     assert por["ffmpeg"].senal_de_cierre == signal.SIGINT and 255 in por["ffmpeg"].cierre_normal
+    assert por["ffmpeg"].argv == arranque.cmd.argv_ffmpeg_pod(c)          # sin páginas enormes en Linux (issue #15)
     assert por["chromium"].reposo_s == c.reposo_s == 8.0
     assert por["pulseaudio"].entorno["PULSE_SERVER"].startswith("unix:") and por["chromium"].entorno["DISPLAY"] == ":99"
     assert por["escena"].argv[:3] == ["python", "-m", "http.server"]

@@ -21,10 +21,11 @@ import test_pod_despliegue as desp
 import test_pod_desfase as des
 import test_pod_informe as inf
 import test_pod_medir as med
+import test_pod_sin_thp as sinthp
 from pod_comun import posix
 from vtshow.pod import arranque, config, criterio, desfase, informe
 from vtshow.pod import comandos as cmd
-from vtshow.pod import medir
+from vtshow.pod import medir, sin_thp
 from vtshow.pod.arranque import Pod, Servicio
 
 pytestmark = pytest.mark.mutacion
@@ -935,3 +936,15 @@ def test_se_nota_que_el_estado_se_aplique_antes_del_chunk_entero():
         return original(self)
     detecta(lambda mp: mp.setattr(twitch_mod.ReescritorRtmp, "_un_chunk", prematuro),
             tw.verificar_estado_hasta_chunk_entero)
+
+
+# ── FFmpeg sin páginas enormes (issue #15) ──────────────────────────
+
+def test_se_nota_que_ffmpeg_arranque_con_paginas_enormes():
+    detecta(lambda mp: mp.setattr(cmd, "argv_ffmpeg_pod", cmd.argv_ffmpeg), comandos.verificar_ffmpeg_sin_thp)
+
+
+@pytest.mark.skipif(not __import__("sys").platform.startswith("linux"), reason="PR_SET_THP_DISABLE es de Linux")
+@pytest.mark.filterwarnings("ignore:This process .* is multi-threaded:DeprecationWarning")
+def test_se_nota_que_el_lanzador_no_apague_las_paginas_enormes():
+    detecta(lambda mp: mp.setattr(sin_thp, "apagar_thp", lambda: None), sinthp.verificar_apagar_thp_pone_la_marca)

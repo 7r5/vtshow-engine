@@ -93,6 +93,7 @@ class Config:
     escena_cmd: tuple[str, ...] = ()       # si no está vacío, sirve la escena este programa (p. ej. el avatar web)
     chromium: str = "chromium"
     ffmpeg: str = "ffmpeg"
+    ffmpeg_sin_thp: bool = True            # FFmpeg sin páginas enormes (issue #15); VTSHOW_POD_FFMPEG_THP=1 las deja
     ejecucion: str = "/run/vtshow"         # estado, registros y el socket de PulseAudio
     espera_arranque_s: float = 60.0        # cada pieza tiene este tiempo para estar lista
     silencio_ffmpeg_max_s: float = 30.0    # sin progreso de FFmpeg más tiempo que esto, se declara caído
@@ -225,6 +226,7 @@ class Config:
             escena_cmd=tuple(_partir(e.get("VTSHOW_POD_ESCENA_CMD", ""))),
             chromium=texto("VTSHOW_POD_CHROMIUM", "chromium"),
             ffmpeg=texto("VTSHOW_POD_FFMPEG", "ffmpeg"),
+            ffmpeg_sin_thp=e.get("VTSHOW_POD_FFMPEG_THP") != "1",
             ejecucion=texto("VTSHOW_POD_EJECUCION", "ejecucion"),
             espera_arranque_s=float(e.get("VTSHOW_POD_ESPERA_ARRANQUE_S") or 60.0),
             silencio_ffmpeg_max_s=float(e.get("VTSHOW_POD_SILENCIO_FFMPEG_S") or 30.0),
