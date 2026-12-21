@@ -31,13 +31,18 @@ services:
     image: vtshow-pod:2.0.0a1
     # unless-stopped: tras reiniciar la PC o Docker el pod vuelve solo. Un corte NO revive
     # con esto porque el archivo `corte` vive en el volumen `corte` (abajo): al arrancar, el
-    # pod lo ve y sale con 0 sin transmitir hasta que el manager lo quite (#47). Antes esto
+    # pod lo ve y se queda esperando sin transmitir hasta que el manager lo quite (#47) — no
+    # sale con 0, porque con unless-stopped salir era un ciclo de arrancar-y-salir. Antes esto
     # era on-failure para que una salida 0 no reviviera, pero un apagado limpio tampoco
     # volvía tras un reinicio de la PC.
     restart: unless-stopped
     depends_on:
       - mediamtx
     shm_size: "1gb"          # Chromium usa /dev/shm; con los 64 MB de Docker se cae al pintar escenas pesadas
+    ulimits:                 # Esto MITIGA una fuga de descriptores y no la corrige: la página del show abre ~250 descriptores/min y el renderer no los suelta. El límite blando de 1024 del Docker CE de WSL solo hacía visible la fuga en minutos (sin descriptores no puede crear memoria compartida, «Too many open files», y Chromium se cae con SIGTRAP, issue #19); con 1048576 el tope se vuelve a agotar en ~70 h de Chromium continuo (1048576 / 250 / 60). La fuga se busca en el issue #116; `vtshow pod medir` registra los descriptores del renderer para que se note en el informe.
+      nofile:
+        soft: 1048576
+        hard: 1048576
     environment:
       VTSHOW_POD_DESTINO: rtmp://mediamtx:1935/escena
       # Hilos de la PC, para el porcentaje del informe (el criterio es «≤ 25 % de la máquina»). Ajústalo a tu CPU.

@@ -92,3 +92,50 @@ def test_si_el_refresco_no_guardara_el_par_nuevo_se_perderia(tmp_path):
     from vtshow.ingesta import secretos
     detecta(lambda mp: mp.setattr(secretos, "guardar", lambda ruta, cred: ruta),
             t.verificar_refresco_sin_fugas, tmp_path)
+
+
+def test_sin_actividad_el_latido_no_sale_aunque_el_hilo_viva(p, tmp_path):
+    """Mutación (#35): `actividad_reciente` dice siempre que sí → el latido
+    late con la ingesta muerta y la alarma de los 2 min nunca sale."""
+    from vtshow.ingesta import servicio
+    from vtshow.ingesta.cliente import ClienteLocal
+    from vtshow.ingesta.twitch import AdaptadorTwitch, RegistroEnviados
+
+    import test_ingesta_vigilancia as v
+
+    def verificar(p_, tmp_path_):
+        mono = v.RelojMonotono()
+        espia = v.ClienteEspia(ClienteLocal(p_))
+        ad = v.adaptador(p_, tmp_path_, t.TransporteFalso([t.bienvenida()]), mono)
+        ad.cliente = espia
+        assert servicio.pulso_latido(espia, ad) is False, "latió sin actividad: la muerte no se notaría"
+        assert espia.latidos == 0
+
+    detecta(lambda mp: mp.setattr(AdaptadorTwitch, "actividad_reciente", lambda self, maximo_s: True),
+            verificar, p, tmp_path)
+
+
+def test_sin_jitter_la_espera_es_siempre_la_entera(tmp_path):
+    """Mutación (#35): la espera de reconexión sin jitter → todas reconectan a la vez.
+
+    La verificación no mira solo la función pura: inyecta el sorteo en
+    `servir()` y revisa la espera que el hilo de entrada pide de verdad.
+    Si la llamada real dejara de usar `espera_con_jitter` (usara la espera
+    entera a pelo), la mutación sobreviviría a una prueba de la función
+    sola; aquí no.
+    """
+    from vtshow.ingesta import servicio
+
+    import test_ingesta_vigilancia as v
+
+    def verificar(tmp_path_):
+        ad = v.AdaptadorQueSeCae()
+        codigo, _ = v.correr_servir_falso(tmp_path_, ad, v.HelixInerte(), aleatorio=lambda: 0.0)
+        assert codigo == 0
+        reconexiones = [e for e in ad.parar.esperas
+                        if e not in (servicio.INTERVALO_LATIDO_S, servicio.INTERVALO_AUDIENCIA_S)]
+        # Con sorteo 0: jitter(1) = 0.5 y, al doblar, jitter(2) = 1.0.
+        assert reconexiones == [0.5, 1.0], f"la espera real no llevó el jitter inyectado: {ad.parar.esperas}"
+
+    detecta(lambda mp: mp.setattr(servicio, "espera_con_jitter", lambda espera, aleatorio: espera),
+            verificar, tmp_path)

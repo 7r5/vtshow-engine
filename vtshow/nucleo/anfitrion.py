@@ -75,8 +75,13 @@ class Anfitrion:
         self.db.ejecutar("UPDATE turnos SET estado = ?, motivo = COALESCE(?, motivo) WHERE id = ?",
                          (estado, motivo, turno_id))
 
-    def mover_turno(self, turno_id: int, inicio: int, fin: int) -> None:
-        self.db.ejecutar("UPDATE turnos SET inicio = ?, fin = ? WHERE id = ?", (inicio, fin, turno_id))
+    def mover_turno(self, turno_id: int, inicio: int, fin: int, *, modo_inicio: str | None = None,
+                    aire_desde: int | None = None, inicio_original: int | None = None) -> None:
+        # `inicio_original` solo se fija la primera vez: COALESCE conserva el
+        # que ya hubiera si el llamador no pasa uno nuevo.
+        self.db.ejecutar("UPDATE turnos SET inicio = ?, fin = ?, modo_inicio = ?, aire_desde = ?, "
+                         "inicio_original = COALESCE(?, inicio_original) WHERE id = ?",
+                         (inicio, fin, modo_inicio, aire_desde, inicio_original, turno_id))
 
     def generar_turnos(self, slug: str, horarios: list, zona_horaria: str, dias: int = 7) -> list[int]:
         """Crea los turnos de los próximos `dias` días según el horario del personaje (idempotente)."""
