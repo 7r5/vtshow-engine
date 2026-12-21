@@ -301,8 +301,7 @@ class Pod:
             # cuando la página lleva más de `pagina_alarma_s` sin reportar fresca.
             "pagina_viva": self._pagina_viva,
             "pagina_edad_ms": self._pagina_edad_ms,
-            "pagina_muerta_s": (round(self.reloj() - self._pagina_muerta_desde, 1)
-                                if self._pagina_muerta_desde is not None else None),
+            "pagina_muerta_s": self._pagina_muerta_s(),
             "corte_en_epoch": self._corte_en,
             "corte_ms": (round((self._ffmpeg_detenido_en - self._corte_en) * 1000)
                          if self._corte_en is not None and self._ffmpeg_detenido_en is not None
@@ -430,6 +429,13 @@ class Pod:
             if silencio > self.cfg.silencio_ffmpeg_max_s:
                 return f"{self.vigilado} lleva {silencio:.0f} s sin avanzar (máximo {self.cfg.silencio_ffmpeg_max_s:g} s)"
         return None
+
+    def _pagina_muerta_s(self) -> float | None:
+        """Cuántos segundos lleva la página sin reportar fresca. El hilo de vigilancia pone y quita
+        `_pagina_muerta_desde` mientras el supervisor escribe el estado: se lee UNA vez, para que
+        la página que vuelve justo ahora no deje un `None` dentro de la resta."""
+        desde = self._pagina_muerta_desde
+        return round(self.reloj() - desde, 1) if desde is not None else None
 
     def _leer_pagina_real(self) -> dict:
         from .medir import leer_salud_escena

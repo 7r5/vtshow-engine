@@ -190,10 +190,8 @@ def verificar_un_destino_que_cierra_con_la_fuente_callada_se_reconecta():
         _fuente_con_cabeceras_como_ffmpeg(s)
         mensajes_av(s, 2)
         assert esperar(lambda: av_recibidos(yt.ingest) >= 6)
-        # YouTube cierra de verdad (FIN al instante: `close()` desde otro hilo no despierta el `recv` del ingest
-        # de mentira, y su cierre solo llegaba con el siguiente envío) y la fuente no manda nada más.
-        for conexion in list(yt.ingest.conexiones):
-            conexion.shutdown(socket.SHUT_RDWR)
+        # YouTube cierra de verdad (FIN al instante, ver `IngestFalso.cortar`) y la fuente no manda nada más.
+        yt.ingest.cortar()
         yt.apagar()
         nuevo = yt.encender()
         assert esperar(lambda: av_recibidos(nuevo) >= 2), "no reconectó: se quedó esperando un mensaje que enviar"
