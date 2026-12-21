@@ -50,7 +50,8 @@ class ClienteVoz:
         except (AudioInvalido, KeyError) as e:
             raise VozNoDisponible("voz_audio_incompleto", f"el audio llegó incompleto o alterado ({e})") from e
         return Dicho(audio, h.get("x-vtshow-voz", "desconocida"), h.get("x-vtshow-de-pruebas") == "1",
-                     h.get("x-vtshow-cache") == "acierto", filtro, h.get("x-vtshow-clave", ""))
+                     h.get("x-vtshow-cache") == "acierto", filtro, h.get("x-vtshow-clave", ""),
+                     de_respaldo=h.get("x-vtshow-de-respaldo") == "1")
 
     def precalentar(self, lineas: list[tuple[str, str | None, dict | None]]) -> int:
         r = self._pedir("POST", "precalentar", json={"lineas": [

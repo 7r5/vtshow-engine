@@ -88,10 +88,27 @@ def registrar_voz(app: FastAPI, nucleo: Nucleo, voz_: Callable, precalentar_: Ca
 
     @app.post(P + "/audio")
     def audio(cuerpo: LineaIn, p: NucleoPersonaje = Depends(voz_)):
-        dicho = servicio(p).audio(cuerpo.texto, cuerpo.filtro, cuerpo.filtro_parametros)
+        s = servicio(p)
+        dicho = s.audio(cuerpo.texto, cuerpo.filtro, cuerpo.filtro_parametros)
+        if dicho.de_respaldo:
+            if s.respaldo_es_murmullo:
+                p.salud.alarma("voz", "aviso", "el proveedor de voz cayó y el respaldo es el murmullo de "
+                               "pruebas, que no se entiende: instala espeak-ng para un respaldo de verdad",
+                               clave="voz_respaldo_murmullo")
+            else:
+                p.salud.alarma("voz", "aviso", "el proveedor de voz cayó: las líneas están sonando con la voz "
+                               "local de respaldo hasta que vuelva", clave="voz_en_respaldo")
+        elif not dicho.desde_cache:
+            # Una línea fresca del proveedor real: la caída terminó. Se resuelven las alarmas del
+            # respaldo para que la próxima caída vuelva a avisar (la clave queda libre), solo si
+            # hay alguna abierta: resolver sin alarma abierta era un UPDATE por línea sana.
+            for clave_alarma in ("voz_en_respaldo", "voz_respaldo_murmullo"):
+                if p.salud.alarma_abierta(clave_alarma):
+                    p.salud.resolver(clave_alarma)
         wav = dicho.a_wav()
         return Response(wav, media_type="audio/wav", headers={
             "X-Vtshow-Voz": dicho.proveedor, "X-Vtshow-De-Pruebas": "1" if dicho.de_pruebas else "0",
+            "X-Vtshow-De-Respaldo": "1" if dicho.de_respaldo else "0",
             "X-Vtshow-Cache": "acierto" if dicho.desde_cache else "fallo", "X-Vtshow-Clave": dicho.clave,
             "X-Vtshow-Duracion-Ms": str(dicho.duracion_ms), "X-Vtshow-Sha256": hashlib.sha256(wav).hexdigest()})
 

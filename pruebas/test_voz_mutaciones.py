@@ -168,3 +168,16 @@ def test_se_nota_que_la_misma_clave_se_diga_dos_veces():
         from vtshow.adaptadores.voz import Dicha
         self.registro.append(Dicha(clave, texto, ahora, ahora + dicho.duracion_ms, filtro, filtro_parametros, dicho=dicho))
     detecta(lambda mp: mp.setattr(VozReal, "reproducir", sin_candado), verificar)
+
+
+# ── el respaldo cuando el proveedor cae (#23) ─────────────────────
+
+def test_se_nota_que_la_linea_se_quede_muda_si_el_proveedor_cae(tmp_path):
+    """Sin el respaldo, la caída del proveedor deja la línea sin sonar: la verificación del #23 lo nota."""
+    from vtshow.errores import VozNoDisponible
+
+    def sin_respaldo(self, hablado):
+        raise VozNoDisponible("voz_proveedor_caido", "mutación: no hay respaldo")
+
+    detecta(lambda mp: mp.setattr(ServicioVoz, "_con_respaldo", sin_respaldo),
+            test_voz.verificar_si_el_proveedor_cae_la_linea_suena_con_el_respaldo, tmp_path / "mutacion")

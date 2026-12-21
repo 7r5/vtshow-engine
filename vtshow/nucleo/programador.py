@@ -10,6 +10,10 @@ Cada `tick()` (cada 2 s en producción):
    ir los mensajes que esperaron más de lo que permite el ritmo (ritmo.py).
 5. A la hora de fin: cierre (canciones «al cierre», encargos, despedida).
 6. Cuando termina el cierre: sesión terminada y resumen post-stream.
+7. Si el manager reprogramó el inicio con «al_aire_en_espera» (#27): a la
+   hora que el público ya esperaba, la sesión sale al aire en la escena de
+   espera, y la apertura de verdad (receta de apertura y canciones listas)
+   llega a la hora nueva. Con «abrir_tarde» no sale nada hasta la hora nueva.
 """
 from __future__ import annotations
 
@@ -17,6 +21,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Callable
 
 from ..errores import InvarianteRota, Rechazado
+from ..recetas import PasoDef
 from ..reloj import MINUTO, SEGUNDO
 from . import chat, pedidos, ritmo
 
@@ -212,8 +217,14 @@ class Programador:
         self.anfitrion.salud.latido("programador")
 
     def _abrir_turnos(self, ahora: int) -> None:
+        # Con `aire_desde` (reprogramar con «al_aire_en_espera», #27) el preflight
+        # corre contra la primera de las dos horas: MIN(aire_desde, inicio).
+        # Usar solo COALESCE(aire_desde, inicio) abría tarde al adelantar el
+        # inicio, porque `aire_desde` guardaba la hora vieja, más tarde que la
+        # nueva (review de #104).
         for t in self.anfitrion.db.todos(
-                "SELECT * FROM turnos WHERE estado = 'programado' AND inicio - ? <= ? AND fin > ? ORDER BY inicio",
+                "SELECT * FROM turnos WHERE estado = 'programado' "
+                "AND MIN(COALESCE(aire_desde, inicio), inicio) - ? <= ? AND fin > ? ORDER BY inicio",
                 (PREFLIGHT_ANTES_MS, ahora, ahora)):
             p = self.app.personajes.get(t["personaje_slug"])
             if p is None:
@@ -235,11 +246,13 @@ class Programador:
                 if e.codigo == "un_turno_activo":
                     continue
                 raise
-            sesion_id = p.abrir_sesion(turno_ref=t["id"], inicio=t["inicio"], fin=t["fin"])
-            self._evaluar_preflight(p, t["id"], sesion_id, t["inicio"], ahora)
+            sesion_id = p.abrir_sesion(turno_ref=t["id"], inicio=t["inicio"], fin=t["fin"],
+                                       modo_inicio=t["modo_inicio"], aire_desde=t["aire_desde"])
+            self._evaluar_preflight(p, t["id"], sesion_id, t["inicio"], ahora,
+                                     aire_desde=t["aire_desde"])
 
     def _evaluar_preflight(self, p: "NucleoPersonaje", turno_id: int, sesion_id: int,
-                           inicio: int, ahora: int) -> bool:
+                           inicio: int, ahora: int, aire_desde: int | None = None) -> bool:
         """Corre los chequeos de una sesión en `preflight`. True si ya puede esperar al aire.
 
         Cada chequeo va atrapado por separado: uno que truena (un dato raro, un paquete a
@@ -249,9 +262,13 @@ class Programador:
         Una falla NO aborta a la primera: el reporte del pod puede tener hasta 2 min y una
         muestra de audio de 3 s puede caer en un silencio entre canciones. La sesión se
         queda en `preflight` y los chequeos se reevalúan en cada tick hasta la hora de
-        inicio; solo si a la hora de inicio sigue fallando se aborta, con alarma crítica.
+        inicio; solo si a esa hora sigue fallando se aborta, con alarma crítica.
         Antes de eso no hay alarma: un tropiezo que se cura solo no es una falla del stream.
+
+        La «hora de inicio» aquí es la primera en que la sesión sale al aire: con
+        `aire_desde` (reprogramar con «al_aire_en_espera», #27) es esa, no la nueva.
         """
+        limite = min(x for x in (inicio, aire_desde) if x is not None)
         problemas = []
         for c in self.chequeos:
             try:
@@ -263,7 +280,7 @@ class Programador:
         if not problemas:
             p.poner_estado_sesion(sesion_id, "espera")
             return True
-        if ahora >= inicio:
+        if ahora >= limite:
             motivo = "; ".join(problemas)
             p.poner_estado_sesion(sesion_id, "abortada", motivo)
             if turno_id is not None:
@@ -283,19 +300,46 @@ class Programador:
         if s["estado"] == "preflight":
             # Reevaluar hasta la hora de inicio (ver `_evaluar_preflight`): si se cura,
             # pasa a «espera» y, si la hora ya llegó, sale al aire en este mismo tick.
-            if self._evaluar_preflight(p, s["turno_ref"], s["id"], s["inicio_programado"], ahora) \
+            if self._evaluar_preflight(p, s["turno_ref"], s["id"], s["inicio_programado"], ahora,
+                                        aire_desde=s["aire_desde"]) \
                     and ahora >= s["inicio_programado"]:
                 self._al_aire(p, s)
-        elif s["estado"] == "espera" and ahora >= s["inicio_programado"]:
-            self._al_aire(p, s)
+        elif s["estado"] == "espera":
+            if (s["modo_inicio"] == "al_aire_en_espera" and s["aire_desde"] is not None
+                    and s["aire_desde"] <= ahora < s["inicio_programado"]):
+                self._al_aire_en_espera(p, s)
+            elif ahora >= s["inicio_programado"]:
+                self._al_aire(p, s)
         elif s["estado"] == "en_vivo":
+            en_espera = s["espera_al_aire_en"] is not None and s["abierta_en"] is None
+            if en_espera and ahora >= s["inicio_programado"]:
+                self._abrir_de_verdad(p, s)
+                en_espera = False
+            if en_espera:
+                # Al aire en la escena de espera, pero el show aún no abrió:
+                # se detiene el trabajo del show (ritmo y, en la fila, todo lo
+                # que no sea la tarea de espera) hasta que abra. La salud sí
+                # se revisa antes de salir: el stream está al aire y un
+                # Conductor caído durante la espera tiene que alarmar igual
+                # (review de #104).
+                p.salud.revisar(self.umbrales)
+                return
             p.salud.revisar(self.umbrales)
             ritmo.depurar(p)
             if ahora >= s["fin_programado"]:
                 self.iniciar_cierre(p, s["id"])
         elif s["estado"] == "cierre":
             cierre = p.db.uno("SELECT estado FROM tareas WHERE clave_idempotencia = ?", (f"cierre-{s['id']}",))
-            if (cierre and cierre["estado"] in ESTADOS_FINALES) or ahora >= s["fin_programado"] + CIERRE_MAXIMO_MS:
+            # Corte durante la espera al aire (ver `cerrar_ahora`): no hay
+            # receta de cierre, solo la tarea que pone la escena DESPEDIDA;
+            # cuando esa tarea termina, la sesión termina.
+            despedida = None
+            if s["abierta_en"] is None:
+                despedida = p.db.uno("SELECT estado FROM tareas WHERE clave_idempotencia = ?",
+                                     (f"despedida-{s['id']}",))
+            if (cierre and cierre["estado"] in ESTADOS_FINALES) \
+                    or (despedida and despedida["estado"] in ESTADOS_FINALES) \
+                    or ahora >= s["fin_programado"] + CIERRE_MAXIMO_MS:
                 self.terminar_sesion(p, s["id"], "fin del turno")
 
     # ── transiciones ──────────────────────────────────────────────
@@ -304,6 +348,48 @@ class Programador:
         p.poner_estado_sesion(s["id"], "en_vivo")
         if s["turno_ref"]:
             self.anfitrion.poner_estado_turno(s["turno_ref"], "en_curso")
+        self._abrir_de_verdad(p, s)
+
+    def _al_aire_en_espera(self, p: "NucleoPersonaje", s: dict) -> None:
+        """`reprogramar_inicio` con «al_aire_en_espera» (#27): a la hora que el
+        público ya esperaba, el stream sale al aire en la escena de espera y
+        ahí se queda hasta la hora nueva. La sesión queda «en_vivo» (la fila
+        solo se sirve al aire) con `espera_al_aire_en` marcado, y el Conductor
+        ejecuta el único paso encolado: poner la escena ESPERA. Ni apertura ni
+        canciones listas todavía: eso llega a la hora nueva, en
+        `_abrir_de_verdad`."""
+        # La autorización tiene que cubrir desde `aire_desde`, no solo la
+        # ventana nueva: salir en la escena de espera fuera de la
+        # autorización sería salir al aire sin permiso (review de #104).
+        if not self.anfitrion.autorizacion_vigente(p.slug, s["aire_desde"], s["fin_programado"]):
+            self.anfitrion.salud.alarma(
+                "programador", "critica",
+                f"la autorización de {p.slug} no cubre la salida al aire en espera a la hora de siempre; "
+                "no salgo hasta la hora nueva",
+                clave=f"sesion-{s['id']}-sin-autorizacion-aire")
+            return
+        p.poner_estado_sesion(s["id"], "en_vivo")
+        if s["turno_ref"]:
+            self.anfitrion.poner_estado_turno(s["turno_ref"], "en_curso")
+        p.db.ejecutar("UPDATE sesiones SET espera_al_aire_en = ? WHERE id = ?",
+                      (self.reloj.ahora(), s["id"]))
+        nombre = p.paquete.escenas["ESPERA"]
+        p.fila.encolar(tipo="seccion", prioridad=4, origen="sistema", clave=f"espera-{s['id']}",
+                       receta="espera",
+                       pasos=[PasoDef("escena", parametros={"logica": "ESPERA", "nombre": nombre})],
+                       sesion_id=s["id"])
+
+    def _abrir_de_verdad(self, p: "NucleoPersonaje", s: dict) -> None:
+        """La apertura del show: la receta de apertura (que pone EN VIVO) y las
+        canciones ya listas. En una sesión normal corre al salir al aire; en
+        una reprogramada con «al_aire_en_espera» corre a la hora nueva, cuando
+        la sesión ya lleva un rato al aire en la escena de espera.
+
+        «Ya se abrió» queda en `abierta_en`, explícito: un paquete sin receta
+        de apertura es válido y también abre, aunque no exista ninguna tarea
+        `apertura-{id}` que lo delate (review de #104)."""
+        p.db.ejecutar("UPDATE sesiones SET abierta_en = COALESCE(abierta_en, ?) WHERE id = ?",
+                      (self.reloj.ahora(), s["id"]))
         if "apertura" in p.paquete.recetas:
             p.encolar_receta("apertura", tipo="seccion", prioridad=4, clave=f"apertura-{s['id']}",
                              variables={}, sesion_id=s["id"])
@@ -326,14 +412,21 @@ class Programador:
         for e in encargos:
             p.db.ejecutar("UPDATE pendientes_cierre SET estado = 'incluido' WHERE id = ?", (e["id"],))
 
-    def terminar_sesion(self, p: "NucleoPersonaje", sesion_id: int, motivo: str) -> None:
+    def _limpiar_sesion(self, p: "NucleoPersonaje", sesion_id: int, motivo: str,
+                        *, excepto: tuple[int, ...] = ()) -> None:
+        """La limpieza de `terminar_sesion`, reusable: interrumpir lo que
+        suena, cancelar lo pendiente (salvo `excepto`), cancelar los mensajes
+        de chat encolados y dejar los encargos de cierre sin decir."""
         en_curso = p.fila.en_curso()
         if en_curso:
-            p.fila.interrumpir(en_curso["id"], "fin de la sesión")
-        p.fila.cancelar_pendientes(sesion_id, "fin de la sesión")
+            p.fila.interrumpir(en_curso["id"], motivo)
+        p.fila.cancelar_pendientes(sesion_id, motivo, excepto=excepto)
         chat.cancelar(p, sesion_id)
         p.db.ejecutar("UPDATE pendientes_cierre SET estado = 'no_dicho' WHERE sesion_id = ? "
                       "AND estado IN ('pendiente','incluido')", (sesion_id,))
+
+    def terminar_sesion(self, p: "NucleoPersonaje", sesion_id: int, motivo: str) -> None:
+        self._limpiar_sesion(p, sesion_id, "fin de la sesión")
         self._resumen(p, sesion_id)
         s = p.sesion(sesion_id)
         p.poner_estado_sesion(sesion_id, "terminada", motivo)
@@ -379,6 +472,31 @@ class Programador:
         s = p.fila.sesion_activa()
         if s is None:
             raise Rechazado("sin_sesion_activa", "no hay un stream activo")
+        if s["estado"] == "en_vivo" and s["espera_al_aire_en"] is not None and s["abierta_en"] is None:
+            # Cortar durante la espera al aire: el show nunca abrió, así que
+            # no hay despedida que decir (sin la receta de cierre). Pero la
+            # sesión sí se limpia como en `terminar_sesion` (interrumpir,
+            # cancelar pendientes, chat y encargos) y la escena pasa a
+            # DESPEDIDA con una tarea de escena sola, la única que queda
+            # viva: la sesión queda en «cierre» y, cuando el Conductor la
+            # termina, el Programador termina la sesión (review de #104).
+            nombre = p.paquete.escenas.get("DESPEDIDA")
+            if nombre is None:
+                self._limpiar_sesion(p, s["id"], motivo)
+                p.poner_estado_sesion(s["id"], "abortada", motivo)
+                if s["turno_ref"]:
+                    self.anfitrion.poner_estado_turno(s["turno_ref"], "cancelado", motivo)
+                return {"sesion_id": s["id"], "estado": "abortada"}
+            despedida_id = p.fila.encolar(
+                tipo="seccion", prioridad=4, origen="sistema", clave=f"despedida-{s['id']}",
+                receta="despedida",
+                pasos=[PasoDef("escena", parametros={"logica": "DESPEDIDA", "nombre": nombre})],
+                sesion_id=s["id"])
+            self._limpiar_sesion(p, s["id"], motivo, excepto=(despedida_id,))
+            p.poner_estado_sesion(s["id"], "cierre")
+            if s["turno_ref"]:
+                self.anfitrion.poner_estado_turno(s["turno_ref"], "cerrando")
+            return {"sesion_id": s["id"], "estado": "cierre"}
         if s["estado"] == "en_vivo":
             self.iniciar_cierre(p, s["id"])
             return {"sesion_id": s["id"], "estado": "cierre"}
@@ -393,8 +511,15 @@ class Programador:
         p = self.app.personaje(slug)
         ahora = self.reloj.ahora()
         s = p.fila.sesion_activa()
-        if s and s["estado"] in ("en_vivo", "cierre"):
+        en_espera_al_aire = bool(s and s["estado"] == "en_vivo" and s["espera_al_aire_en"] is not None
+                                 and s["abierta_en"] is None)
+        if s and s["estado"] == "cierre":
             raise Rechazado("ya_en_vivo", "el stream ya está al aire; no se puede mover su inicio")
+        if s and s["estado"] == "en_vivo" and not en_espera_al_aire:
+            raise Rechazado("ya_en_vivo", "el stream ya está al aire; no se puede mover su inicio")
+        if en_espera_al_aire and modo != "al_aire_en_espera":
+            raise Rechazado("ya_al_aire_en_espera",
+                            "el stream ya salió al aire en la escena de espera; no se puede volver a cerrado")
         if s and s["turno_ref"]:
             turno = self.anfitrion.turno(s["turno_ref"])
         else:
@@ -406,11 +531,33 @@ class Programador:
         nuevo_fin = turno["fin"] + delta if fin == "correr" else turno["fin"]
         if nuevo_fin <= nuevo_inicio:
             raise Rechazado("fin_antes_de_inicio", "con ese inicio el turno quedaría sin duración")
-        if turno["estado"] != "programado" and not self.anfitrion.autorizacion_vigente(slug, nuevo_inicio, nuevo_fin):
+        # El modo se guarda (turno y, si ya existe, sesión), no solo se regresa:
+        # quien lo ejecuta es el Programador cuando llegue cada hora (#27).
+        # `inicio_original` es el inicio antes del primer movimiento y se
+        # conserva entre movimientos: mover primero con «abrir_tarde» y luego
+        # con «al_aire_en_espera» no debe perder la hora que el público
+        # esperaba al principio (review de #104).
+        inicio_original = turno["inicio_original"] or turno["inicio"]
+        # Con «al_aire_en_espera», `aire_desde` es esa hora original, pero
+        # solo si el inicio se retrasa respecto a ella: al adelantar el
+        # inicio, guardar la hora vieja haría salir al aire tarde, después
+        # de la hora pedida (review de #104, punto alto).
+        aire_desde = None
+        if modo == "al_aire_en_espera" and nuevo_inicio > inicio_original:
+            aire_desde = inicio_original
+        # La autorización se revisa contra la hora en que de verdad se sale
+        # al aire, COALESCE(aire_desde, inicio), no solo contra la ventana
+        # nueva (review de #104).
+        if turno["estado"] != "programado" and not self.anfitrion.autorizacion_vigente(
+                slug, aire_desde if aire_desde is not None else nuevo_inicio, nuevo_fin):
             raise Rechazado("sin_autorizacion", "la autorización vigente no cubre el nuevo horario")
-        self.anfitrion.mover_turno(turno["id"], nuevo_inicio, nuevo_fin)
+        self.anfitrion.mover_turno(turno["id"], nuevo_inicio, nuevo_fin,
+                                   modo_inicio=modo, aire_desde=aire_desde,
+                                   inicio_original=inicio_original)
         if s:
-            p.db.ejecutar("UPDATE sesiones SET inicio_programado = ?, fin_programado = ? WHERE id = ?",
-                          (nuevo_inicio, nuevo_fin, s["id"]))
+            p.db.ejecutar("UPDATE sesiones SET inicio_programado = ?, fin_programado = ?, "
+                          "modo_inicio = ?, aire_desde = ? WHERE id = ?",
+                          (nuevo_inicio, nuevo_fin, modo, aire_desde, s["id"]))
         return {"turno_id": turno["id"], "inicio": nuevo_inicio, "fin": nuevo_fin, "modo": modo,
+                "aire_desde": aire_desde,
                 "escena_mientras": "ESPERA" if modo == "al_aire_en_espera" else None}

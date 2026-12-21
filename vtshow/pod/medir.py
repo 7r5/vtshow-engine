@@ -4,7 +4,8 @@
 
 Cada cuánto, qué (todo ajustable):
 
-    10 s    CPU y memoria del contenedor (cgroup), por programa (Chromium, FFmpeg…), lo que dice FFmpeg
+    10 s    CPU y memoria del contenedor (cgroup), por programa (Chromium, FFmpeg…), los descriptores
+            abiertos del renderer de Chromium (total y por tipo, de `/proc/<pid>/fd`), lo que dice FFmpeg
             (fotogramas, duplicados, descartados, bitrate), lo que dice MediaMTX (bytes, desde cuándo está lista)
             y la salud de la página de escenas (`pagina_viva` y `edad_ms` de su `/v1/salud`, #65)
      5 min  ffprobe del stream: códec, tamaño, fps, audio, e intervalo entre fotogramas clave
@@ -112,11 +113,67 @@ def _paginas_enormes(ruta: Path) -> int | None:
     return None
 
 
-def leer_procesos(proc: str = "/proc", excluir_desde: int | None = None) -> dict[str, dict[str, int]]:
+def _tipo_descriptor(destino: str) -> str:
+    """De qué es un descriptor, por el destino de su enlace en `/proc/<pid>/fd`: para saber qué fuga (#19)."""
+    if destino.startswith("socket:"):
+        return "sockets"
+    if destino.startswith("pipe:"):
+        return "pipes"
+    if destino.startswith("anon_inode:"):
+        return "anon_inode"
+    if "memfd" in destino or destino.startswith("/dev/shm"):
+        return "memfd_shm"
+    if destino.startswith("/"):
+        return "archivos"
+    return "otros"
+
+
+def descriptores_de_un_proceso(carpeta_fd: Path) -> tuple[int, dict[str, int]] | None:
+    """Cuántos descriptores tiene abiertos un proceso y de qué tipo son.
+
+    Si la carpeta `fd` no se puede leer (sin permiso o el proceso murió), regresa `None` — «no se
+    pudo leer» — en vez de un 0 que se sumaría como dato real y escondería la fuga (#116): es el
+    mismo criterio del resto del módulo, donde lo que no se puede leer se omite y no se inventa.
+    """
+    total, por_tipo = 0, {}
+    try:
+        entradas = list(carpeta_fd.iterdir())
+    except OSError:
+        return None
+    for entrada in entradas:
+        try:
+            destino = os.readlink(entrada)
+        except OSError:
+            continue                      # el descriptor se cerró mientras se contaba
+        total += 1
+        tipo = _tipo_descriptor(destino)
+        por_tipo[tipo] = por_tipo.get(tipo, 0) + 1
+    return total, por_tipo
+
+
+def _es_renderer(carpeta: Path) -> bool:
+    """Si el proceso es un renderer de Chromium: su línea de comandos trae `--type=renderer`.
+
+    La `cmdline` se separa por `\\0` Y por espacios: los renderer que salen del zygote reescriben su
+    título con setproctitle y su `cmdline` queda como una sola cadena separada por espacios, así que
+    buscar el token solo entre los separados por `\\0` no los reconoce y no se registran sus
+    descriptores.
+    """
+    try:
+        return b"--type=renderer" in (carpeta / "cmdline").read_bytes().replace(b"\0", b" ").split()
+    except OSError:
+        return False
+
+
+def leer_procesos(proc: str = "/proc", excluir_desde: int | None = None) -> dict[str, dict[str, Any]]:
     """Por programa: procesos, CPU acumulada (ticks de reloj) y memoria residente (bytes).
 
     `excluir_desde`: el pid de la medición; ella y todo lo que lanzó (ffprobe, ffmpeg) no cuentan como pod.
     `thp_bytes`: parte de esa memoria que está en páginas enormes; solo aparece si el kernel deja leerla.
+    `descriptores_renderer` y `descriptores_renderer_por_tipo` (solo en el grupo de Chromium, y solo si
+    se vio algún renderer): los descriptores abiertos de los renderer, para que la fuga del #19 se note
+    en el informe en vez de descubrirse cuando Chromium se cae con SIGTRAP. Un renderer cuya carpeta
+    `fd` no se puede leer no se suma (ni como 0): si ningún renderer se pudo leer, no hay dato.
     """
     pagina = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
     filas: dict[int, tuple[str, int, int, int]] = {}
@@ -141,7 +198,7 @@ def leer_procesos(proc: str = "/proc", excluir_desde: int | None = None) -> dict
                 if ppid in propios and pid not in propios:
                     propios.add(pid)
                     crecio = True
-    grupos: dict[str, dict[str, int]] = {}
+    grupos: dict[str, dict[str, Any]] = {}
     for pid, (comm, _, ticks, rss) in filas.items():
         if pid in propios:
             continue
@@ -152,6 +209,14 @@ def leer_procesos(proc: str = "/proc", excluir_desde: int | None = None) -> dict
         enormes = _paginas_enormes(Path(proc) / str(pid) / "smaps_rollup")
         if enormes is not None:
             g["thp_bytes"] = g.get("thp_bytes", 0) + enormes
+        if grupo_de(comm) == "chromium" and _es_renderer(Path(proc) / str(pid)):
+            leidos = descriptores_de_un_proceso(Path(proc) / str(pid) / "fd")
+            if leidos is not None:               # fd ilegible: no se suma, ni como 0 (ver la función)
+                total, por_tipo = leidos
+                g["descriptores_renderer"] = g.get("descriptores_renderer", 0) + total
+                acumulado = g.setdefault("descriptores_renderer_por_tipo", {})
+                for tipo, cuenta in por_tipo.items():
+                    acumulado[tipo] = acumulado.get(tipo, 0) + cuenta
     return grupos
 
 

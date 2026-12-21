@@ -205,6 +205,65 @@ def verificar_la_medicion_no_cuenta_como_pod(tmp_path):
     assert "python" not in g and g["otros"]["n"] == 1
 
 
+def proceso_renderer(proc: Path, pid: int, comm: str, ppid: int, destinos: list[str], *, renderer=True, cmdline: bytes | None = None):
+    proceso(proc, pid, comm, ppid)
+    d = proc / str(pid)
+    (d / "cmdline").write_bytes(cmdline if cmdline is not None else
+                                (b"chromium\0--type=renderer\0" if renderer else b"chromium\0--type=browser\0"))
+    fd = d / "fd"
+    fd.mkdir()
+    for i, destino in enumerate(destinos):
+        os.symlink(destino, fd / str(i))
+
+
+@posix
+def test_los_descriptores_solo_cuentan_los_del_renderer_y_por_tipo(tmp_path):
+    """La fuga del #19: el medidor cuenta los fd del renderer (`--type=renderer`), clasificados, y no los del navegador."""
+    proceso_renderer(tmp_path, 10, "chromium", 1, ["/memfd:xyz (deleted)", "socket:[123]", "socket:[124]", "/dev/shm/chromium.1"])
+    proceso_renderer(tmp_path, 11, "chrome", 10, ["pipe:[9]", "/datos/arte/capa.png"])
+    proceso_renderer(tmp_path, 12, "chromium", 1, ["socket:[999]"], renderer=False)          # el navegador: no cuenta
+    proceso(tmp_path, 13, "ffmpeg", 1)                                                        # sin cmdline: no cuenta ni rompe
+    g = medir.leer_procesos(str(tmp_path))
+    assert g["chromium"]["descriptores_renderer"] == 6, g
+    assert g["chromium"]["descriptores_renderer_por_tipo"] == {"memfd_shm": 2, "sockets": 2, "pipes": 1, "archivos": 1}, g
+    assert "descriptores_renderer" not in g["ffmpeg"], g
+
+
+@posix
+def test_el_renderer_del_zygote_con_cmdline_separada_por_espacios_si_cuenta(tmp_path):
+    """Los renderer reales salen del zygote y reescriben su título con setproctitle: su cmdline es una
+    sola cadena separada por espacios (sin \\0 entre los argumentos), y aun así sus fd cuentan."""
+    proceso_renderer(tmp_path, 10, "chromium", 1, ["socket:[123]", "/dev/shm/chromium.1"],
+                     cmdline=b"/usr/lib/chromium/chromium --type=renderer --crashpad-handler-pid=7\0")
+    g = medir.leer_procesos(str(tmp_path))
+    assert g["chromium"]["descriptores_renderer"] == 2, g
+    assert g["chromium"]["descriptores_renderer_por_tipo"] == {"sockets": 1, "memfd_shm": 1}, g
+
+
+@posix
+def test_un_fd_que_no_se_puede_leer_no_se_suma_como_cero(tmp_path):
+    """Si `/proc/<pid>/fd` no se puede leer, ese renderer no se suma: ni contamina el total de los
+    demás ni, si es el único, deja un 0 que el informe mostraría como «0 → 0» escondiendo la fuga."""
+    proceso_renderer(tmp_path, 10, "chromium", 1, ["socket:[123]", "socket:[124]"])
+    proceso_renderer(tmp_path, 11, "chrome", 10, [])          # renderer sin carpeta fd legible…
+    (tmp_path / "11" / "fd").rmdir()                          # …(murió o sin permiso): no se suma
+    g = medir.leer_procesos(str(tmp_path))
+    assert g["chromium"]["descriptores_renderer"] == 2, g
+    assert medir.descriptores_de_un_proceso(tmp_path / "11" / "fd") is None
+    solo = tmp_path / "solo"
+    proceso_renderer(solo, 20, "chromium", 1, [])
+    (solo / "20" / "fd").rmdir()
+    g2 = medir.leer_procesos(str(solo))
+    assert "descriptores_renderer" not in g2["chromium"], g2     # sin dato, no un 0 inventado
+
+
+@posix
+def test_sin_renderer_no_hay_dato_de_descriptores(tmp_path):
+    proceso(tmp_path, 10, "chromium", 1)
+    g = medir.leer_procesos(str(tmp_path))
+    assert "descriptores_renderer" not in g["chromium"], g
+
+
 def test_el_grupo_sale_del_nombre_del_programa():
     assert [medir.grupo_de(n) for n in ("chromium", "chrome", "ffmpeg", "Xvfb", "pulseaudio", "mediamtx", "python3.12", "vtshow", "sleep")] == \
            ["chromium", "chromium", "ffmpeg", "xvfb", "pulseaudio", "mediamtx", "python", "python", "otros"]

@@ -25,6 +25,7 @@ class ClienteIngesta(Protocol):
     def chat_enviado(self, mensaje_id: int, dueno: str) -> dict: ...
     def chat_fallido(self, mensaje_id: int, dueno: str, error: str) -> dict: ...
     def latido(self, detalle: str | None = None) -> dict: ...
+    def audiencia(self, red: str, espectadores: int) -> dict: ...
 
 
 class ClienteHttp:
@@ -68,6 +69,9 @@ class ClienteHttp:
     def latido(self, detalle=None):
         return self._post("/latido", {"componente": "ingesta", "detalle": detalle})
 
+    def audiencia(self, red, espectadores):
+        return self._post("/audiencia", {"red": red, "espectadores": espectadores})
+
 
 class ClienteLocal:
     """Llama directo al Núcleo (pruebas y simulaciones)."""
@@ -95,4 +99,9 @@ class ClienteLocal:
 
     def latido(self, detalle=None):
         self.p.salud.latido("ingesta", detalle)
+        return {"ok": True}
+
+    def audiencia(self, red, espectadores):
+        from ..nucleo import ritmo
+        ritmo.registrar_audiencia(self.p, red, espectadores)
         return {"ok": True}
