@@ -203,9 +203,14 @@ class Anfitrion:
         del #112; #47 no se cierra sin eso)."""
         ahora = self.reloj.ahora() if ahora is None else ahora
         a = self.autorizacion_actual(slug, ahora)
-        return {"vigente": a is not None,
+        cortada = self.suspension_actual(slug, ahora) is not None
+        # Con el corte justo en el inicio del turno, el tramo de autorización previo al
+        # turno todavía «cubre» ese instante por su borde (hasta >= ahora): vigente y
+        # cortada salían True a la vez. La suspensión manda: cortada => no vigente
+        # (re-review de Claudio sobre 8b10f31).
+        return {"vigente": a is not None and not cortada,
                 "hasta": a["hasta"] if a else None,
-                "cortada": self.suspension_actual(slug, ahora) is not None}
+                "cortada": cortada}
 
     def autorizacion_vigente(self, slug: str, inicio: int, fin: int) -> bool:
         return bool(self.db.uno(

@@ -241,9 +241,9 @@ def test_estado_autonomia_distingue_cortada_de_sin_autorizacion(nucleo, p, reloj
     en_vivo(p, reloj)
     r = nucleo.comandos["pixela"].recibir(clave="corte", comando="cortar_stream")
     nucleo.comandos["pixela"].confirmar(r["id"])
-    reloj.avanzar(SEGUNDO)   # el instante exacto del corte lo cubre el borde del tramo previo; un segundo después manda el hueco
     cortada = nucleo.anfitrion.estado_autonomia("pixela")
-    assert cortada["cortada"] is True and cortada["vigente"] is False
+    assert cortada["cortada"] is True and cortada["vigente"] is False, \
+        "con el corte justo en el inicio del turno, vigente y cortada salían True a la vez"
 
 
 def test_el_tope_del_corte_se_lee_de_la_base_tras_un_reinicio(nucleo, p, reloj):
