@@ -696,9 +696,17 @@ Pedido: que el personaje conteste más rápido y gaste menos. Hoy el audio se si
 | Tokens viejos | Los tokens guardan sus alcances al crearse: uno del Cerebro anterior a esto NO gana el alcance. Recibe 403; el Cerebro lo avisa una vez (alarma `info`), deja de intentar y todo sigue como antes. Se activa creando un token nuevo (`docs/despliegue-nas.md`) | No ampliar en silencio lo que un token puede hacer |
 | Apagarlo | `voz: {activo: false}` en `cerebro.yaml` | Un interruptor, sin tocar código |
 
-**No verificado (requiere el servicio real):** el tiempo que gana con ElevenLabs de verdad y cuánto del precalentado
-llega a decirse (`voz_hecha` contra lo dicho). Se mira en las métricas del Cerebro y en las alarmas del Núcleo tras el
-primer stream.
+**Verificado con el servicio real (2026-12-21, show de prueba de 30 min en el NAS, #24):** con ElevenLabs de verdad,
+la línea que alcanza a quedar lista antes de que el Conductor la pida suena en 3–18 ms, contra ~400 ms de una línea
+corta y ~630 ms de una de show al sintetizarla al pedirla, y no vuelve a llamar al proveedor: 48 líneas
+precalentadas, 48 aciertos de caché y 0 llamadas extra por ellas. De lo precalentado se dijo casi todo: 44 de las 48
+sonaron desde la caché y 4 nunca se pidieron (~590 caracteres, ~3 % de lo sintetizado en la corrida). A ritmo de show
+en vivo el ahorro de tiempo casi no se ve, por dos cosas medidas: el precalentador es un solo hilo y las redacciones
+entregan las líneas en ráfaga, así que el Conductor suele llegar con la síntesis de su línea aún en curso y espera
+al candado de esa clave (aceptada → audio listo: mediana 699 ms desde caché contra 641 ms sin precalentar); y el
+tope de caracteres del precalentador (7 500/h) se alcanzó en el show (55 pedidos fuera por `voz_tope`), con cobertura
+de 48 de 104 líneas sonadas. Los topes se quedan como candado de gasto (en el show mandó el de caracteres, no el de
+120 líneas/h); subir el de caracteres es la palanca si se quiere más cobertura.
 
 ## Decisiones del manager del 2026-12-16 (respuestas a las preguntas abiertas)
 
