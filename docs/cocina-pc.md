@@ -66,10 +66,29 @@ En la PC (cambia `<carpeta de la cocina>` por la carpeta donde vive tu cocina; l
 ```powershell
 git clone https://github.com/7r5/vtshow-engine ; cd vtshow-engine
 pip install -e ".[pc]"
-setx VTSHOW_TOKEN_COCINA "vts_…"            # una vez; abre una terminal nueva
 copy despliegue\cocina-pc.ejemplo.yaml <carpeta de la cocina>\vtshow\cocina-pc.yaml     # y ajusta lo que cambie
+# El token va en un ARCHIVO (token_archivo en esa configuración), no en una variable de entorno. Sin pegarlo en la
+# línea de comandos (queda en el historial de PowerShell): se pide oculto y se guarda como texto simple.
+$t = Read-Host "Token de la cocina" -AsSecureString
+[Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($t)) | Set-Content -NoNewline -Encoding ascii "<carpeta de la cocina>\vtshow\token-cocina.txt"
+icacls "<carpeta de la cocina>\vtshow\token-cocina.txt" /inheritance:r /grant:r "${env:USERNAME}:F"      # solo tu usuario
 vtshow cocina revisar --config <carpeta de la cocina>\vtshow\cocina-pc.yaml --buscar "Amor eterno" --artista "Rocío Dúrcal"
 ```
+
+**El token de la cocina vive en un archivo** (`token_archivo` de `cocina-pc.yaml`, o `--token-archivo`), igual que el del
+Conductor, la ingesta y el pod. Antes era la variable de usuario `VTSHOW_TOKEN_COCINA`: cualquier programa del mismo
+usuario la ve y un instalador que vuelque el entorno la copia (el 17 dic apareció en cuatro registros y hubo que
+rotarlo). Reglas: con `token_archivo` solo se mira el archivo (vacío, ausente o ilegible es un error claro, no se cae a la
+variable en silencio); el archivo debe traer solo el token, en texto simple (con o sin BOM; el UTF-16 de `>` de PowerShell se
+rechaza y el error lo dice); y el valor nunca sale en un mensaje. La variable `token_env` sigue funcionando como **último
+recurso** y `revisar` y `setup` lo avisan. `revisar` y `setup --cocina-config` también comprueban los permisos del
+archivo: en Windows, con `icacls`, que no herede los de la carpeta ni lo lea un grupo amplio (si no, imprimen el
+`icacls … /inheritance:r /grant:r` que lo arregla); en Linux/macOS, que sea modo 600.
+
+Para pasar una PC que ya usa la variable: crear el archivo como arriba, poner `token_archivo: <ruta>` en la
+configuración, borrar la variable de usuario (`[Environment]::SetEnvironmentVariable("VTSHOW_TOKEN_COCINA", $null, "User")`),
+volver a lanzar la tarea programada oculta y comprobar con `vtshow cocina revisar` que sale «el token se lee del archivo»
+y «la API me reconoce como «cocina»». Si el token estuvo en la variable, conviene rotarlo (`vtshow token revocar` y uno nuevo).
 
 `revisar` comprueba rutas y permisos, `yt-dlp` y `ffprobe`, los desafíos JS de YouTube (sin eso YouTube da
 403 al bajar: #58), el candado, que no haya cocinas vivas, que la API reconozca el token con alcance de cocina

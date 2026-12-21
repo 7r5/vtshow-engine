@@ -9,6 +9,7 @@ import tempfile
 from pathlib import Path
 
 from . import fuente, genero, letra_internet
+from . import token as token_de_la_cocina
 from .cliente import ClienteHttp, ErrorRed
 from .pc import Candado, ConfigPC, sondear
 from .sinventana import sin_ventana
@@ -144,7 +145,8 @@ class DesafiosJS:
 
 def revisar(cfg: ConfigPC, cliente: ClienteHttp | None, metadatos: fuente.Metadatos | None,
             buscar: tuple[str, str | None] | None = None, generos: genero.Generos | None = None,
-            letras: letra_internet.Letras | None = None, desafios: DesafiosJS | None = None) -> list[Linea]:
+            letras: letra_internet.Letras | None = None, desafios: DesafiosJS | None = None,
+            token_archivo: str | Path | None = None) -> list[Linea]:
     r: list[Linea] = []
 
     def ok(cond: bool, bien: str, mal: str) -> bool:
@@ -188,9 +190,13 @@ def revisar(cfg: ConfigPC, cliente: ClienteHttp | None, metadatos: fuente.Metada
                             "como cocina viva. Corre el adaptador con los mismos permisos para que los vea"))
     except Exception as e:
         ok(False, "", f"no puedo mirar los procesos de la PC: {e}")
-    if not os.environ.get(cfg.token_env):
-        ok(False, "", f"falta el token en la variable {cfg.token_env}")
-    elif cliente is not None:
+    token = token_de_la_cocina.del_config(cfg, archivo_cli=token_archivo)
+    for nivel, texto in token_de_la_cocina.revisar(token, cfg.token_env):
+        if nivel == "mal":
+            ok(False, "", texto)
+        else:                                          # «aviso» no es un fallo: la cocina funciona, pero se dice
+            r.append((True, ("ojo: " if nivel == "aviso" else "") + texto))
+    if not token.problema and cliente is not None:
         try:
             yo = cliente.yo()
             ok("cocina" in yo.get("alcances", []), f"la API me reconoce como «{yo.get('cliente')}» con alcance cocina",

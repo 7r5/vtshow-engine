@@ -329,12 +329,27 @@ def revisar(datos: Path, personajes: Path, entorno: Mapping[str, str] | None = N
                              "parte de despliegue/cocina-pc.ejemplo.yaml"))
         else:
             try:
-                yaml.safe_load(cocina_config.read_text(encoding="utf-8"))
+                datos_cocina = yaml.safe_load(cocina_config.read_text(encoding="utf-8"))
                 r.append(("bien", f"cocina: configuración presente ({cocina_config.name}); el detalle de la PC "
                                   "se revisa con `vtshow cocina revisar --config ...`"))
             except (OSError, UnicodeDecodeError, yaml.YAMLError):
                 r.append(("mal", f"la configuración de la cocina {cocina_config} no es un YAML legible"))
+            else:
+                r.extend(_token_de_la_cocina(cocina_config, datos_cocina, entorno))
     return r
+
+
+def _token_de_la_cocina(cocina_config: Path, datos: object, entorno: Mapping[str, str]) -> list[Linea]:
+    """El token de la cocina (#130): del archivo `token_archivo` de su configuración, no de una variable de Windows.
+    Dice si existe, si no está vacío y si sus permisos son solo del usuario; nunca su valor."""
+    from .cocina import token as token_cocina
+    datos = datos if isinstance(datos, dict) else {}
+    archivo = datos.get("token_archivo")
+    if archivo and not Path(str(archivo)).is_absolute():
+        archivo = cocina_config.resolve().parent / str(archivo)
+    token = token_cocina.leer_token(archivo, str(datos.get("token_env") or "VTSHOW_TOKEN_COCINA"), entorno)
+    return [(nivel, f"cocina: {texto}") for nivel, texto in token_cocina.revisar(token, str(datos.get("token_env") or
+                                                                                          "VTSHOW_TOKEN_COCINA"))]
 
 
 def arreglar(datos: Path) -> list[str]:

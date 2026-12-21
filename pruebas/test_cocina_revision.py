@@ -50,7 +50,7 @@ def test_dice_lo_que_falta_sin_tumbarse(pc, nucleo, monkeypatch):
     lineas = textos(revisar(cfg, None, None))
     todo = "\n".join(lineas)
     for esperado in ("no existe la cocina", "no existe la carpeta de trabajo", "falta «yt-dlp»",
-                     "no puedo correr ffprobe", "falta el token en la variable VTSHOW_TOKEN_COCINA"):
+                     "no puedo correr ffprobe", "falta el token de la cocina", "VTSHOW_TOKEN_COCINA"):
         assert esperado in todo, esperado
 
 

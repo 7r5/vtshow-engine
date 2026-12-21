@@ -319,13 +319,18 @@ def cmd_escenas_verificar(args) -> int:
     return 0
 
 
+_AYUDA_TOKEN_COCINA = ("archivo con el token del cliente «cocina» (si no, `token_archivo` de cocina-pc.yaml; "
+                       "como último recurso la variable token_env)")
+
+
 def _cocina_pc(args):
     from .cocina.cliente import ClienteHttp
     from .cocina.fuente import MetadatosYtDlp
     from .cocina.pc import ConfigPC
+    from .cocina.token import del_config
     cfg = ConfigPC.desde_yaml(Path(args.config))
-    token = os.environ.get(cfg.token_env, "")
-    cliente = ClienteHttp(cfg.api, token) if token else None
+    token = del_config(cfg, archivo_cli=getattr(args, "token_archivo", None))
+    cliente = ClienteHttp(cfg.api, token.valor) if token.valor else None
     return cfg, cliente, MetadatosYtDlp(cfg.yt_dlp) if cfg.yt_dlp else None
 
 
@@ -364,7 +369,9 @@ def cmd_cocina_servir(args) -> int:
     cfg, cliente, metadatos = _cocina_pc(args)
     _log_a_archivo(cfg, "adaptador.log")
     if cliente is None or metadatos is None:
-        print(f"✗ falta el token en {cfg.token_env} o yt_dlp en la configuración; corre `vtshow cocina revisar`")
+        from .cocina.token import del_config
+        problema = del_config(cfg, archivo_cli=args.token_archivo).problema         # nunca el valor del token
+        print(f"✗ {problema or 'falta yt_dlp en la configuración'}; corre `vtshow cocina revisar`")
         return 2
     from .cocina.pc import Interruptor
     adaptador = Adaptador(cfg, cliente, metadatos, generos=_generos(cfg), letras=_letras(cfg, siempre=True),
@@ -400,7 +407,7 @@ def cmd_cocina_revisar(args) -> int:
     from .cocina.revision import DesafiosJS, revisar
     cfg, cliente, metadatos = _cocina_pc(args)
     lineas = revisar(cfg, cliente, metadatos, (args.buscar, args.artista) if args.buscar else None, generos=_generos(cfg),
-                     letras=_letras(cfg), desafios=DesafiosJS())
+                     letras=_letras(cfg), desafios=DesafiosJS(), token_archivo=args.token_archivo)
     for ok, texto in lineas:
         print(("✓ " if ok else "✗ ") + texto)
     return 0 if all(ok for ok, _ in lineas) else 1
@@ -764,10 +771,12 @@ def crear_parser() -> argparse.ArgumentParser:
     coc = sub.add_parser("cocina", help="la cocina de canciones en la PC").add_subparsers(dest="sub", required=True)
     s = coc.add_parser("servir", help="toma trabajos de la API y los cocina, uno a la vez")
     s.add_argument("--config", required=True, help="cocina-pc.yaml (ver despliegue/cocina-pc.ejemplo.yaml)")
+    s.add_argument("--token-archivo", help=_AYUDA_TOKEN_COCINA)
     s.add_argument("--una-vez", action="store_true", help="cocina un trabajo y sale (la primera prueba)")
     s.set_defaults(f=cmd_cocina_servir)
     s = coc.add_parser("probar", help="cocina UNA canción de verdad con un Núcleo efímero en esta PC (sin el NAS)")
     s.add_argument("--config", required=True)
+    s.add_argument("--token-archivo", help=_AYUDA_TOKEN_COCINA)
     s.add_argument("--titulo", required=True)
     s.add_argument("--artista")
     s.add_argument("--link", help="un link de YouTube; sin él se busca la versión oficial")
@@ -775,6 +784,7 @@ def crear_parser() -> argparse.ArgumentParser:
     s.set_defaults(f=cmd_cocina_probar)
     s = coc.add_parser("revisar", help="revisa la PC, el token y la búsqueda antes de cocinar de verdad")
     s.add_argument("--config", required=True)
+    s.add_argument("--token-archivo", help=_AYUDA_TOKEN_COCINA)
     s.add_argument("--buscar", help="título de una canción para probar la búsqueda de la versión oficial")
     s.add_argument("--artista")
     s.set_defaults(f=cmd_cocina_revisar)
