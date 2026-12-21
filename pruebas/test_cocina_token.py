@@ -263,13 +263,31 @@ def test_setup_revisa_el_archivo_del_token_de_la_cocina(pc, tmp_path):
     assert any(n == "aviso" and "último recurso" in x for n, x in cocina)
 
 
+def _icacls_real(ruta):
+    import subprocess
+    return subprocess.run(["icacls", str(ruta)], capture_output=True).stdout.decode("utf-8", errors="replace")
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="icacls solo existe en Windows; en Linux se prueba con su salida de muestra (arriba)")
 def test_en_windows_de_verdad_el_arreglo_documentado_deja_el_archivo_solo_del_usuario(tmp_path):
     import subprocess
     ruta = _archivo(tmp_path)
+    nuevo = _icacls_real(ruta)
     antes = t.revisar_permisos(ruta)
-    assert antes[0][0] == "mal" and "hereda" in antes[0][1], f"un archivo nuevo hereda los de su carpeta: {antes}"
+    # Un archivo nuevo hereda los permisos de su carpeta si, y solo si, icacls los marca (I): el análisis tiene que decir lo mismo.
+    assert ("(I)" in nuevo) == (antes[0][0] == "mal"), (antes, nuevo)
     subprocess.run(["icacls", str(ruta), "/inheritance:r", "/grant:r", f"{os.environ['USERNAME']}:F"],
                    check=True, capture_output=True)                  # el comando de docs/cocina-pc.md
+    salida = _icacls_real(ruta)
     despues = t.revisar_permisos(ruta)
-    assert despues[0][0] == "bien", despues
+    assert despues[0][0] == "bien" and "(I)" not in salida, (despues, salida)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="icacls solo existe en Windows")
+def test_en_windows_de_verdad_un_grupo_amplio_en_el_archivo_se_marca(tmp_path):
+    import subprocess
+    ruta = _archivo(tmp_path)
+    subprocess.run(["icacls", str(ruta), "/grant", "*S-1-1-0:R"], check=True, capture_output=True)    # «Todos», por su SID: sin depender del idioma
+    salida = _icacls_real(ruta)
+    r = t.revisar_permisos(ruta)
+    assert r[0][0] == "mal" and "lo puede leer" in r[0][1], (r, salida)
