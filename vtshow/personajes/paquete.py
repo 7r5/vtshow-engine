@@ -128,7 +128,7 @@ class Voz(BaseModel):
     pronunciaciones: dict[str, str] = {}      # «como está escrito» → «como se dice»; se aplica antes de sintetizar
     # Tope duro del Núcleo para lo que le pide precalentar quien NO es el Conductor (el Cerebro): letras por hora.
     # Lo que pasa del tope no se sintetiza (suena igual, solo que se sintetiza al decirlo). Ver docs/decisiones.md.
-    precalentar_max_caracteres_hora: int = Field(15_000, ge=1)
+    precalentar_max_caracteres_hora: int = Field(30_000, ge=1)
     # Tope de la caché de audio en el disco del Núcleo, en MB (0 = sin tope). Se poda lo menos usado, nunca lo de la
     # última hora. VTSHOW_VOZ_CACHE_MAX_MB lo cambia sin tocar el paquete. Ver docs/decisiones.md (#128).
     cache_max_mb: int = Field(2048, ge=0)
@@ -319,7 +319,7 @@ class PrecalentarVozYaml(BaseModel):
     corta-circuito, y nada de esto detiene al Cerebro: precalentar es una ayuda, no un paso."""
     activo: bool = True
     lineas_por_hora: int = Field(120, ge=1)
-    caracteres_por_hora: int = Field(7_500, ge=1)
+    caracteres_por_hora: int = Field(15_000, ge=1)
     cola_max: int = Field(8, ge=1, le=100)            # lo que espera su turno; lo que sobra se descarta
     fallas_seguidas: int = Field(3, ge=1)
     pausa_s: int = Field(120, ge=1)
