@@ -162,7 +162,13 @@ def test_un_token_sin_alcance_lo_detiene_la_api_no_el_mcp(mcp, nombre):
     cliente, t = mcp
     h = HERRAMIENTAS[nombre]
     error, cuerpo = Sesion(cliente, t["conductor"]).llamar(nombre, personaje="pixela", **_argumentos_minimos(h))
-    assert error and cuerpo["codigo"] == "sin_permiso" and cuerpo["estado_http"] == 403
+    if nombre == "ver_autonomia":
+        # La excepción con nombre propio (review del PR #103): el token del Conductor trae el
+        # alcance de solo lectura `autonomia` porque es el que el relé del pod usa para preguntar
+        # si puede salir a Twitch. Leer esto sí puede; todo lo demás sigue detenido por la API.
+        assert not error
+    else:
+        assert error and cuerpo["codigo"] == "sin_permiso" and cuerpo["estado_http"] == 403
     error, cuerpo = Sesion(cliente, t["muse_otra"]).llamar(nombre, personaje="pixela", **_argumentos_minimos(h))
     assert error and cuerpo["codigo"] == "sin_permiso"
 
