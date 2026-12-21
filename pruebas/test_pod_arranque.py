@@ -573,6 +573,76 @@ def test_vigilar_la_pagina_no_retrasa_el_corte(tmp_path):
     verificar_vigilar_la_pagina_no_retrasa_el_corte(tmp_path)
 
 
+def verificar_no_poder_leer_la_pagina_cuenta_como_pagina_muerta(tmp_path):
+    """No saber no es «página viva»: si leer su salud revienta (el servidor de escenas caído), el
+    supervisor la cuenta como no viva y a los 30 s alarma, igual que con una página congelada."""
+    reloj = {"t": 1000.0}
+    alarmas = AlarmasFalsas()
+
+    def revienta():
+        raise OSError("el servidor de escenas no contesta")
+    ff = Servicio("ffmpeg", py(DORMIR), log=tmp_path / "ff.log")
+    pod = pod_de(tmp_path, [ff], cfg=cfg(tmp_path), reloj=lambda: reloj["t"], pagina_revision_s=0.0,
+                 alarmas=alarmas, leer_pagina=revienta)
+    pod._vigilar_pagina()
+    reloj["t"] += 31.0
+    pod._vigilar_pagina()
+    assert len(alarmas.levantadas) == 1, "una lectura que falla es una página que no reportó"
+    pod.escribir_estado()
+    d = json.loads(pod.cfg.ruta_estado.read_text())
+    assert d["pagina_viva"] is False and d["pagina_muerta_s"] >= 30.0, d
+
+
+def test_no_poder_leer_la_pagina_cuenta_como_pagina_muerta(tmp_path):
+    verificar_no_poder_leer_la_pagina_cuenta_como_pagina_muerta(tmp_path)
+
+
+def verificar_el_pod_vigila_la_pagina_mientras_transmite(tmp_path):
+    """De punta a punta por `correr()`: el hilo de vigilancia arranca solo con el pod transmitiendo y,
+    con la página congelada, la alarma sale sin que nadie llame a `_vigilar_pagina` a mano."""
+    alarmas = AlarmasFalsas()
+    c = cfg(tmp_path)
+    ff = Servicio("ffmpeg", py(DORMIR), listo=lambda: True, log=tmp_path / "ffmpeg.log")
+    pod = pod_de(tmp_path, [ff], cfg=c, alarmas=alarmas, pagina_revision_s=0.05, pagina_alarma_s=0.3,
+                 leer_pagina=lambda: {"pagina_viva": False, "edad_ms": 999999})
+    hilo, _ = arrancar_en_hilo(pod)
+    try:
+        assert esperar(lambda: alarmas.levantadas, limite=10.0), "el pod transmitiendo no vigiló la página"
+        assert alarmas.levantadas[0][0] == Pod.CLAVE_ALARMA_PAGINA
+    finally:
+        parar_y_esperar(pod, hilo)
+
+
+def test_el_pod_vigila_la_pagina_mientras_transmite(tmp_path):
+    verificar_el_pod_vigila_la_pagina_mientras_transmite(tmp_path)
+
+
+def test_la_pagina_que_vuelve_justo_al_escribir_el_estado_no_rompe_el_estado(tmp_path):
+    """El hilo de la vigilancia pone `_pagina_muerta_desde` en None cuando la página vuelve, y el supervisor
+    escribe el estado en otro hilo: leer el atributo dos veces dentro de la resta dejaba una ventana en
+    la que daba `TypeError` y tumbaba la vuelta del supervisor."""
+    pod = pod_de(tmp_path, [Servicio("ffmpeg", py(DORMIR), log=tmp_path / "ff.log")], cfg=cfg(tmp_path))
+
+    class VuelveAlLeer:
+        """Un valor que, al leerlo por segunda vez, ya es None: la carrera de arriba, hecha determinista."""
+        def __init__(self):
+            self.lecturas = 0
+
+        def __get__(self, obj, tipo):
+            self.lecturas += 1
+            return 1000.0 if self.lecturas == 1 else None
+
+        def __set__(self, obj, valor):      # con `__set__` es un descriptor de datos: manda sobre el atributo de la instancia
+            pass
+
+    Pod._pagina_muerta_desde = VuelveAlLeer()
+    try:
+        pod.escribir_estado()
+    finally:
+        del Pod._pagina_muerta_desde
+    assert "pagina_muerta_s" in json.loads(pod.cfg.ruta_estado.read_text())
+
+
 def verificar_una_pagina_sin_salud_no_se_vigila(tmp_path):
     """La página mínima (`python -m http.server`) no tiene `/v1/salud` y responde 404: ese modo no reporta la salud
     de la página, así que el supervisor no la vigila ni alarma ni deja el pod no sano a los 30 s."""

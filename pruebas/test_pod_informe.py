@@ -195,6 +195,13 @@ def test_la_ventana_de_edad_de_la_pagina_se_mide_en_el_resumen(tmp_path):
     assert v.resultado == NO_CONCLUYENTE, v.razones
 
 
+def test_la_ventana_de_edad_se_reinicia_cuando_la_pagina_vuelve_a_reportar_fresca():
+    # Dos baches de 60 s separados por una muestra fresca no son una ventana de 180 s: la ventana mayor es la de 60 s.
+    edades = [20000, 20000, 100, 20000, 20000]
+    muestras = [{"epoch_ms": n * 60_000, "escena": {"pagina_viva": e < 10000, "edad_ms": e}} for n, e in enumerate(edades)]
+    assert informe._pagina(muestras)["edad_sobre_max_s"] == 60.0
+
+
 def test_las_lecturas_de_salud_con_error_se_cuentan_y_se_dicen(tmp_path):
     # El servidor de escenas caído desde los 50 min: esas muestras no son «página viva», no
     # desaparecen de la razón, y la última edad que se reporta es el error, no una edad vieja.
