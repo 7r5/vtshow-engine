@@ -986,6 +986,16 @@ def test_se_nota_si_la_caida_de_youtube_no_levanta_alarma():
             yt.verificar_alarma_al_caer_youtube)
 
 
+def test_se_nota_si_el_cierre_del_destino_no_avisa_al_bucle_de_envio():
+    """Si drenar no avisa del cierre, un destino que cierra con la fuente callada no se reconecta."""
+    original = reparto_mod.Repartidor._drenar
+    def sin_aviso(self, sesion, sock, devolver_a, perdido):
+        import threading as _t
+        return original(self, sesion, sock, devolver_a, _t.Event())      # un aviso que nadie escucha
+    detecta(lambda mp: mp.setattr(reparto_mod.Repartidor, "_drenar", sin_aviso),
+            rep.verificar_un_destino_que_cierra_con_la_fuente_callada_se_reconecta)
+
+
 def test_se_nota_si_el_fin_de_la_fuente_levanta_la_alarma_de_youtube():
     """Si todo cierre contara como caída del destino, cada fin de stream dejaría una alarma abierta."""
     original = twitch_mod.Conexion.cerrar
