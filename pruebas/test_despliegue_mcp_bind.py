@@ -55,7 +55,13 @@ def test_ningun_servicio_publica_el_mcp_fijo_ni_en_todas_las_interfaces():
     texto = (DESPLIEGUE / "compose.yaml").read_text("utf-8")
     sin_comentarios = re.sub(r"(?m)^\s*#.*$", "", texto)
     assert "127.0.0.1:${VTSHOW_MCP_PUERTO" not in sin_comentarios, "el bind fijo volvió: la variable ya no manda"
-    assert "0.0.0.0" not in sin_comentarios, "ningún puerto se publica en todas las interfaces por defecto"
+    # La única excepción es la API del Núcleo: su 0.0.0.0 por defecto es el comportamiento de siempre, elegible con
+    # VTSHOW_API_BIND (#131, ver pruebas/test_despliegue_api_bind.py). Ningún otro servicio publica así.
+    for nombre, servicio in COMPOSE["services"].items():
+        if nombre == "nucleo":
+            continue
+        for mapeo in servicio.get("ports", []):
+            assert "0.0.0.0" not in str(mapeo), f"{nombre} publica en todas las interfaces por defecto: {mapeo}"
 
 
 def test_el_env_ejemplo_documenta_la_variable_con_el_defecto_seguro():

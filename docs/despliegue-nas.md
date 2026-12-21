@@ -7,10 +7,24 @@ contenedores, redes ni datasets del sistema actual (7r5/vtshow).
 
 | Servicio | Puerto en el NAS | Nota |
 |---|---|---|
-| `nucleo` (API) | 8770 (`VTSHOW_PUERTO`) | solo tailnet/LAN, nunca por el túnel. Si el sistema actual ya usa 8770, cambia el valor |
+| `nucleo` (API) | 8770 (`VTSHOW_PUERTO`) en la interfaz de `VTSHOW_API_BIND` (por defecto `0.0.0.0`) | solo tailnet/LAN, nunca por el túnel. Si el sistema actual ya usa 8770, cambia el valor. Qué interfaz usar, abajo en «La interfaz de la API» |
 | `mcp` | 8781 (`VTSHOW_MCP_PUERTO`) en la interfaz de `VTSHOW_MCP_BIND` (por defecto 127.0.0.1) | el túnel llega aquí; qué interfaz usar, abajo en «Túnel». **8771 es del Cerebro actual y no se usa** |
 
 Antes de levantar: `ss -ltn | grep -E ':(8770|8781)\b'` debe salir vacío.
+
+### La interfaz de la API
+
+La API (8770) exige token en todas sus rutas salvo `/v1/salud`, que solo contesta `{"ok": true, "version": …}` (la usa el
+healthcheck de Docker; no lista personajes). `/docs`, `/redoc` y `/openapi.json` están apagados: solo existen si arrancas
+con `vtshow servir --docs` o con `VTSHOW_API_DOCS=1` (para desarrollo; nunca en el NAS). Una prueba
+(`pruebas/test_api_rutas_sin_token.py`) pide cada ruta sin token y falla si alguna distinta de `/v1/salud` contesta 200.
+
+`VTSHOW_API_BIND` (en `despliegue/.env`) elige la interfaz donde Docker publica el puerto, igual que `VTSHOW_MCP_BIND` con el MCP.
+Su valor por defecto es `0.0.0.0` (todas las interfaces IPv4) **a propósito**: es lo que el NAS hacía antes de #131 y cambiarlo
+solo cortaría a quien hoy llega por la LAN. Cuando quieras cerrarla a la tailnet, pon en `VTSHOW_API_BIND` la IP del NAS en la
+tailnet (la que empieza por `100.`), recrea solo el servicio `nucleo` (`docker compose up -d nucleo`) y comprueba que el pod, el
+Conductor, la cocina y la ingesta siguen llegando por esa IP. Como con el MCP, esa IP tiene que ser fija o estar reservada: si cambia,
+el contenedor no arranca.
 
 ## Salud de los servicios (`docker compose ps`)
 
