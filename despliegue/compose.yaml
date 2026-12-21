@@ -27,12 +27,17 @@ services:
     image: vtshow-nucleo:2.0.0a1
     restart: unless-stopped
     ports:
-      - "${VTSHOW_PUERTO:-8770}:8770"   # solo alcanzable por la tailnet: el NAS no reenvía puertos
+      # La interfaz la elige VTSHOW_API_BIND en .env (#131). Hasta que el manager ponga ahí la IP del NAS en la
+      # tailnet, el valor por defecto sigue publicando en todas las interfaces, como antes: el NAS no reenvía
+      # puertos y la API exige token en todo salvo /v1/salud (ver docs/despliegue-nas.md).
+      - "${VTSHOW_API_BIND:-0.0.0.0}:${VTSHOW_PUERTO:-8770}:8770"
     volumes:
       - ${VTSHOW_DATOS_HOST:?define VTSHOW_DATOS_HOST en .env}:/datos
       - *personajes
     environment:
       TZ: America/Mexico_City
+      # /docs, /redoc y /openapi.json solo con VTSHOW_API_DOCS=1 (desarrollo): sin token publican todas las rutas.
+      VTSHOW_API_DOCS: ${VTSHOW_API_DOCS:-0}
     mem_limit: 512m
     cpus: 1.0
 

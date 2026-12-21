@@ -222,7 +222,9 @@ class CocinaResultado(Dueno):
 
 # ── aplicación ────────────────────────────────────────────────────
 
-def crear_app(nucleo: Nucleo, tokens: Tokens, *, programar_cada_s: float | None = 2.0) -> FastAPI:
+def crear_app(nucleo: Nucleo, tokens: Tokens, *, programar_cada_s: float | None = 2.0, docs: bool = False) -> FastAPI:
+    """`docs=True` publica `/docs`, `/redoc` y `/openapi.json` (solo para desarrollo, #131): sin token
+    cualquiera que llegue al puerto aprendería todas las rutas y sus parámetros."""
     detener = threading.Event()
 
     def bucle_programador():
@@ -241,7 +243,9 @@ def crear_app(nucleo: Nucleo, tokens: Tokens, *, programar_cada_s: float | None 
         yield
         detener.set()
 
-    app = FastAPI(title="vtshow Núcleo", version=__version__, lifespan=ciclo)
+    app = FastAPI(title="vtshow Núcleo", version=__version__, lifespan=ciclo,
+                  docs_url="/docs" if docs else None, redoc_url="/redoc" if docs else None,
+                  openapi_url="/openapi.json" if docs else None)
     app.state.nucleo = nucleo
 
     @app.exception_handler(ErrorVtshow)
@@ -293,7 +297,9 @@ def crear_app(nucleo: Nucleo, tokens: Tokens, *, programar_cada_s: float | None 
 
     @app.get("/v1/salud")
     def salud():
-        return {"ok": True, "version": __version__, "personajes": sorted(nucleo.personajes)}
+        # La única ruta sin token (la usa el healthcheck de Docker): no dice qué personajes hay cargados.
+        # Quien necesite esa lista tiene `/v1/yo`, que sí exige token.
+        return {"ok": True, "version": __version__}
 
     @app.get("/v1/yo")
     def yo(cred: Credencial = Depends(credencial)):

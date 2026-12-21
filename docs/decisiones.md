@@ -928,3 +928,11 @@ Decisiones:
 | Evento sin id | No se convierte | Sin id no hay idempotencia posible; mejor perderlo que agradecerlo dos veces |
 | Retenido por AutoMod | Llega como `automod_retenido`: el Núcleo lo registra restringido y avisa al manager; nunca sale al aire | Es la regla que ya tenía `vtshow/nucleo/eventos.py` |
 | Scopes | En el OAuth del **bot**: `moderator:read:followers` y `moderator:manage:automod` (más los del #32). En el OAuth del **canal**: `channel:read:subscriptions`, `bits:read` y `channel:read:redemptions` | Cada scope vive en el token que Twitch exige para su tipo; sin él Helix rechaza solo esa suscripción |
+
+## La API sin token: solo su salud (issue #131) (2026-12-21)
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| Rutas sin token | De todas las rutas de la API solo `GET /v1/salud` contesta 200 sin token; `/docs`, `/redoc`, `/openapi.json` y `/docs/oauth2-redirect` no existen salvo con `--docs` o `VTSHOW_API_DOCS=1` (desarrollo) | El puerto 8770 se publica en la red del NAS: sin token no hay por qué contar las rutas ni sus parámetros |
+| `/v1/salud` | Responde `{"ok", "version"}`, sin la lista de personajes | La lista la da `/v1/yo`, que sí exige token; nadie en el código leía `personajes` de la salud |
+| Interfaz de la API | `VTSHOW_API_BIND` en `.env`, con `0.0.0.0` por defecto | Es lo que el NAS ya hacía: cambiar el valor por defecto cortaría a quien llega por la LAN. El manager la cierra a la tailnet poniendo ahí la IP del NAS (ver `docs/despliegue-nas.md`) |

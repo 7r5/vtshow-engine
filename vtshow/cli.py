@@ -175,7 +175,8 @@ def cmd_servir(args) -> int:
     tokens = Tokens.desde_archivo(_datos(args) / "secretos" / "tokens.yaml")
     if not tokens.entradas:
         print("aviso: no hay tokens; crea uno con `vtshow token nuevo`", file=sys.stderr)
-    app = crear_app(n, tokens, programar_cada_s=None if args.sin_programador else 2.0)
+    docs = args.docs or os.environ.get("VTSHOW_API_DOCS", "").strip() == "1"
+    app = crear_app(n, tokens, programar_cada_s=None if args.sin_programador else 2.0, docs=docs)
     uvicorn.run(app, host=args.host, port=args.puerto, log_level="info")
     return 0
 
@@ -719,6 +720,8 @@ def crear_parser() -> argparse.ArgumentParser:
     s.add_argument("--host", default="0.0.0.0")
     s.add_argument("--puerto", type=int, default=8770)
     s.add_argument("--sin-programador", action="store_true")
+    s.add_argument("--docs", action="store_true",
+                   help="publica /docs, /redoc y /openapi.json (solo desarrollo; también VTSHOW_API_DOCS=1)")
     s.set_defaults(f=cmd_servir)
 
     s = sub.add_parser("mcp", help="servidor MCP para el puente del manager, sobre la API")
