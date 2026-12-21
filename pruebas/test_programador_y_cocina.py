@@ -736,6 +736,47 @@ def test_cortar_durante_la_espera_no_dice_la_despedida(nucleo, p, reloj, mundo):
     assert nucleo.anfitrion.turno(tid)["estado"] == "terminado"
 
 
+def test_un_corte_en_la_espera_al_aire_suspende_el_turno(nucleo, p, reloj, mundo):
+    """Re-review del #112 sobre 9ffe9d5: un corte confirmado durante la espera al
+    aire nunca cortaba la salida. La rama de `cerrar_ahora` para
+    `al_aire_en_espera` no llamaba a `suspender_turno`: `estado_autonomia`
+    seguía dando vigente:True/cortada:False a +1 s, +30 s y +5 min, y también
+    después de que la sesión terminaba — el relé no cortaba nunca y Twitch
+    seguía recibiendo hasta que vencía la autorización de la semana. Ahora esa
+    rama también suspende, y la suspensión y el hueco empiezan en `aire_desde`
+    (cuando el stream salió al aire en la escena de espera), no en el inicio
+    programado."""
+    tid, inicio = _turno_reprogramable(nucleo, reloj)
+    nuevo = inicio + 25 * MINUTO
+    _reprogramar(nucleo, p, "rep-corte-espera-suspende", nuevo, "al_aire_en_espera")
+    reloj.avanzar(inicio - reloj.ahora())
+    _tick_con_conductor(nucleo, p)
+    s = p.fila.sesion_activa()
+    assert s["espera_al_aire_en"] == inicio and s["abierta_en"] is None
+    # Al aire en la escena de espera, antes del corte: autorizado y no cortado.
+    antes = nucleo.anfitrion.estado_autonomia("pixela")
+    assert antes["vigente"] is True and antes["cortada"] is False
+
+    reloj.avanzar(5 * MINUTO)   # el corte llega 5 min después, en plena espera
+    r = nucleo.programador.cerrar_ahora("pixela", "el manager cortó el stream")
+    assert r["estado"] == "cierre"
+    for avance in (SEGUNDO, 29 * SEGUNDO, 5 * MINUTO - 30 * SEGUNDO):
+        reloj.avanzar(avance)   # +1 s, +30 s y +5 min desde el corte
+        estado = nucleo.anfitrion.estado_autonomia("pixela")
+        assert estado["cortada"] is True and estado["vigente"] is False, \
+            f"tras el corte en la espera el relé seguiría mandando: {estado}"
+    # La suspensión quedó registrada DESDE `aire_desde` y se sigue encontrando
+    # por el turno: es la fuente en base de los topes del corte.
+    susp = nucleo.anfitrion.suspension_de_turno("pixela", s["inicio_programado"], s["fin_programado"])
+    assert susp is not None and susp["desde"] == inicio
+    # Y sigue cortada cuando la sesión ya terminó: la suspensión dura lo que el cierre.
+    mundo.vaciar()
+    nucleo.programador.tick()
+    assert p.sesion(s["id"])["estado"] == "terminada"
+    estado = nucleo.anfitrion.estado_autonomia("pixela")
+    assert estado["cortada"] is True and estado["vigente"] is False
+
+
 def test_al_abrir_lo_encolado_en_la_espera_suena_despues_de_la_apertura(nucleo, p, reloj, mundo):
     """Re-review de #104: una alerta de sub (prioridad 0) que llega durante
     la espera no puede sonar antes que `apertura-{id}` (prioridad 4) al

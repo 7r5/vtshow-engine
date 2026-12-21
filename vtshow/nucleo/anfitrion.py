@@ -128,7 +128,8 @@ class Anfitrion:
                                 "AND revocada_en IS NULL AND hasta > ?",
                                 (self.reloj.ahora(), slug, self.reloj.ahora())).rowcount
 
-    def suspender_turno(self, slug: str, inicio: int, fin: int, motivo: str | None = None) -> int:
+    def suspender_turno(self, slug: str, inicio: int, fin: int, motivo: str | None = None,
+                        aire_desde: int | None = None) -> int:
         """Suspende SOLO el turno [inicio, fin): es lo que hace un corte del manager (issue #47).
 
         Revocar la autorización entera apagaba la semana completa (autorizar da 7 días por
@@ -145,17 +146,28 @@ class Anfitrion:
         hasta el fin programado del turno: `max(fin, corte + CORTE_CIERRE_MAXIMO_MS)`. Con
         un corte a un minuto del fin, si el hueco acabara en `fin`, el tramo de después
         volvería a cubrir el instante al pasar el fin —con la sesión aún en «cierre»— y
-        el relé no cortaría nunca (re-review del #112)."""
+        el relé no cortaría nunca (re-review del #112).
+
+        Con `aire_desde` (un turno reprogramado con «al_aire_en_espera», #27) el stream
+        ya está al aire ANTES del inicio programado, en la escena de espera: la suspensión
+        y el hueco empiezan cuando salió al aire —`min(aire_desde, inicio)`, o en el
+        instante del corte si es anterior—, no en `inicio`. Si empezaran en `inicio`, el
+        tramo de autorización de antes seguiría cubriendo la ventana al aire y un corte
+        pedido en plena espera no cortaría nunca la salida (re-review del #112 sobre
+        9ffe9d5)."""
         ahora = self.reloj.ahora()
+        desde_suspension = inicio
+        if aire_desde is not None:
+            desde_suspension = min(aire_desde, inicio, ahora)
         fin_suspension = max(fin, ahora + CORTE_CIERRE_MAXIMO_MS)
         partidas = 0
         with self.db.tx():
             vigentes = self.db.todos(
                 "SELECT * FROM autorizaciones WHERE personaje_slug = ? AND tipo = 'autonomia' "
-                "AND revocada_en IS NULL AND desde < ? AND hasta > ?", (slug, fin, inicio))
+                "AND revocada_en IS NULL AND desde < ? AND hasta > ?", (slug, fin, desde_suspension))
             for a in vigentes:
                 self.db.ejecutar("UPDATE autorizaciones SET revocada_en = ? WHERE id = ?", (ahora, a["id"]))
-                for desde, hasta in ((a["desde"], inicio), (fin_suspension, a["hasta"])):
+                for desde, hasta in ((a["desde"], desde_suspension), (fin_suspension, a["hasta"])):
                     if hasta > desde:
                         self.db.ejecutar(
                             "INSERT INTO autorizaciones (personaje_slug, tipo, desde, hasta, otorgada_por, via, "
@@ -164,7 +176,7 @@ class Anfitrion:
                 partidas += 1
             self.db.ejecutar(
                 "INSERT INTO suspensiones_turno (personaje_slug, desde, hasta, creada_en, motivo) "
-                "VALUES (?, ?, ?, ?, ?)", (slug, inicio, fin_suspension, ahora, motivo))
+                "VALUES (?, ?, ?, ?, ?)", (slug, desde_suspension, fin_suspension, ahora, motivo))
         return partidas
 
     def suspension_de_turno(self, slug: str, inicio: int, fin: int) -> dict | None:
@@ -172,10 +184,12 @@ class Anfitrion:
 
         Su `creada_en` es el instante del corte: es la fuente en base de los topes del
         corte, así que sobreviven a un reinicio del Núcleo a media despedida. La suspensión
-        guardada puede durar MÁS que el turno (hasta que la sesión termine de cerrar), por
-        eso se busca por el inicio del turno y un `hasta` que lo cubra, no por igualdad."""
+        guardada puede durar MÁS que el turno (hasta que la sesión termine de cerrar) y,
+        con «al_aire_en_espera», puede empezar ANTES (en `aire_desde`), por eso se busca
+        la que cubre el turno —`desde` no posterior a su inicio y `hasta` que cubra su
+        fin—, no por igualdad."""
         fila = self.db.uno(
-            "SELECT * FROM suspensiones_turno WHERE personaje_slug = ? AND desde = ? AND hasta >= ? "
+            "SELECT * FROM suspensiones_turno WHERE personaje_slug = ? AND desde <= ? AND hasta >= ? "
             "ORDER BY creada_en DESC LIMIT 1", (slug, inicio, fin))
         return dict(fila) if fila else None
 
