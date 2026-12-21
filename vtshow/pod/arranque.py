@@ -501,6 +501,24 @@ def argv_rele_twitch(c: Config) -> list[str]:
             "--personaje", c.personaje_twitch, "--token-archivo", c.token_twitch]
 
 
+def argv_rele_youtube(c: Config) -> list[str]:
+    """El comando del relé de YouTube (issue #100): el mismo módulo de relé con su clave y su
+    destino. Como el de Twitch, solo lleva las RUTAS de los secretos, nunca su contenido."""
+    return [sys.executable, "-m", "vtshow.pod.youtube",
+            "--puerto", str(c.youtube_rele_puerto), "--destino", c.youtube_destino,
+            "--clave-archivo", c.youtube_clave_archivo, "--api", c.api_url,
+            "--personaje", c.personaje_youtube, "--token-archivo", c.token_twitch]
+
+
+def argv_repartidor(c: Config) -> list[str]:
+    """El comando del repartidor (issue #100): FFmpeg le transmite a él y él copia cada mensaje
+    a los dos relés. No conoce ninguna clave: solo puertos locales y nombres de destino."""
+    return [sys.executable, "-m", "vtshow.pod.reparto",
+            "--puerto", str(c.reparto_puerto), "--principal", "twitch",
+            "--destino", f"twitch:{c.twitch_rele_puerto}",
+            "--destino", f"youtube:{c.youtube_rele_puerto}"]
+
+
 def rele_listo(servicio: Servicio, desde: int = 0) -> bool:
     """El «listo» del relé sale del PROPIO hijo (la media de la review del #103): su línea
     «escuchando en …» en su registro, escrita tras abrir el puerto, y el proceso sigue vivo.
@@ -560,6 +578,36 @@ def construir_servicios(c: Config, estado: EstadoPod) -> list[Servicio]:
                                  antes=_antes_rele)
         servicio_rele.listo = lambda: rele_listo(servicio_rele, marca_rele["desde"])
         servicios.insert(len(servicios) - 1, servicio_rele)
+    if c.youtube:
+        # El espejo (issue #100): el relé de YouTube y, delante de FFmpeg, el repartidor. FFmpeg
+        # transmite al repartidor y este copia a los dos relés; si el de YouTube no arranca, su
+        # «no arrancó» es el del pod entero (arrancar el espejo a medias sería descubrirlo al aire).
+        log_rele_yt = logs / "rele-youtube.log"
+        marca_yt = {"desde": 0}
+
+        def _antes_rele_yt() -> None:
+            try:
+                marca_yt["desde"] = log_rele_yt.stat().st_size
+            except OSError:
+                marca_yt["desde"] = 0
+
+        servicio_yt = Servicio("rele-youtube", argv_rele_youtube(c), espera_s=espera, log=log_rele_yt,
+                               antes=_antes_rele_yt)
+        servicio_yt.listo = lambda: rele_listo(servicio_yt, marca_yt["desde"])
+        servicios.insert(len(servicios) - 1, servicio_yt)
+        log_rep = logs / "repartidor.log"
+        marca_rep = {"desde": 0}
+
+        def _antes_rep() -> None:
+            try:
+                marca_rep["desde"] = log_rep.stat().st_size
+            except OSError:
+                marca_rep["desde"] = 0
+
+        servicio_rep = Servicio("repartidor", argv_repartidor(c), espera_s=espera, log=log_rep,
+                                antes=_antes_rep)
+        servicio_rep.listo = lambda: rele_listo(servicio_rep, marca_rep["desde"])
+        servicios.insert(len(servicios) - 1, servicio_rep)
     if c.conductor:
         # El último: necesita el show ya sirviendo (escenas :8773 y avatar :8772, dentro de la pieza «escena»)
         # y la pantalla ya transmitiendo. Sin `listo`: no sirve ningún puerto; estar vivo es estar conduciendo

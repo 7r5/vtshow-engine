@@ -788,6 +788,32 @@ verdad. Aquí todo corre contra un Núcleo de mentira por HTTP (`pruebas/test_po
    con solo rutas de secretos en su argv), antes de FFmpeg y sin reinicios silenciosos: si cae, cae el
    pod, como las demás piezas que pintan o suenan.
 
+## El espejo a YouTube: un repartidor local y el mismo relé por destino (issue #100) (2026-12-20)
+
+1. **Una sola codificación: FFmpeg transmite al repartidor, no a dos destinos.** Con el espejo
+   encendido (`VTSHOW_POD_YOUTUBE=1`), el destino de FFmpeg es el repartidor local
+   (`vtshow/pod/reparto.py`, pieza `repartidor` del supervisor): copia cada mensaje RTMP a los dos
+   relés con el parser y el troceador del propio relé. La alternativa del muxer `tee` de FFmpeg se
+   descartó: el tee no reconecta un destino caído por su cuenta ni avisa al Núcleo, y dos procesos
+   FFmpeg codificando por separado costarían el doble de CPU en la PC del show.
+2. **Cada destino, su relé y su clave.** El relé del #96 se generalizó (`ReleTwitch` con `nombre` y
+   avisos de caída/recuperación): Twitch y YouTube son dos procesos de la misma pieza, cada uno con
+   su clave de su secreto montado y la misma autorización de autonomía. El repartidor no conoce
+   ninguna clave: reparte mensajes con el marcador, como FFmpeg.
+3. **El principal manda; el espejo nunca tumba nada.** Si el relé de Twitch no acepta o se cae más
+   de la espera del principal, el repartidor cierra la conexión de FFmpeg y el pod actúa como
+   cuando el relé rechazaba la conexión directa. Si YouTube se cae, solo se descartan sus mensajes
+   y se reconecta con espera creciente; al volver recibe el preámbulo de la sesión y sigue con el
+   vivo. Las respuestas del destino principal vuelven a FFmpeg; las del espejo se drenan.
+4. **La caída de YouTube es una alarma del Núcleo, `salida_youtube`.** El relé de YouTube la levanta
+   al perder el remoto y la resuelve al recuperarlo, por `POST …/pod/alarmas` con el alcance nuevo
+   `pod_alarmas` (prefijo `pod-`, como el `cerebro-` del Cerebro): lo traen los tokens `pod` y
+   `conductor` creados desde este cambio; uno anterior hay que reponerlo. Avisar nunca corta la
+   salida: si la API no contesta, el aviso se pierde y queda en el registro del relé.
+5. **El destino de YouTube se valida contra el ingest oficial.** Solo `rtmps://` a
+   `a.rtmps.youtube.com` o `b.rtmps.youtube.com` (los hosts de la documentación de YouTube Live):
+   otro host es un «no arrancó» del pod, no una sorpresa al aire. El perfil de codificación no
+   cambia: 720p30 con fotograma clave cada 2 s cumple la ingesta de ambos servicios.
 
 ## Ingesta de Twitch: eventos del #33 (2026-12-20)
 
