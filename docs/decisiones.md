@@ -508,7 +508,7 @@ montada en Docker Desktop (el show manda `no-store`), y la letra del karaoke (en
 
 - Los nombres reales de las escenas de OBS en `personajes/pixela/escenas.yaml`.
 - El resto de la Biblia de Pixela: personalidad pública, canon de stream, módulos, tarjetas, ejemplos y gustos (ver `personajes/pixela/biblia/LEEME.md`).
-- Los *scopes* exactos de EventSub para canjes de puntos y mensajes retenidos por AutoMod (hito 5).
+- ~~Los *scopes* exactos de EventSub para canjes de puntos y mensajes retenidos por AutoMod (hito 5).~~ Verificados el 2026-12-20 contra la documentación oficial de EventSub: ver «Ingesta de Twitch: eventos del #33».
 - Que OpenAI responda como supone el falso (ver «Cerebro con OpenAI»): `vtshow cerebro probar --completo` con la key real.
 - Meta: probado con su key real el 2026-12-17 (200, caché, esquema); falta ver dónde viene el razonamiento en `usage` y el `finish_reason` de un rechazo (ver «Meta (Muse Ember) como segundo proveedor»).
 - **Hito 2:** la primera medición de 2 horas (16 dic) **no aprobó** por mi regla (memoria +13.5 %/h, que en realidad es un escalón único de +133 MB y luego 80 min planos; cocina activa 46 % de las muestras). La de 3 h (17 dic, 11:06 a 14:07 hora de México) **aprobó** con la página de prueba (ver «Resultado de la medición de 3 h»); con la página real del avatar (17 dic, 3 h) también **aprobó, con salvedad** (la página dejó de reportar a ~57 min; ver «Resultado de la medición de 3 h con la página real»): falta repetirla con la página corregida (#65).
@@ -856,3 +856,41 @@ sesión terminada); lo que faltaba era que el corte quedara **verificado, medido
    con solo rutas de secretos en su argv), antes de FFmpeg y sin reinicios silenciosos: si cae, cae el
    pod, como las demás piezas que pintan o suenan.
 
+
+## Ingesta de Twitch: eventos del #33 (2026-12-20)
+
+Además del chat (#32), la sesión de EventSub se suscribe a los eventos de
+comunidad y dinero, y cada notificación se convierte al tipo del Núcleo que
+le toca. Tabla verificada contra la documentación oficial de EventSub de
+Twitch (dev.twitch.tv, «EventSub Subscription Types») el **2026-12-20**:
+
+| Tipo EventSub | Versión | Scope del token de usuario | Condición | Tipo del Núcleo |
+|---|---|---|---|---|
+| `channel.chat.message` | 1 | `user:read:chat` (+ `user:bot`/`channel:bot`) | `broadcaster_user_id`, `user_id` | `chat` (#32) |
+| `channel.follow` | 2 | `moderator:read:followers` | `broadcaster_user_id`, `moderator_user_id` | `follow` |
+| `channel.subscribe` | 1 | `channel:read:subscriptions` | `broadcaster_user_id` | `sub` |
+| `channel.subscription.gift` | 1 | `channel:read:subscriptions` | `broadcaster_user_id` | `sub` (con `cantidad` = total) |
+| `channel.subscription.message` | 1 | `channel:read:subscriptions` | `broadcaster_user_id` | `sub` (con el texto del mensaje) |
+| `channel.cheer` | 1 | `bits:read` | `broadcaster_user_id` | `bits` (con `cantidad` = bits) |
+| `channel.raid` | 1 | — (ninguno) | `to_broadcaster_user_id` | `raid` (con `cantidad` = viewers) |
+| `channel.channel_points_custom_reward_redemption.add` | 1 | `channel:read:redemptions` (o `channel:manage:redemptions`) | `broadcaster_user_id` | `canje` |
+| `automod.message.hold` | 2 | `moderator:manage:automod` | `broadcaster_user_id`, `moderator_user_id` | `automod_retenido` |
+
+Decisiones:
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| `moderator_user_id` | El **bot** (`bot_id`), que es moderador del canal (corrección de la review del #106: antes decía el propio canal) | Twitch exige que el usuario del token sea el `moderator_user_id` de follows y AutoMod; ese token es el del bot |
+| Token por tipo | Subs, regalos, resubs, bits y canjes se suscriben con el token **del canal** (`canal_access_token`/`canal_refresh_token` en el mismo `twitch.yaml`); chat, follow, raid y AutoMod van con el del bot | Es lo que exige la documentación de cada tipo; con el token equivocado Helix da 403. El OAuth del canal lo provee el manager: sin él, esos tipos fallan por separado y quedan registrados como pendientes, sin tumbar la sesión |
+| Suscripción fallida | Cada tipo se suscribe por separado: un fallo (403, scope faltante, 409) se registra y se devuelve en la lista de fallos, y la sesión (chat incluido) sigue viva | Antes el primer 403 lanzaba en el welcome, cerraba el socket y la reconexión repetía el bucle con cero mensajes de chat |
+| Excepciones al aislamiento | `ErrorIrreparable` sube siempre (el servicio para) y el fallo de `channel.chat.message` es fatal para la sesión (el bucle de entrada reconecta en fresco) | Seguir con credenciales muertas no sirve, y una sesión sin chat quedaría zombi: Twitch no cierra el socket mientras otra suscripción viva (re-review del #106) |
+| Alerta del regalo | El regalo usa su propia receta y frase de respaldo `sub_regalo` (`{nombre}` y `{cantidad}` = el total regalado); la frase `sub` no lleva `{cantidad}` y quien regala no se suscribió: se le agradece el regalo, no una suscripción | Un regalo de 5 no puede sonar igual que una sub suelta, y el respaldo de la frase `sub` sonaba «gracias por la sub» también para un regalo (re-review del #106) |
+| Frases `raid`/`canje` | No son obligatorias, pero si existen se validan sus variables (`raid`: `nombre`, `cantidad`; `canje`: `nombre`) | Una variable mal escrita (p. ej. `{viewers}`) pasaba `validar` y reventaba con KeyError al formatear la frase en vivo, matando el bucle de entrada (re-review del #106) |
+| Raids y canjes | Se agradecen por nombre en vivo, como subs y bits: `raid` con prioridad 2 (frase con `{cantidad}` = viewers) y `canje` con prioridad 3; un personaje sin frases de ese tipo registra el evento sin alerta hablada | #33 lo pide; antes `PRIORIDAD_ALERTA` no los tenía y nunca se agradecían (re-review del #106) |
+| Alarma de suscripción fallida | **Pendiente:** hoy el fallo de un tipo solo queda en el log y en `fallos_suscripcion`. Al mergear el #107 se conecta a `cliente.alarma` (`/ingesta/alarmas`) | #107 aún no entra a main; conectar antes dejaría el PR apoyado en una API que no existe en la rama base |
+| Sub regalada por receptor | `channel.subscribe` con `is_gift=true` se descarta; el agradecimiento es el de `channel.subscription.gift`, con `cantidad` = total | Twitch manda un subscribe por cada receptor: convertirlos daría una alerta por persona (un regalo de 3 dio 4 alertas) |
+| Anónimos | Un cheer o regalo con `is_anonymous` se mapea a la identidad fija «Anónimo» (`anonimo`) | Twitch manda los campos de usuario en null y el Núcleo reventaba (CHECK de nombre); el evento se perdía y el bucle de entrada moría |
+| Id de deduplicación | El id propio del evento si lo trae (`message_id` del chat, `id` del canje); si no, el `message_id` de la metadata de EventSub. El retenido usa `automod:<message_id>` | Una reentrega trae el mismo id: el registro de vistos y el Núcleo deduplican. El prefijo evita que un mensaje retenido y luego aprobado por un mod se descarte como duplicado de su propio retenido |
+| Evento sin id | No se convierte | Sin id no hay idempotencia posible; mejor perderlo que agradecerlo dos veces |
+| Retenido por AutoMod | Llega como `automod_retenido`: el Núcleo lo registra restringido y avisa al manager; nunca sale al aire | Es la regla que ya tenía `vtshow/nucleo/eventos.py` |
+| Scopes | En el OAuth del **bot**: `moderator:read:followers` y `moderator:manage:automod` (más los del #32). En el OAuth del **canal**: `channel:read:subscriptions`, `bits:read` y `channel:read:redemptions` | Cada scope vive en el token que Twitch exige para su tipo; sin él Helix rechaza solo esa suscripción |
