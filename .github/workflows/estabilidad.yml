@@ -1,0 +1,59 @@
+name: estabilidad
+
+# Mide qué pruebas son inestables (#126): cada noche corre la suite completa 5 veces sobre `main`, igual que `ci.yml`
+# (-n logical, el mismo runner de 2 hilos donde aparecieron los 8 fallos al azar del 17 al 21 dic) y dice qué pruebas
+# fallaron al menos una vez. El workflow queda ROJO si alguna lo hizo, y la tabla está en el resumen de la corrida
+# (y en el artefacto con los junit). Sin esto no se sabe si #121 y #123 bastaron. No toca ningún PR: solo corre de noche
+# o a mano (Actions → estabilidad → Run workflow).
+on:
+  schedule:
+    - cron: "17 9 * * *"          # 03:17 en la Ciudad de México
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: estabilidad
+  cancel-in-progress: false
+
+jobs:
+  suite-cinco-veces:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: ffmpeg (la voz decodifica el MP3 de ElevenLabs con él)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+      - run: pip install -e ".[dev]"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: playwright install --with-deps chromium
+      # Cada corrida deja su junit; una que falle NO detiene a las demás (el objetivo es contarlas todas).
+      - name: La suite completa, 5 veces
+        env:
+          VTSHOW_EXIGIR_NAVEGADOR: "1"
+        run: |
+          mkdir -p resultados
+          for i in 1 2 3 4 5; do
+            pytest -n logical --dist worksteal -p no:cacheprovider --junitxml="resultados/rep-$i.xml" || true
+          done
+      - name: Qué pruebas fallaron al menos una vez
+        run: python .github/scripts/resumen_estabilidad.py resultados
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: estabilidad-py${{ matrix.python }}
+          path: resultados
