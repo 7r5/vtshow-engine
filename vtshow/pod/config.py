@@ -106,6 +106,30 @@ class Config:
     conductor_token_archivo: str = ""      # el secreto montado con el token «conductor»: solo su ruta, nunca el token
     conductor_audio: str = ""              # la carpeta de audio que sirve el avatar; vacío: $VTSHOW_DATOS/personajes/<slug>
     conductor_max_reinicios: int = 3       # caídas del Conductor que el supervisor repone antes de declarar el pod caído
+    # La salida a Twitch (issue #96): FFmpeg transmite al relé local y el relé a Twitch con la clave.
+    twitch: bool = False                   # apagada por defecto: sin esto, el pod es el del hito 2 (solo local)
+    twitch_destino: str = "rtmps://live.twitch.tv:443/app"   # el ingest de Twitch, SIN la clave (va en su secreto)
+    twitch_clave_archivo: str = ""         # el secreto montado con la clave: solo su ruta, nunca la clave
+    twitch_personaje: str = ""             # el slug cuya autorización de autonomía manda; vacío: el del Conductor
+    twitch_rele_puerto: int = 1936         # el puerto local del relé (FFmpeg → relé → Twitch)
+    twitch_token_archivo: str = ""         # el token para consultar la autorización a la API; vacío: el del Conductor
+
+    @property
+    def destino_efectivo(self) -> str:
+        """A dónde transmite FFmpeg de verdad: con la salida a Twitch, al relé local con el marcador
+        en el lugar de la clave (la clave jamás llega a FFmpeg: ni a su argv, ni a su registro)."""
+        if self.twitch:
+            from .twitch import MARCADOR
+            return f"rtmp://127.0.0.1:{self.twitch_rele_puerto}/app/{MARCADOR}"
+        return self.destino
+
+    @property
+    def personaje_twitch(self) -> str:
+        return self.twitch_personaje or self.conductor_personaje
+
+    @property
+    def token_twitch(self) -> str:
+        return self.twitch_token_archivo or self.conductor_token_archivo
 
     def __post_init__(self):
         if self.ancho % 2 or self.alto % 2 or self.ancho < 320 or self.alto < 180:
@@ -135,6 +159,30 @@ class Config:
                                         f"«{self.api_url}» no es una URL privada")
             if not 0 <= self.conductor_max_reinicios <= 20:
                 raise ConfigPodInvalida("config_pod", "los reinicios del Conductor van de 0 a 20")
+        if self.twitch:
+            partes = urlsplit(self.twitch_destino)
+            if partes.scheme != "rtmps" or not partes.hostname:
+                raise ConfigPodInvalida("config_pod", "el destino de Twitch tiene que ser rtmps://<host>[:puerto]/… "
+                                                      f"(sin la clave), no «{_sin_clave(self.twitch_destino)}»")
+            try:
+                puerto_destino = partes.port
+            except ValueError:
+                raise ConfigPodInvalida("config_pod", "el puerto del destino de Twitch no es un número válido") from None
+            if puerto_destino is not None and not 1 <= puerto_destino <= 65535:
+                raise ConfigPodInvalida("config_pod", f"el puerto del destino de Twitch va de 1 a 65535, no {puerto_destino}")
+            if not self.twitch_clave_archivo:
+                raise ConfigPodInvalida("config_pod", "con la salida a Twitch hace falta el archivo de su clave "
+                                                      "(VTSHOW_POD_TWITCH_CLAVE_ARCHIVO): la clave entra como secreto montado, nunca en una variable")
+            if not self.personaje_twitch:
+                raise ConfigPodInvalida("config_pod", "con la salida a Twitch hace falta su personaje "
+                                                      "(VTSHOW_POD_TWITCH_PERSONAJE o VTSHOW_POD_CONDUCTOR_PERSONAJE): su autorización de autonomía es la que manda")
+            if not es_api_privada(self.api_url):
+                raise ConfigPodInvalida("api_no_privada",
+                                        "con la salida a Twitch el pod consulta la autorización a la API del Núcleo por la red privada "
+                                        f"(VTSHOW_API_URL), sin credenciales en la URL: «{self.api_url}» no es una URL privada")
+            if not self.token_twitch:
+                raise ConfigPodInvalida("config_pod", "con la salida a Twitch hace falta el archivo del token para consultar "
+                                                      "la autorización (VTSHOW_POD_TWITCH_TOKEN_ARCHIVO o el del Conductor)")
 
     @property
     def fotogramas_por_clave(self) -> int:
@@ -189,6 +237,12 @@ class Config:
             conductor_token_archivo=e.get("VTSHOW_POD_CONDUCTOR_TOKEN_ARCHIVO", ""),
             conductor_audio=e.get("VTSHOW_POD_CONDUCTOR_AUDIO", ""),
             conductor_max_reinicios=_entero(e, "VTSHOW_POD_CONDUCTOR_MAX_REINICIOS", 3, 0, 20),
+            twitch=e.get("VTSHOW_POD_TWITCH") == "1",
+            twitch_destino=texto("VTSHOW_POD_TWITCH_DESTINO", "twitch_destino"),
+            twitch_clave_archivo=e.get("VTSHOW_POD_TWITCH_CLAVE_ARCHIVO", ""),
+            twitch_personaje=e.get("VTSHOW_POD_TWITCH_PERSONAJE", ""),
+            twitch_rele_puerto=_entero(e, "VTSHOW_POD_TWITCH_RELE_PUERTO", 1936, 1, 65535),
+            twitch_token_archivo=e.get("VTSHOW_POD_TWITCH_TOKEN_ARCHIVO", ""),
         )
 
 
