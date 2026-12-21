@@ -186,6 +186,16 @@ Alternativa (túnel propio): pon `CLOUDFLARE_TUNNEL_TOKEN` en `.env` y agrega `-
 
 El servicio `respaldo` copia todas las bases con la API de respaldo de SQLite cada 60 min (`--cada-min 60`) y conserva las 72 más recientes de cada una, en `VTSHOW_RESPALDOS_HOST` (`<respaldos>/anfitrion/` y `<respaldos>/<slug>/`). Al 2026-12-19 ese dataset vive en el mismo pool que los datos: **no hay todavía una copia fuera de ese pool**; si el pool se pierde, se pierden datos y respaldos juntos.
 
+### La copia fuera del pool (issue #127)
+
+Mientras el manager no elija el destino, **sigue sin haber copia fuera del pool**. El servicio `copia-fuera` del compose ya está listo y apagado (`profiles: ["copia-fuera"]`): copia cada 24 h el respaldo más reciente de cada base a otra carpeta, comprueba que la copia es idéntica (SHA-256) y sana (`integrity_check`), conserva 14 días (siempre quedan las 3 más nuevas) y deja en el destino `copia-fuera.json` con la fecha, los bytes y el hash de cada copia.
+
+1. **Elige el destino** (decisión del manager): un disco externo o un equipo de la red privada, montado en el NAS. No sirve una carpeta del mismo pool. Si es una nube o un equipo ajeno, el cifrado del lado nuestro va en ese destino (p. ej. un volumen cifrado): `copiar-respaldos` copia el archivo tal cual y no cifra.
+2. En `.env`: `VTSHOW_COPIA_FUERA_HOST=<la carpeta montada>`. Debe existir y poder escribirla el uid 1000 (como `/tmp/restaurado` abajo); si no existe, el servicio falla en vez de crearla en el mismo disco.
+3. `docker compose -f despliegue/compose.yaml --profile copia-fuera up -d copia-fuera`.
+4. **La alarma:** la salud del servicio es la edad de la última copia **completa**; con más de 26 h (o si una base no se pudo copiar, o nunca hubo copia) queda `unhealthy`. A mano: `vtshow copiar-respaldos --revisar --destino <la carpeta de afuera>` sale con 1 y dice por qué. Para probarla, apaga el servicio un día y mira que pase a `unhealthy` (hasta entonces solo está probada con relojes falsos).
+5. **Restaurar desde la copia** (misma receta de arriba, con la carpeta de afuera como origen): `vtshow restaurar <copia-fuera>/anfitrion/<archivo>.db /restaurado/anfitrion.db`, y lo mismo con cada `<slug>`; luego `migrar` y comparar los conteos de filas con los del origen.
+
 ### Restaurar de verdad (procedimiento probado en el NAS el 2026-12-19)
 
 Siempre sobre una copia, nunca sobre la carpeta de datos real:
