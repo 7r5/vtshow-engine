@@ -705,12 +705,15 @@ def test_el_reinicio_con_corte_conserva_la_medicion_del_corte(tmp_path):
     corte_en = float(c.ruta_corte.read_text())
     c.ruta_estado.parent.mkdir(parents=True, exist_ok=True)
     c.ruta_estado.write_text(json.dumps(
-        {"estado": "cortado", "corte_en_epoch": corte_en, "corte_ms": 1234}))
+        {"estado": "cortado", "corte_en_epoch": corte_en, "corte_ms": 1234, "de_la_corrida_anterior": True}))
     ff = Servicio("ffmpeg", py(DORMIR), listo=lambda: True, log=tmp_path / "ffmpeg.log")
     pod = pod_de(tmp_path, [ff], cfg=c)
     hilo, resultado = arrancar_en_hilo(pod)
     try:
-        assert esperar(lambda: estado_del_pod(c).get("estado") == "cortado")
+        # Espera a que el pod REESCRIBA el estado: el archivo que dejó la prueba ya dice «cortado» y, leído
+        # antes de tiempo, haría pasar la prueba aunque el arranque pisara la medición.
+        assert esperar(lambda: "de_la_corrida_anterior" not in estado_del_pod(c)
+                       and estado_del_pod(c).get("estado") == "cortado"), "el pod no reescribió su estado"
         estado = estado_del_pod(c)
         assert estado["corte_en_epoch"] == corte_en
         assert estado["corte_ms"] == 1234, \
