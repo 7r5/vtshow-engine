@@ -804,12 +804,13 @@ sesión terminada); lo que faltaba era que el corte quedara **verificado, medido
      minuto del fin, al pasar el fin el tramo de autorización de después volvía a cubrir el instante y
      la suspensión dejaba de verse: el relé no cortaba nunca. `suspender_turno` ahora parte la
      autorización y registra la suspensión hasta `max(fin, corte + CIERRE_MAXIMO_MS)`.
-   - **La señal del corte queda consultable para `/autonomia` de #103.** El endpoint y el relé viven
-     en #103; lo de este PR es el estado que ese endpoint consulta: `Anfitrion.estado_autonomia`
-     devuelve `vigente`/`hasta` y `cortada` (la suspensión vigente), para que al entrar #103 su
-     respuesta exponga `cortada: true` y el vigilante corte en esa revisión. Sin esto, #47 no se
-     cierra. Al mezclar este PR con #103, `escribir_estado` del pod conserva AMBOS: los campos
-     `corte_*` de este PR y el `destino_efectivo` de #103.
+   - **La señal del corte se expone en `/autonomia` (con #103 ya en main).** El endpoint de #103
+     solo devolvía `vigente`/`hasta` y nadie consultaba la suspensión: ahora la respuesta suma
+     `cortada: true` cuando hay una suspensión vigente, desde `Anfitrion.estado_autonomia`
+     (`vigente`/`hasta`/`cortada`), y `AutorizacionApi` del relé la trata como negativa
+     confirmada: corta en esa misma revisión, sin contar fallos. En la mezcla con #103,
+     `escribir_estado` del pod conservó AMBOS: los campos `corte_*` de este PR y el
+     `destino_efectivo` de #103.
    - **`unless-stopped` ya no borra la medición del corte ni entra en ciclo.** El arranque con un
      corte pedido ya no sale con 0 (Docker levantaba el mismo contenedor una y otra vez, y cada
      arranque reescribía `pod.json` con `corte_ms` en None): se queda esperando sin transmitir, el
@@ -817,3 +818,33 @@ sesión terminada); lo que faltaba era que el corte quedara **verificado, medido
      corte arranca la salida en el mismo proceso.
    - **La migración de suspensiones se renumeró a `0005`:** al mezclar con main, el `0004` del
      anfitrión ya era `0004_reprogramar_modo` (#27); ambas conviven y el esquema queda en 2.0.4.
+## La salida a Twitch del pod: un relé local con la clave fuera de FFmpeg (issue #96) (2026-12-20)
+
+1. **FFmpeg transmite al relé, nunca a Twitch.** Su destino es `rtmp://127.0.0.1:<puerto>/app/PON-AQUI-LA-CLAVE`:
+   el marcador ocupa el lugar de la clave en el argv y en los registros, y el relé (`vtshow/pod/twitch.py`)
+   lo sustituye por la clave **a nivel de mensaje RTMP** (corrección de la review del PR #103, que
+   demostró con ffmpeg real que la sustitución de bytes crudos corrompía el mensaje y solo tocaba el
+   primer comando): parsea los chunks, reensambla el mensaje y reescribe el playpath en
+   `releaseStream`, `FCPublish` y `publish` recalculando los largos AMF y de mensaje. La clave se lee una
+   sola vez de su secreto montado y solo vive en la memoria del relé.
+2. **La retención es solo el prefijo posible del marcador, con soltura por tiempo.** El intento
+   anterior (#89) retenía siempre `len(marcador)-1` bytes y trababa el handshake RTMP; aquí se retiene
+   como mucho la cola que es prefijo del marcador y se suelta si no llega nada nuevo en 0,5 s — con
+   `select` sobre sockets bloqueantes, porque la review del #103 demostró que poner ese 0,5 s como
+   timeout del socket también le aplicaba a `sendall` y una congestión de Twitch tumbaba la sesión.
+   El sentido Twitch→FFmpeg también se filtra (clave→marcador, todas las apariciones) para que
+   `ffmpeg.log` nunca la vea.
+3. **Sin timeout heredado.** El timeout es solo de conexión; la sesión abierta queda sin timeout de
+   lectura y con keepalive TCP (en #89 el `timeout=15` cortaba la sesión con Twitch callado).
+4. **La autorización es la tabla `autorizaciones`, no un JSON a mano.** El Núcleo expone
+   `GET /v1/personajes/<slug>/autonomia` (alcance de solo lectura `autonomia` —lo trae el token del
+   Conductor y el del cliente `pod`; `observar` sigue valiendo para el manager—) sobre
+   `Anfitrion.autorizacion_actual`; el relé la exige para arrancar y la revigila cada 30 s: si la
+   consulta contesta bien `vigente: false` (revocada o vencida), corta en esa misma revisión y
+   registra el motivo; los 3 fallos seguidos son solo para consultas que no se pudieron hacer
+   (red, token o respuesta sin `vigente`), para que un tropiezo de red no tumbe un stream. La de
+   otro personaje no sirve.
+5. **El relé es una pieza más del supervisor** (`rele-twitch`, un proceso `python -m vtshow.pod.twitch`
+   con solo rutas de secretos en su argv), antes de FFmpeg y sin reinicios silenciosos: si cae, cae el
+   pod, como las demás piezas que pintan o suenan.
+

@@ -115,5 +115,5 @@ def argv_ffmpeg(c: Config) -> list[str]:
         "-g", str(g), "-keyint_min", str(g), "-sc_threshold", "0",
         "-fps_mode", "cfr", "-r", str(c.fps),
         "-c:a", "aac", "-b:a", f"{c.audio_kbps}k", "-ar", "48000", "-ac", "2",
-        "-f", "flv", "-flvflags", "no_duration_filesize", c.destino,
+        "-f", "flv", "-flvflags", "no_duration_filesize", c.destino_efectivo,
     ]
