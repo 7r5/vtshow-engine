@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from vtshow.nucleo.comunidad import Comunidad
 from vtshow.personajes.paquete import RankingYaml
 
 pytestmark = pytest.mark.mutacion
@@ -66,3 +67,81 @@ def test_se_nota_si_la_formula_devuelve_cero(p):
 def test_se_nota_si_el_nivel_siempre_es_el_fondo(p):
     detecta(lambda mp: mp.setattr(RankingYaml, "nivel_para", lambda self, puntos: "D"),
             _verificar_ejemplo, p)
+
+
+def detecta_con(parche, verificacion, *args):
+    """Como `detecta`, para verificaciones que necesitan más que `p` (el reloj)."""
+    verificacion(*args)
+    with pytest.MonkeyPatch.context() as mp:
+        parche(mp)
+        with pytest.raises((AssertionError, pytest.fail.Exception)):
+            verificacion(*args)
+
+
+def _fan(p, nombre: str, red: str = "instagram"):
+    pid = p.comunidad.crear_persona(nombre)
+    iid, _ = p.comunidad.identidad(red, f"id-{nombre}".replace(" ", "-").lower(), nombre, persona_id=pid)
+    return pid, iid
+
+
+def _decir(p, iid, mensaje_id: str, red: str = "instagram"):
+    p.comunidad.registrar_interaccion(
+        identidad_id=iid, red=red, mensaje_id=mensaje_id, tipo="comentario", texto="mensaje de ejemplo",
+        registrada_por="muse", ocurrio_en=DIA1)
+
+
+def _en_el_ranking(p, pid: int) -> bool:
+    return p.db.uno("SELECT 1 FROM ranking WHERE persona_id = ?", (pid,)) is not None
+
+
+def _verificar_quien_queda_fuera(p):
+    """Un fan entra; el manager, quien tiene la regla «no_es_fan» y quien fue olvidado, no."""
+    s = _sufijo()
+    fan, i_fan = _fan(p, f"Fan Dentro {s}")
+    manager, i_man = _fan(p, f"Manager Fuera {s}")
+    p.comunidad.poner_rol(manager, "manager")
+    no_fan, i_no = _fan(p, f"No Fan Fuera {s}")
+    p.comunidad.agregar_regla(no_fan, "no_es_fan")
+    olvidada, i_olv = _fan(p, f"Olvidada Fuera {s}")
+    for n, iid in enumerate((i_fan, i_man, i_no, i_olv)):
+        _decir(p, iid, f"fuera{s}-{n}")
+    p.comunidad.olvidar(olvidada)
+    p.comunidad.recalcular_ranking(p.paquete.comunidad.ranking)
+    assert _en_el_ranking(p, fan)
+    assert not _en_el_ranking(p, manager)
+    assert not _en_el_ranking(p, no_fan)
+    assert not _en_el_ranking(p, olvidada)
+
+
+def test_se_nota_si_la_regla_no_es_fan_deja_de_excluir(p):
+    detecta(lambda mp: mp.setattr(Comunidad, "tiene_regla", lambda self, *a, **kw: False),
+            _verificar_quien_queda_fuera, p)
+
+
+def _olvidar_sin_marcar(original):
+    """Un olvido que borra todo pero deja a la persona con un nombre cualquiera: el ranking ya no la reconoce."""
+    def olvidar(self, persona_id):
+        original(self, persona_id)
+        self.db.ejecutar("UPDATE personas SET nombre_publico = 'alguien' WHERE id = ?", (self.canonica(persona_id),))
+    return olvidar
+
+
+def test_se_nota_si_una_persona_olvidada_vuelve_al_ranking(p):
+    detecta(lambda mp: mp.setattr(Comunidad, "olvidar", _olvidar_sin_marcar(Comunidad.olvidar)),
+            _verificar_quien_queda_fuera, p)
+
+
+def _verificar_recalculo_al_cerrar(p, reloj):
+    s = _sufijo()
+    pid, iid = _fan(p, f"Fan Cierre {s}")
+    _decir(p, iid, f"cie{s}-1")
+    sid = p.abrir_sesion(turno_ref=None, inicio=reloj.ahora(), fin=reloj.ahora() + 3_600_000)
+    p.poner_estado_sesion(sid, "en_vivo")
+    assert not _en_el_ranking(p, pid)
+    p.poner_estado_sesion(sid, "terminada")
+    assert _en_el_ranking(p, pid)
+
+
+def test_se_nota_si_al_cerrar_la_sesion_no_se_recalcula(p, reloj):
+    detecta_con(lambda mp: mp.setattr(Comunidad, "recalcular_ranking", lambda self, cfg: 0),
+                _verificar_recalculo_al_cerrar, p, reloj)
