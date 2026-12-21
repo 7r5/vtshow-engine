@@ -14,6 +14,20 @@ Cada `tick()` (cada 2 s en producción):
    hora que el público ya esperaba, la sesión sale al aire en la escena de
    espera, y la apertura de verdad (receta de apertura y canciones listas)
    llega a la hora nueva. Con «abrir_tarde» no sale nada hasta la hora nueva.
+
+El cierre también se vigila (issue #47): mientras la sesión está en «cierre» la
+salud se sigue revisando, así que un Conductor que muere a media despedida
+alarma igual que en vivo, y una despedida que no termina en CORTE_ALARMA_MS
+levanta su propia alarma en vez de esperar en silencio al tope de 15 min.
+
+Un corte del manager no es un fin programado: salta las canciones de cierre,
+interrumpe lo que suena, suspende solo ese turno (la autorización de la semana
+se parte alrededor del turno y el resto sigue vigente; el turno queda
+registrado como suspensión explícita, que es la señal de «cortada» para el
+relé que vigila la autorización) y sus topes se cuentan desde el corte, no
+desde el fin programado. El instante del corte se lee de la base —el
+`creada_en` de la suspensión del turno—, así que los topes sobreviven a un
+reinicio del Núcleo a media despedida.
 """
 from __future__ import annotations
 
@@ -31,6 +45,7 @@ if TYPE_CHECKING:
 
 PREFLIGHT_ANTES_MS = 10 * MINUTO
 CIERRE_MAXIMO_MS = 15 * MINUTO
+CORTE_ALARMA_MS = 5 * MINUTO
 REGENERAR_TURNOS_CADA_MS = 10 * MINUTO
 UMBRALES_EN_VIVO = {"ingesta": 90 * SEGUNDO, "conductor": 60 * SEGUNDO}
 ESTADOS_FINALES = ("hecha", "fallida", "caducada", "cancelada", "interrumpida")
@@ -202,6 +217,7 @@ class Programador:
         self.chequeos = CHEQUEOS_POR_DEFECTO if chequeos is None else chequeos
         self.umbrales = UMBRALES_EN_VIVO if umbrales is None else umbrales
         self._ultima_generacion = -10**15
+        self._cortes: dict[int, int] = {}   # sesion_id -> cuándo el manager cortó (los topes del corte cuentan desde ahí)
 
     @property
     def reloj(self):
@@ -341,7 +357,13 @@ class Programador:
             if ahora >= s["fin_programado"]:
                 self.iniciar_cierre(p, s["id"])
         elif s["estado"] == "cierre":
-            cierre = p.db.uno("SELECT estado FROM tareas WHERE clave_idempotencia = ?", (f"cierre-{s['id']}",))
+            # El corte se vigila como el resto del show: la salud se revisa también en cierre,
+            # así un Conductor muerto a media despedida alarma por su latido igual que en vivo.
+            p.salud.revisar(self.umbrales)
+            cierre = p.db.uno("SELECT estado, encolada_en, tomada_en FROM tareas WHERE clave_idempotencia = ?",
+                              (f"cierre-{s['id']}",))
+            if cierre and cierre["estado"] in ESTADOS_FINALES:
+                p.salud.resolver(f"corte-sin-terminar-{s['id']}")
             # Corte durante la espera al aire (ver `cerrar_ahora`): no hay
             # receta de cierre, solo la tarea que pone la escena DESPEDIDA;
             # cuando esa tarea termina, la sesión termina.
@@ -349,10 +371,35 @@ class Programador:
             if s["abierta_en"] is None:
                 despedida = p.db.uno("SELECT estado FROM tareas WHERE clave_idempotencia = ?",
                                      (f"despedida-{s['id']}",))
+            # El tope duro cuenta desde el corte si lo hubo; si no, desde el fin programado.
+            corte_en = self._inicio_corte(p, s)
+            tope_desde = corte_en if corte_en is not None else s["fin_programado"]
             if (cierre and cierre["estado"] in ESTADOS_FINALES) \
                     or (despedida and despedida["estado"] in ESTADOS_FINALES) \
-                    or ahora >= s["fin_programado"] + CIERRE_MAXIMO_MS:
+                    or ahora >= tope_desde + CIERRE_MAXIMO_MS:
                 self.terminar_sesion(p, s["id"], "fin del turno")
+            elif cierre:
+                # La alarma cuenta desde que la despedida se TOMA, no desde que se encola: en un
+                # cierre normal las canciones de cierre suenan antes y no son un atasco. Solo en
+                # un corte del manager (sin canciones de cierre de por medio) cuenta desde encolar.
+                base_alarma = cierre["tomada_en"] or (cierre["encolada_en"] if corte_en is not None else None)
+                if base_alarma is not None and ahora - base_alarma > CORTE_ALARMA_MS:
+                    p.salud.alarma("programador", "critica",
+                                   f"el corte de la sesión {s['id']} no se ha terminado de ejecutar: la despedida "
+                                   f"sigue en «{cierre['estado']}» tras {CORTE_ALARMA_MS // MINUTO} min",
+                                   clave=f"corte-sin-terminar-{s['id']}")
+
+    def _inicio_corte(self, p: "NucleoPersonaje", s: dict) -> int | None:
+        """Cuándo cortó el manager esta sesión, o None si el cierre es el programado.
+
+        La memoria (`_cortes`) es solo la vía rápida: la fuente es la base. Al cortar, el
+        turno queda registrado en `suspensiones_turno` con su `creada_en`, y eso sigue ahí
+        si el Núcleo se reinicia a media despedida (antes el tope de 15 min volvía a contar
+        desde el fin programado tras un reinicio, porque el instante vivía solo en memoria)."""
+        if s["id"] in self._cortes:
+            return self._cortes[s["id"]]
+        susp = self.anfitrion.suspension_de_turno(p.slug, s["inicio_programado"], s["fin_programado"])
+        return susp["creada_en"] if susp else None
 
     # ── transiciones ──────────────────────────────────────────────
 
@@ -407,14 +454,29 @@ class Programador:
                              variables={}, sesion_id=s["id"])
         pedidos.encolar_listas(p)
 
-    def iniciar_cierre(self, p: "NucleoPersonaje", sesion_id: int) -> None:
+    def iniciar_cierre(self, p: "NucleoPersonaje", sesion_id: int, *, corte: bool = False) -> None:
         s = p.sesion(sesion_id)
         p.poner_estado_sesion(sesion_id, "cierre")
         if s["turno_ref"]:
             self.anfitrion.poner_estado_turno(s["turno_ref"], "cerrando")
         p.fila.cancelar_pendientes(sesion_id, "cierre del stream", origenes=("cerebro",))
         p.fila.cancelar_pendientes(sesion_id, "no alcanzó el tiempo", tipos=("cancion", "seccion"))
-        pedidos.encolar_listas(p, al_cierre=True)
+        if corte:
+            self._cortes[sesion_id] = self.reloj.ahora()
+            # La salida se detiene con el corte: se suspende SOLO este turno (la autorización
+            # de la semana se parte alrededor del turno y los demás turnos quedan autorizados;
+            # revocar la autorización entera apagaba la semana completa). Lo que el relé
+            # (PR #103) vigila para mandar a Twitch deja de cubrir este instante, y la
+            # suspensión queda registrada como señal explícita de «cortada». Se interrumpe
+            # lo que suena (su latido devuelve «no continuar» y el Conductor calla la voz).
+            self.anfitrion.suspender_turno(p.slug, s["inicio_programado"], s["fin_programado"],
+                                            motivo="corte del manager")
+            en_curso = p.fila.en_curso()
+            if en_curso:
+                p.fila.interrumpir(en_curso["id"], "corte del manager")
+            # Sin canciones de cierre: la despedida va primero, no tras minutos de canciones.
+        else:
+            pedidos.encolar_listas(p, al_cierre=True)
         encargos = p.db.todos("SELECT id, texto FROM pendientes_cierre WHERE sesion_id = ? AND estado = 'pendiente' "
                               "ORDER BY creado_en", (sesion_id,))
         p.encolar_receta("cierre", tipo="seccion", prioridad=2, clave=f"cierre-{sesion_id}",
@@ -440,6 +502,9 @@ class Programador:
     def terminar_sesion(self, p: "NucleoPersonaje", sesion_id: int, motivo: str) -> None:
         self._limpiar_sesion(p, sesion_id, "fin de la sesión")
         self._resumen(p, sesion_id)
+        # Terminar la sesión resuelve la alarma del corte, también cuando se termina por el tope.
+        p.salud.resolver(f"corte-sin-terminar-{sesion_id}")
+        self._cortes.pop(sesion_id, None)
         s = p.sesion(sesion_id)
         p.poner_estado_sesion(sesion_id, "terminada", motivo)
         if s["turno_ref"]:
@@ -498,6 +563,12 @@ class Programador:
                 p.poner_estado_sesion(s["id"], "abortada", motivo)
                 if s["turno_ref"]:
                     self.anfitrion.poner_estado_turno(s["turno_ref"], "cancelado", motivo)
+                # El corte suspende el turno también en esta rama: la salida está
+                # al aire (en la escena de espera) y, sin suspensión, `/autonomia`
+                # seguiría dando vigente y el relé no cortaría nunca (re-review
+                # del #112 sobre 9ffe9d5).
+                self.anfitrion.suspender_turno(p.slug, s["inicio_programado"], s["fin_programado"],
+                                                motivo="corte del manager", aire_desde=s["aire_desde"])
                 return {"sesion_id": s["id"], "estado": "abortada"}
             despedida_id = p.fila.encolar(
                 tipo="seccion", prioridad=4, origen="sistema", clave=f"despedida-{s['id']}",
@@ -508,9 +579,18 @@ class Programador:
             p.poner_estado_sesion(s["id"], "cierre")
             if s["turno_ref"]:
                 self.anfitrion.poner_estado_turno(s["turno_ref"], "cerrando")
+            # Como en `iniciar_cierre(corte=True)`: el corte suspende SOLO este
+            # turno y su instante queda registrado para los topes del cierre. Con
+            # `aire_desde` la suspensión y el hueco cubren desde que el stream
+            # salió al aire en la escena de espera, no desde el inicio programado:
+            # sin suspender aquí, `/autonomia` seguía vigente:True/cortada:False
+            # y el relé nunca cortaba esta salida (re-review del #112 sobre 9ffe9d5).
+            self._cortes[s["id"]] = self.reloj.ahora()
+            self.anfitrion.suspender_turno(p.slug, s["inicio_programado"], s["fin_programado"],
+                                            motivo="corte del manager", aire_desde=s["aire_desde"])
             return {"sesion_id": s["id"], "estado": "cierre"}
         if s["estado"] == "en_vivo":
-            self.iniciar_cierre(p, s["id"])
+            self.iniciar_cierre(p, s["id"], corte=True)
             return {"sesion_id": s["id"], "estado": "cierre"}
         if s["estado"] == "cierre":
             return {"sesion_id": s["id"], "estado": "cierre"}

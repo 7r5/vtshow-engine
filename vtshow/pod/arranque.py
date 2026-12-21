@@ -19,6 +19,20 @@ lo que ya sonó. Si cae, el supervisor lo repone — en voz alta en el registro 
 estado — hasta `conductor_max_reinicios` veces; si no lo puede reponer, el pod cae como con cualquier pieza
 y `salud` lo reporta. Las piezas que pintan o suenan no se reponen así: una escena «reiniciada» a media
 canción sería peor que un pod caído.
+
+El corte directo (issue #47): si aparece el archivo `corte` en la carpeta del corte (lo deja
+`vtshow pod cortar`), el supervisor detiene el pod entero en su siguiente vuelta — es el corte que queda
+cuando el Conductor o el NAS no responden, porque no pasa por ninguno de los dos. El estado en disco
+anota cuándo se pidió y cuánto tardó FFmpeg en detenerse (`corte_ms`): el corte se mide, no se supone.
+El corte SOBREVIVE a los reinicios: un archivo `corte` presente al arrancar impide transmitir (el pod
+no arranca ninguna pieza) hasta que el manager lo quite (`vtshow pod reanudar`). En el
+despliegue la carpeta del corte es un volumen de Docker (`VTSHOW_POD_CORTE_DIR`): el archivo sobrevive
+al contenedor detenido, `reanudar` se puede correr con el pod parado vía `docker compose run` (que
+comparte el volumen) y el servicio puede usar `restart: unless-stopped` — tras reiniciar la PC el pod
+vuelve solo, y si hay un corte pedido, arranca, lo ve y se queda ESPERANDO sin transmitir: salir con 0
+era un ciclo de arrancar-y-salir con `unless-stopped` (Docker levanta el contenedor otra vez), y cada
+arranque reescribía el estado con la medición del corte en None. Esperando, la medición se conserva
+(el estado previo se relee al arrancar) y al quitar el corte el pod arranca la salida sin reiniciar.
 """
 from __future__ import annotations
 
@@ -240,6 +254,10 @@ class Pod:
         self.motivo = ""
         self._parar = threading.Event()
         self._inicio = reloj()
+        self._corte_en: float | None = None         # cuándo se pidió el corte directo (epoch), si se pidió
+        self._ffmpeg_detenido_en: float | None = None
+        self._corte_ms_previo: int | None = None    # la medición de un corte ya detenido en una corrida anterior
+        self._cortado = False
 
     def pedir_parar(self, *_):
         self._parar.set()
@@ -253,6 +271,12 @@ class Pod:
                                      "vivo": s.vivo(), "reinicios": s.reinicios} for s in self.servicios},
             "ffmpeg": progreso, "ffmpeg_actualizado_epoch": progreso_epoch, "advertencias_ffmpeg": advertencias,
             "ultimas_advertencias_ffmpeg": list(self.estado.ultimas_advertencias),
+            # Mezcla con el PR #103 (ya en main): conviven los campos `corte_*` de #47
+            # y el `destino` tomado de `destino_efectivo` que trajo ese PR.
+            "corte_en_epoch": self._corte_en,
+            "corte_ms": (round((self._ffmpeg_detenido_en - self._corte_en) * 1000)
+                         if self._corte_en is not None and self._ffmpeg_detenido_en is not None
+                         else self._corte_ms_previo),
             "destino": _sin_clave(self.cfg.destino_efectivo),
         }
         ruta = self.cfg.ruta_estado
@@ -278,12 +302,49 @@ class Pod:
     def detener(self) -> None:
         if self.fase != "caido":
             self.fase = "parando"
-        for s in reversed(self.servicios):
+        # En un corte, FFmpeg va PRIMERO: detener antes al Conductor (con su gracia) dejaba la
+        # salida mandando segundos de más. En el resto de paradas manda el orden inverso de siempre.
+        orden = list(reversed(self.servicios))
+        if self._cortado:
+            orden.sort(key=lambda s: s.nombre != "ffmpeg")
+        for s in orden:
             codigo = s.detener(self.dormir, self.ahora)
+            if s.nombre == "ffmpeg":
+                self._ffmpeg_detenido_en = self.reloj()   # la salida ya no manda nada: aquí se mide el corte
             _registrar(f"{s.nombre} detenido (código {codigo})")
         if self.fase == "parando":
-            self.fase = "detenido"
+            self.fase = "cortado" if self._cortado else "detenido"
         self.escribir_estado()
+
+    def _corte_pedido(self) -> float | None:
+        """El epoch en que se pidió el corte directo, o None si nadie lo ha pedido en esta corrida.
+
+        El contenido del archivo es el epoch de quien lo pidió (`vtshow pod cortar`); un contenido
+        ilegible vale como el momento de su última escritura: ante la duda, el corte manda."""
+        ruta = self.cfg.ruta_corte
+        try:
+            crudo = ruta.read_text("utf-8").strip()
+        except OSError:
+            return None
+        try:
+            return float(crudo)
+        except ValueError:
+            try:
+                return ruta.stat().st_mtime
+            except OSError:
+                return self.reloj()
+
+    def _estado_previo(self) -> dict:
+        """El estado en disco de una corrida anterior, si quedó uno legible.
+
+        Al arrancar con un corte ya pedido, la medición de ese corte (`corte_ms`) vive
+        solo aquí: el proceso nuevo aún no detuvo ningún FFmpeg. Sin releerlo, el primer
+        `escribir_estado` de la corrida nueva lo pisaba con None (re-review del #112)."""
+        try:
+            datos = json.loads(self.cfg.ruta_estado.read_text("utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return datos if isinstance(datos, dict) else {}
 
     def _reintentar_muertos(self) -> bool:
         """¿Se repuso todo lo que cayó? Solo las piezas reiniciables (el Conductor) y solo hasta su tope de
@@ -341,6 +402,29 @@ class Pod:
         return None
 
     def correr(self) -> int:
+        corte_previo = self._corte_pedido()
+        if corte_previo is not None:
+            # El corte sobrevive a los reinicios: con el archivo presente el pod NO transmite.
+            # Se queda ESPERANDO a que el manager quite el corte (`vtshow pod reanudar`), no
+            # sale: con `restart: unless-stopped` una salida con 0 hacía que Docker levantara
+            # el mismo contenedor una y otra vez (ciclo de arrancar-y-salir), y cada arranque
+            # reescribía pod.json con la medición del corte en None. La medición de la corrida
+            # que sí detuvo FFmpeg se conserva releyendo el estado previo (re-review del #112).
+            self._corte_en, self._cortado = corte_previo, True
+            previo = self._estado_previo()
+            if previo.get("corte_en_epoch") == corte_previo and isinstance(previo.get("corte_ms"), int):
+                self._corte_ms_previo = previo["corte_ms"]
+            self.fase = "cortado"
+            self.motivo = "hay un corte pedido sin quitar: no se transmite"
+            _registrar("hay un corte pedido sin quitar: el pod no arranca la salida y espera")
+            self.escribir_estado()
+            while not self._parar.is_set() and self._corte_pedido() is not None:
+                self._parar.wait(self.periodo_s)
+            if self._parar.is_set():
+                return SALIDA_OK
+            _registrar("el corte se quitó: el pod arranca la salida")
+            self._corte_en, self._cortado, self._corte_ms_previo = None, False, None
+            self.fase, self.motivo = "arrancando", ""
         try:
             self.arrancar()
         except ErrorArranque as e:
@@ -356,6 +440,11 @@ class Pod:
         _registrar(f"transmitiendo {self.cfg.tam}@{self.cfg.fps} a {_sin_clave(self.cfg.destino_efectivo)}")
         codigo = SALIDA_OK
         while not self._parar.is_set():
+            corte_en = self._corte_pedido()
+            if corte_en is not None:
+                self._corte_en, self._cortado = corte_en, True
+                _registrar("corte pedido en el pod: se detiene la salida")
+                break
             causa = self._caida()
             if causa:
                 if self._reintentar_muertos():       # el Conductor se repone: su estado vive en la fila del Núcleo
@@ -616,6 +705,40 @@ def construir_servicios(c: Config, estado: EstadoPod) -> list[Servicio]:
                                   antes=lambda: revisar_token_conductor(c),
                                   reiniciable=True, max_reinicios=c.conductor_max_reinicios))
     return servicios
+
+
+def config_solo_ejecucion() -> Config:
+    """La configuración mínima para pedir/quitar un corte: solo las carpetas.
+
+    Un botón de emergencia no depende de que el resto de la configuración del pod valide
+    (destino, Conductor, token…): con las carpetas basta para saber dónde va el archivo.
+    La carpeta del corte cuenta: en el despliegue es un volumen aparte
+    (`VTSHOW_POD_CORTE_DIR`) y pedir/quitar el corte tiene que caer en el mismo archivo
+    que vigila el supervisor, también desde un contenedor de un solo uso."""
+    return Config(ejecucion=os.environ.get("VTSHOW_POD_EJECUCION") or Config.__dataclass_fields__["ejecucion"].default,
+                  corte_dir=os.environ.get("VTSHOW_POD_CORTE_DIR") or "")
+
+
+def pedir_corte(c: Config | None = None, ahora: Callable[[], float] = time.time) -> Path:
+    """Deja pedido el corte directo de la salida y regresa la ruta del archivo.
+
+    El supervisor lo ve en su siguiente vuelta (1 s) y detiene el pod entero; cuánto tardó
+    FFmpeg en detenerse queda medido en el estado (`corte_ms` de `pod.json`). Escribir el
+    archivo es todo lo que hace falta: ni Núcleo, ni Conductor, ni red."""
+    c = c or config_solo_ejecucion()
+    ruta = c.ruta_corte
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    tmp = ruta.with_suffix(".tmp")
+    tmp.write_text(f"{ahora():.3f}", "utf-8")
+    os.replace(tmp, ruta)
+    return ruta
+
+
+def quitar_corte(c: Config | None = None) -> Path:
+    """Quita el corte pedido: es la única vía para que el pod vuelva a transmitir tras un corte."""
+    c = c or config_solo_ejecucion()
+    c.ruta_corte.unlink(missing_ok=True)
+    return c.ruta_corte
 
 
 def servir(c: Config | None = None) -> int:

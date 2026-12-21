@@ -480,7 +480,8 @@ class AutorizacionApi:
 
     Devuelve tres resultados, que el vigilante trata distinto (la media de la re-review de las
     16:30 del #103): True si el Núcleo contestó `vigente: true`; False si contestó bien
-    `vigente: false` — una negativa **confirmada**, que corta en esa revisión —; y None si **no
+    `vigente: false` — una negativa **confirmada**, que corta en esa revisión — o si contestó
+    `cortada: true` (la suspensión explícita del turno, #112: también confirmada); y None si **no
     se pudo consultar** (red, token ilegible o rechazado, respuesta rara): solo esos fallos
     cuentan hasta `FALLOS_PARA_CORTAR`. Sin autorización demostrada no se sale igual: en el
     arranque y al aceptar una conexión, None vale lo mismo que False. El token se lee de su
@@ -508,6 +509,12 @@ class AutorizacionApi:
             datos = r.json()
             if not isinstance(datos, dict) or "vigente" not in datos:
                 raise ValueError("la respuesta de autonomía no trae «vigente»")
+            if datos.get("cortada"):
+                # La suspensión explícita del turno (#112): el manager cortó ESTE turno.
+                # Es una negativa confirmada con nombre propio, no un «sin autorización»
+                # ambiguo: corta en esta revisión aunque otra autorización cubriera el
+                # instante (el hueco de la suspensión manda).
+                return False
             return bool(datos["vigente"])
         except Exception as e:      # no se pudo consultar: None, distinto de una negativa confirmada
             detalle = f"{type(e).__name__}: {e}"

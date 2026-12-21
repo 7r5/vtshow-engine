@@ -2,6 +2,7 @@
 
     vtshow pod servir                 el pod (lo que corre el contenedor): Xvfb + PulseAudio + escena + Chromium + FFmpeg
     vtshow pod salud                  ¿transmite y avanza? (el HEALTHCHECK del contenedor)
+    vtshow pod cortar                 corta la salida del pod en marcha, ahí mismo: sin Núcleo, sin Conductor, sin red
     vtshow pod medir --horas 2        mide el pod en marcha: CPU, memoria, fotogramas, sondas, capturas, desfase
     vtshow pod informe <carpeta>      evalúa lo medido contra los umbrales y escribe el informe
     vtshow pod anfitrion              (en la PC, fuera de Docker) registra la CPU para probar que la cocina corría
@@ -27,6 +28,36 @@ def cmd_salud(args) -> int:
     ok, detalle = salud()
     print(("sano: " if ok else "NO sano: ") + detalle)
     return 0 if ok else 1
+
+
+def cmd_cortar(args) -> int:
+    """El corte directo en el propio pod: deja el archivo `corte` y el supervisor detiene la salida.
+
+    No habla con el Núcleo ni con el Conductor: es el corte que queda cuando ellos no responden.
+    El tiempo que FFmpeg tarda en detenerse queda medido en el estado (`corte_ms` de pod.json).
+    Solo necesita la carpeta de ejecución: un botón de emergencia no depende de que el resto
+    de la configuración del pod valide."""
+    from .arranque import config_solo_ejecucion, pedir_corte
+    c = config_solo_ejecucion()
+    ruta = pedir_corte(c)
+    print(f"corte pedido en {ruta}: el pod detendrá la salida en su siguiente vuelta (1 s); "
+          f"el estado y el tiempo del corte quedan en {c.ruta_estado}")
+    return 0
+
+
+def cmd_reanudar(args) -> int:
+    """Quita el corte pedido: el pod vuelve a poder transmitir en su siguiente arranque.
+
+    Funciona con el contenedor DETENIDO: en el despliegue el archivo `corte` vive en un
+    volumen, así que desde el host se corre en un contenedor de un solo uso que lo comparte
+    (`docker compose run --rm --no-deps pod vtshow pod reanudar`) y luego `docker compose
+    up -d` levanta el pod ya sin corte. `docker exec` no servía: no corre en un contenedor
+    detenido."""
+    from .arranque import config_solo_ejecucion, quitar_corte
+    c = config_solo_ejecucion()
+    ruta = quitar_corte(c)
+    print(f"corte quitado ({ruta}): el pod podrá transmitir en su siguiente arranque")
+    return 0
 
 
 def _hilos_maquina() -> float:
@@ -125,6 +156,10 @@ def registrar(sub) -> None:
     s.set_defaults(f=cmd_servir)
     s = pod.add_parser("salud", help="sano = transmitiendo y con FFmpeg avanzando")
     s.set_defaults(f=cmd_salud)
+    s = pod.add_parser("cortar", help="corta la salida del pod en marcha, ahí mismo, sin pasar por el Núcleo ni el Conductor")
+    s.set_defaults(f=cmd_cortar)
+    s = pod.add_parser("reanudar", help="quita el corte pedido: el pod vuelve a poder transmitir en su siguiente arranque")
+    s.set_defaults(f=cmd_reanudar)
 
     s = pod.add_parser("medir", help="mide el pod en marcha (dentro del contenedor) y escribe el informe")
     g = s.add_mutually_exclusive_group()

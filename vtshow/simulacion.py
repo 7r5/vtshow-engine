@@ -45,6 +45,7 @@ class Escenario:
     canario: str | None = None
     saludos_sonidero: int = 0            # cada uno: anuncio con su voz y dos tramos con la voz de sonidera
     ingesta_cae_en_ms: int | None = None
+    cortar_en_ms: int | None = None      # a este offset del inicio, el manager corta el stream (comando + confirmación)
     encargos_cierre: list[str] = field(default_factory=list)
     cerebro_caido: bool = False          # sin Cerebro, todo sale con frases de respaldo
     cerebro: str = "falso"               # «falso» (LLMFalso en proceso), «openai-falso» o «meta-falso» (el Cerebro real contra un proveedor de mentiras)
@@ -128,6 +129,7 @@ class Simulacion:
         self._n_cerebro = 0
         self.continuaciones = 0
         self._ingesta_viva = True
+        self._corte_confirmado_en: int | None = None
         self.inicio = self.fin = 0
 
     @property
@@ -187,6 +189,8 @@ class Simulacion:
         self._reporte_pod()
         if self.e.ingesta_cae_en_ms is not None:
             self.reloj.en(self.inicio + self.e.ingesta_cae_en_ms, self._tumbar_ingesta)
+        if self.e.cortar_en_ms is not None:
+            self.reloj.en(self.inicio + self.e.cortar_en_ms, self._cortar)
         if self.e.memoria:
             from .nucleo import memoria
             memoria.importar(self.p, self.e.memoria, fuente="MEMORIA-FALSA.md")
@@ -300,6 +304,16 @@ class Simulacion:
 
     def _tumbar_ingesta(self) -> None:
         self._ingesta_viva = False
+
+    def _cortar(self) -> None:
+        """La orden de corte del manager, por el mismo camino que recorre el MCP: el comando
+        `cortar_stream` (riesgo alto) y su confirmación. El instante de la confirmación es el
+        cero de la medición del corte que revisa el reporte."""
+        comandos = self.n.comandos[self.p.slug]
+        r = comandos.recibir(clave="corte-simulado", comando="cortar_stream",
+                             texto_original="(simulación) corta el stream")
+        comandos.confirmar(r["id"])
+        self._corte_confirmado_en = self.reloj.ahora()
 
     # ── componentes falsos ────────────────────────────────────────
 
@@ -509,6 +523,37 @@ class Simulacion:
                 "caché": round(sum(f["cacheados_tokens"] for f in filas) / entrada, 3) if entrada else 0,
                 "bloqueadas": dict(self.cerebro_real.llamador.bloqueadas), "turnos": dict(self.cerebro_real.metricas)}
 
+    def _revisar_corte(self, problemas: list[str], tareas: list[dict], sesion: dict) -> dict:
+        """El corte del manager, medido de punta a punta (issue #47): de la confirmación del
+        comando a que la voz se calla — eso es la salida deteniéndose, y tiene que tardar
+        segundos — y de ahí a la sesión terminada, que incluye la pausa de despedida que la
+        propia receta de cierre pida. Sin nada
+        a medias: ni tareas colgadas ni líneas que empiecen tras el fin de la sesión."""
+        confirmado = self._corte_confirmado_en
+        fin = sesion["fin_real"]
+        datos: dict = {"confirmado_en_ms": confirmado, "sesion_terminada_en_ms": fin,
+                       "desde_el_corte_ms": (fin - confirmado) if fin is not None else None,
+                       "ultima_voz_fin_ms": None, "voz_desde_corte_ms": None}
+        if fin is None:
+            problemas.append("tras el corte la sesión no llegó a terminada")
+            return datos
+        a_medias = [t["id"] for t in tareas if t["estado"] in ("pendiente", "tomada", "sonando")]
+        if a_medias:
+            problemas.append(f"tras el corte quedaron {len(a_medias)} tareas a medias: {a_medias}")
+        if isinstance(self.voz, VozFalsa):
+            dichas = self.voz.registro
+            ultima = max((a.fin for a in dichas), default=None)
+            datos["ultima_voz_fin_ms"] = ultima
+            if ultima is not None:
+                datos["voz_desde_corte_ms"] = ultima - confirmado
+                if datos["voz_desde_corte_ms"] > MINUTO:
+                    problemas.append(f"la voz siguió sonando {datos['voz_desde_corte_ms']} ms tras "
+                                     f"confirmar el corte (objetivo: menos de {MINUTO // SEGUNDO} s)")
+            despues = [a for a in dichas if a.inicio > fin]
+            if despues:
+                problemas.append(f"{len(despues)} líneas empezaron a sonar después de terminada la sesión")
+        return datos
+
     def sesion_id(self) -> int:
         return self.p.db.valor("SELECT id FROM sesiones ORDER BY id DESC LIMIT 1")
 
@@ -600,7 +645,8 @@ class Simulacion:
                 problemas.append(f"la canción {t['id']} se reprodujo más de una vez")
         if not self.escena.canto_limpio():
             problemas.append("al final quedó letra o voz guía en pantalla")
-        if len(cantadas) != self.e.canciones:
+        if len(cantadas) != self.e.canciones and self._corte_confirmado_en is None:
+            # Con un corte pedido por el manager, no cantar todo es lo ordenado, no un problema.
             problemas.append(f"se cantaron {len(cantadas)} de {self.e.canciones} canciones")
         if self.cocina_concurrencia_max > 1:
             problemas.append(f"hubo {self.cocina_concurrencia_max} cocinas a la vez")
@@ -640,6 +686,7 @@ class Simulacion:
 
         llm = self._revisar_llm(problemas) if self.cerebro_real else None
         sesion = self.p.sesion(sid)
+        corte = self._revisar_corte(problemas, tareas, sesion) if self._corte_confirmado_en is not None else None
         metricas = {
             "sesion_estado": sesion["estado"],
             "tareas": Counter(t["estado"] for t in tareas),
@@ -662,6 +709,7 @@ class Simulacion:
                                            "AND estado_atencion = 'atendido'", (sid,)),
             "voz": voz,
             "resumen": de_json(db.valor("SELECT contenido FROM resumenes_sesion WHERE sesion_id = ?", (sid,))),
+            "corte": corte,
         }
         if sesion["estado"] != "terminada":
             problemas.append(f"la sesión terminó en «{sesion['estado']}»")

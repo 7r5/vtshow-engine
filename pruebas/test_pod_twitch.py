@@ -830,8 +830,29 @@ def test_autorizacion_api_contra_un_servidor_de_mentira(tmp_path):
         assert consulta() is True
         estado["vigente"] = False
         assert consulta() is False                          # negativa CONFIRMADA: False, no None
+        estado["vigente"] = True
+        estado["cortada"] = True
+        assert consulta() is False                          # la suspensión explícita (#112) también es confirmada
     finally:
         servidor.shutdown()
+
+
+def test_el_endpoint_de_autonomia_expone_la_suspension_del_turno(api_y_nucleo):
+    """Re-review del #112: el endpoint de #103 solo devolvía `vigente`/`hasta` y nadie
+    consultaba la suspensión: la salida seguía 60–90 s tras el corte. Ahora la respuesta
+    suma `cortada` desde `Anfitrion.estado_autonomia`: con el turno suspendido,
+    `cortada` es True (y el hueco de la suspensión deja `vigente` en False)."""
+    cliente, tokens, nucleo, reloj = api_y_nucleo
+    url = "/v1/personajes/pixela/autonomia"
+    h = {"Authorization": f"Bearer {tokens['pod']}"}
+    nucleo.anfitrion.autorizar("pixela", desde=reloj.ahora() - HORA_MS, hasta=reloj.ahora() + 7 * 24 * HORA_MS)
+    r = cliente.get(url, headers=h).json()
+    assert r["vigente"] is True and r["cortada"] is False
+    nucleo.anfitrion.suspender_turno("pixela", reloj.ahora() - HORA_MS // 2, reloj.ahora() + HORA_MS,
+                                     motivo="corte del manager")
+    r = cliente.get(url, headers=h).json()
+    assert r["cortada"] is True, "la suspensión del turno no llegó al endpoint: el relé no la lee"
+    assert r["vigente"] is False
 
 
 def test_autorizacion_api_sin_consulta_devuelve_none_no_false(tmp_path):

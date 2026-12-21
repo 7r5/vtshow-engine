@@ -20,8 +20,8 @@ RUN apt-get update \
 
 # Sin root: PulseAudio no arranca como root, y Chromium en kiosco tampoco tiene por qué.
 RUN useradd --create-home --uid 1000 vtshow \
- && mkdir -p /run/vtshow /medicion /tmp/.X11-unix \
- && chown vtshow:vtshow /run/vtshow /medicion \
+ && mkdir -p /run/vtshow /medicion /corte /tmp/.X11-unix \
+ && chown vtshow:vtshow /run/vtshow /medicion /corte \
  && chmod 1777 /tmp/.X11-unix
 
 WORKDIR /app

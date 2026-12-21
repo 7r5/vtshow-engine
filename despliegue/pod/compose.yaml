@@ -29,6 +29,12 @@ services:
       args:
         BASE: ${VTSHOW_PYTHON_BASE:-python:3.12-slim-bookworm}
     image: vtshow-pod:2.0.0a1
+    # unless-stopped: tras reiniciar la PC o Docker el pod vuelve solo. Un corte NO revive
+    # con esto porque el archivo `corte` vive en el volumen `corte` (abajo): al arrancar, el
+    # pod lo ve y se queda esperando sin transmitir hasta que el manager lo quite (#47) — no
+    # sale con 0, porque con unless-stopped salir era un ciclo de arrancar-y-salir. Antes esto
+    # era on-failure para que una salida 0 no reviviera, pero un apagado limpio tampoco
+    # volvía tras un reinicio de la PC.
     restart: unless-stopped
     depends_on:
       - mediamtx
@@ -47,6 +53,10 @@ services:
       # Corrige un desfase CONSTANTE de audio medido (+ atrasa el audio, − lo adelanta). Por defecto 0: se calibra
       # en la PC con una medición corta (docs/pod-pc.md, «Calibrar») y se pone en despliegue/pod/.env.
       VTSHOW_POD_AUDIO_RETARDO_MS: ${VTSHOW_POD_AUDIO_RETARDO_MS:-0}
+      # La carpeta del archivo `corte`: un volumen, no la carpeta de ejecución del contenedor.
+      # Así el corte sobrevive al contenedor detenido y `vtshow pod reanudar` se puede correr
+      # con el pod parado: docker compose run --rm --no-deps pod vtshow pod reanudar
+      VTSHOW_POD_CORTE_DIR: /corte
       # El espejo a YouTube (issue #100): apagado por defecto. Al encenderlo hacen falta también la salida a
       # Twitch (VTSHOW_POD_TWITCH=1 y su clave, ver docs/pod-pc.md) y el archivo de la clave de YouTube montado
       # como secreto, igual que el del token del Conductor: con un compose propio del despliegue que monte
@@ -57,3 +67,9 @@ services:
     volumes:
       # Los datos crudos de cada medición (muestras, capturas, informe). Sobreviven al contenedor.
       - ${VTSHOW_MEDICION_HOST:-./medicion}:/medicion
+      # El archivo `corte` del corte directo del pod (#47). Compartido con los contenedores
+      # de un solo uso de `docker compose run` (cortar/reanudar desde el host).
+      - corte:/corte
+
+volumes:
+  corte:

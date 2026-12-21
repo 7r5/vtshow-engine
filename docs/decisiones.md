@@ -758,6 +758,82 @@ primer stream.
 privada, el `espera_canto_ms` medido con esa red, y el pod completo conduciendo un show con el arte de
 verdad. Aquí todo corre contra un Núcleo de mentira por HTTP (`pruebas/test_pod_conductor.py`).
 
+## Cortar el stream: el corte se vigila y el pod tiene el suyo (issue #47) (2026-12-20)
+
+El camino del corte ya existía (`cortar_stream`, riesgo alto → confirmar → `cerrar_ahora` → despedida →
+sesión terminada); lo que faltaba era que el corte quedara **verificado, medido y con un respaldo local**:
+
+1. **El Núcleo vigila el corte como vigila el show.** Mientras la sesión está en «cierre», el Programador
+   sigue corriendo `salud.revisar`: un Conductor que muere a media despedida alarma por su latido igual que
+   en vivo (antes el cierre no se revisaba y la sesión esperaba en silencio al tope de 15 min). Y una
+   despedida que no termina en `CORTE_ALARMA_MS` (5 min) levanta su propia alarma crítica
+   (`corte-sin-terminar-<sesión>`, sin duplicarse entre ticks y resuelta cuando el cierre acaba): la
+   despedida sana tarda segundos, así que 5 min sin terminar es algo atascado, no un cierre lento.
+   El tope duro de `CIERRE_MAXIMO_MS` (15 min) sigue cerrando la sesión pase lo que pase.
+2. **El corte se mide, en la simulación y en el pod.** La simulación puede agendar el corte
+   (`Escenario.cortar_en_ms`: comando + confirmación, el camino del MCP) y el reporte anota dos tiempos:
+   de la confirmación a que **la voz se calla** — eso es la salida deteniéndose — y de la confirmación a la
+   sesión terminada, que incluye la pausa de la escena de despedida que pida la receta (la de pixela: 120 s).
+   Medido en la prueba de aceptación: la voz se calla a los **3.5 s** del corte y la sesión termina a los
+   124 s (los 120 s de la pausa + la despedida). En el pod, el estado (`pod.json`) anota `corte_en_epoch` y
+   `corte_ms`: cuánto tardó FFmpeg en detenerse desde que se pidió el corte directo.
+3. **El pod tiene su propio corte, sin Núcleo ni Conductor.** Si aparece el archivo `corte` en la carpeta
+   del corte, el supervisor detiene el pod entero en su siguiente vuelta (1 s) —a FFmpeg primero— y
+   sale con código 0 y fase «cortado». Lo deja `vtshow pod cortar`, que solo necesita las carpetas (un
+   botón de emergencia no depende de que el resto de la configuración valide). En el despliegue la
+   carpeta del corte es un volumen de Docker: el archivo se deja y se quita también desde el host con
+   `docker compose run` (ver el punto 5 y `docs/pod-pc.md`). Es el corte que queda cuando el Conductor
+   o el NAS no responden, porque no pasa por ninguno de los dos ni por la red.
+4. **Correcciones de la review de este PR (2026-12-20).** El corte del manager ahora detiene la salida:
+   salta las canciones de cierre, interrumpe lo que suena y suspende la autorización de autonomía del
+   turno (lo que el relé de #103 vigila para mandar a Twitch). El tope de 15 min y la alarma de corte
+   atorado cuentan desde el corte / desde que la despedida se toma, no desde el fin programado ni desde
+   encolar el cierre, y terminar la sesión (también por el tope) resuelve la alarma. Y el corte del pod
+   sobrevive a los reinicios: un `corte` presente al arrancar impide transmitir hasta que el manager lo
+   quite (`vtshow pod reanudar`), y el servicio del pod pasa a `restart: on-failure` para que una salida
+   0 no reviva sola.
+5. **Correcciones de la re-review de este PR (2026-12-20).** Suspender el turno ya no es revocar la
+   semana: `suspender_turno` parte cada autorización alrededor del turno cortado (el resto de la semana
+   sigue autorizada) y registra la suspensión en `suspensiones_turno` — esa es la señal explícita de
+   «cortada» que el relé debe consultar para cortar de inmediato, distinta de un fallo de red
+   (su exposición en `/autonomia` y la lectura del relé son de este PR: punto 7). El instante del corte se lee de la base (el
+   `creada_en` de la suspensión del turno), no de la memoria del Programador: un reinicio del
+   Núcleo a media despedida ya no reinicia el tope de 15 min. Y el archivo `corte` del pod se mueve a
+   un volumen de Docker (`VTSHOW_POD_CORTE_DIR=/corte`): `vtshow pod reanudar` se puede correr con el
+   contenedor detenido vía `docker compose run --rm --no-deps pod vtshow pod reanudar` (comparte el
+   volumen; `docker exec` no corre en un contenedor detenido), y el servicio del pod vuelve a
+   `restart: unless-stopped` — tras reiniciar la PC vuelve solo, y si hay corte pedido, arranca y
+   lo ve sin transmitir (que se quede esperando en vez de salir con 0 lo cierra el punto 7).
+6. **«Ninguna frase se corta» también tras una caída.** Nueva prueba: el Conductor se cae con una línea
+   simple sonando (no una canción) y el siguiente la deja terminar — la línea se dice una sola vez y
+   entera. Solo un corte pedido (interrumpir, silenciar, saltar) rompe una frase, como ya era la regla.
+7. **Segunda re-review de este PR (2026-12-20).** Cuatro cierres:
+   - **La suspensión dura hasta que la sesión termina, no hasta el fin programado.** Con un corte a un
+     minuto del fin, al pasar el fin el tramo de autorización de después volvía a cubrir el instante y
+     la suspensión dejaba de verse: el relé no cortaba nunca. `suspender_turno` ahora parte la
+     autorización y registra la suspensión hasta `max(fin, corte + CIERRE_MAXIMO_MS)`.
+   - **La señal del corte se expone en `/autonomia` (con #103 ya en main).** El endpoint de #103
+     solo devolvía `vigente`/`hasta` y nadie consultaba la suspensión: ahora la respuesta suma
+     `cortada: true` cuando hay una suspensión vigente, desde `Anfitrion.estado_autonomia`
+     (`vigente`/`hasta`/`cortada`), y `AutorizacionApi` del relé la trata como negativa
+     confirmada: corta en esa misma revisión, sin contar fallos. En la mezcla con #103,
+     `escribir_estado` del pod conservó AMBOS: los campos `corte_*` de este PR y el
+     `destino_efectivo` de #103.
+   - **`unless-stopped` ya no borra la medición del corte ni entra en ciclo.** El arranque con un
+     corte pedido ya no sale con 0 (Docker levantaba el mismo contenedor una y otra vez, y cada
+     arranque reescribía `pod.json` con `corte_ms` en None): se queda esperando sin transmitir, el
+     arranque relee el estado previo para conservar `corte_ms`/`corte_en_epoch`, y al quitarse el
+     corte arranca la salida en el mismo proceso.
+   - **La migración de suspensiones se renumeró a `0005`:** al mezclar con main, el `0004` del
+     anfitrión ya era `0004_reprogramar_modo` (#27); ambas conviven y el esquema queda en 2.0.4.
+8. **Tercera re-review de este PR (2026-12-20).** Un corte durante la espera al aire nunca cortaba
+   la salida: la rama de `cerrar_ahora` para «al_aire_en_espera» no llamaba a `suspender_turno`, y
+   `/autonomia` seguía dando `vigente: True, cortada: False` con el stream ya en la escena de
+   espera. Ahora esa rama también suspende el turno, y `suspender_turno` acepta `aire_desde`: la
+   suspensión y el hueco en la autorización empiezan en `min(aire_desde, inicio_programado)` —o en
+   el instante del corte si es anterior—, no en el inicio programado, para que el tramo de antes
+   no cubra la ventana al aire. Prueba nueva: corte en la escena de espera → `cortada: True` y
+   `vigente: False` desde el corte y hasta que la sesión termina.
 ## La salida a Twitch del pod: un relé local con la clave fuera de FFmpeg (issue #96) (2026-12-20)
 
 1. **FFmpeg transmite al relé, nunca a Twitch.** Su destino es `rtmp://127.0.0.1:<puerto>/app/PON-AQUI-LA-CLAVE`:
