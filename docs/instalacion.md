@@ -74,7 +74,7 @@ Todos los secretos de datos viven en `datos/secretos/`, con permisos 0600 (la ca
 | Token del Cerebro | `despliegue/.env`, como `VTSHOW_TOKEN_CEREBRO` | se copia del `token nuevo`, una sola vez |
 | Token de la ingesta | `despliegue/.env`, como `VTSHOW_TOKEN_INGESTA` | igual |
 | Token del túnel propio | `despliegue/.env`, como `CLOUDFLARE_TUNNEL_TOKEN` | solo si se usa el perfil `tunel` (paso 8) |
-| Token de la cocina | la variable `VTSHOW_TOKEN_COCINA` de la PC | `setx` en la PC; vive en el entorno de la PC, **nunca en el repo ni en un .yaml** (ojo: `setx` lo escribe en el registro de Windows y el comando queda en el historial de PowerShell; borra ese historial tras repartirlo) |
+| Token de la cocina | un archivo en la PC (`token_archivo` de `cocina-pc.yaml`), solo para tu usuario | se copia del `token nuevo` (paso 5) con los comandos de `cocina-pc.md`; **nunca en el repo ni dentro del .yaml**. La variable `VTSHOW_TOKEN_COCINA` solo queda como último recurso: cualquier programa del mismo usuario la ve (#130) |
 | Token del Conductor | un archivo suelto en la PC, montado en el pod como secreto | se copia del `token nuevo` (paso 12) |
 | Token de Muse | el gestor de secretos del manager | con él se registra el conector (paso 8) |
 
@@ -326,8 +326,9 @@ la PC (no la reemplaza). El detalle completo está en [`cocina-pc.md`](cocina-pc
 ```powershell
 git clone https://github.com/7r5/vtshow-engine ; cd vtshow-engine
 pip install -e ".[pc]"
-setx VTSHOW_TOKEN_COCINA "vts_…"            # el token del paso 5; abre una terminal nueva (queda en el entorno de la PC, nunca en el repo ni en un .yaml; `setx` lo escribe en el registro y el comando queda en el historial de PowerShell: bórralo después)
 copy despliegue\cocina-pc.ejemplo.yaml <carpeta de la cocina>\vtshow\cocina-pc.yaml   # y ajusta las rutas
+# El token del paso 5 va en un archivo (token_archivo en esa configuración), no en una variable de entorno: los comandos
+# para crearlo sin que quede en el historial y dejarlo solo para tu usuario están en cocina-pc.md.
 ```
 
 Dos piezas de la PC que `revisar` comprueba y conviene dejar listas antes: **Node 20 o mayor**

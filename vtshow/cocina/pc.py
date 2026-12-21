@@ -56,11 +56,13 @@ class Interruptor:
 
 
 class ConfigPC(BaseModel):
-    """Lo que cambia de una PC a otra. Un token nunca va aquí: va en la variable de entorno `token_env`."""
+    """Lo que cambia de una PC a otra. Un token nunca va aquí: va en el archivo `token_archivo` (o, como último
+    recurso, en la variable de entorno `token_env`; ver vtshow/cocina/token.py)."""
     model_config = ConfigDict(extra="forbid")
 
     api: str
-    token_env: str = "VTSHOW_TOKEN_COCINA"
+    token_archivo: Path | None = None              # archivo con el token (relativo a esta configuración, o absoluto)
+    token_env: str = "VTSHOW_TOKEN_COCINA"         # último recurso: lo ve cualquier programa del mismo usuario
     dueno: str = Field("pc-cocina", min_length=1, max_length=60)
     script: Path                                   # cocina_completa.py
     python: str = sys.executable
@@ -91,6 +93,9 @@ class ConfigPC(BaseModel):
     @classmethod
     def desde_yaml(cls, ruta: Path) -> "ConfigPC":
         datos = yaml.safe_load(Path(ruta).read_text(encoding="utf-8")) or {}
+        if datos.get("token_archivo"):                 # una ruta relativa se cuenta desde la carpeta de este archivo
+            datos["token_archivo"] = (Path(ruta).resolve().parent / str(datos["token_archivo"])
+                                      if not Path(str(datos["token_archivo"])).is_absolute() else datos["token_archivo"])
         return cls(**datos)
 
     def kid(self, trabajo_id: int) -> int:

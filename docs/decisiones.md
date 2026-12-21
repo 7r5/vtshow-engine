@@ -970,3 +970,13 @@ Decisiones:
 | Qué se poda | Primero los `fx` (se rehacen gratis), luego los `limpio` menos usados (`leer` renueva la fecha). **Nada guardado o usado en la última hora**: es lo que el Cerebro precalentó y el Conductor está por decir | El Núcleo no guarda la fila de audio; «lo usado hace una hora» protege las líneas precalentadas sin acoplar la caché con la fila. Si lo protegido solo ya pasa del tope, la caché queda más grande hasta que envejezca |
 | Ver el peso | `vtshow voz estado` dice audios, MB, tope y porcentaje (sin podar); `GET /v1/personajes/<slug>/voz/estado` trae `cache.tope_bytes`, `podas` y `audios_podados` | Saber si el NAS se va llenando sin entrar a contarlo a mano |
 | MP3 en vez de WAV | **Sin cambio, pendiente de decisión del manager** | Guardar el MP3 descargado ahorraría ~3× de disco, pero cada lectura tendría que decodificarlo con ffmpeg (hoy es leer un WAV) y el filtro (`fx`) sigue necesitando PCM; el tope de 2 GB ya evita el problema |
+
+## El token de la cocina, en un archivo (issue #130) (2026-12-21)
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| Dónde vive | `token_archivo` en `cocina-pc.yaml` (o `--token-archivo` en `cocina servir`, `probar` y `revisar`); la variable `token_env` queda como último recurso y `revisar`/`setup` lo avisan | El 17 dic el token apareció en cuatro registros de un instalador que copiaba el entorno de Windows y hubo que rotarlo; el Conductor, la ingesta y el pod ya leían el suyo de un archivo |
+| Prioridad | `--token-archivo` > `token_archivo` > variable. Con archivo configurado **solo** se mira el archivo: vacío, ausente, ilegible, en UTF-16 o con más de una línea es un error claro, no un regreso en silencio a la variable | Caer a la variable escondería una configuración rota y mantendría el token donde se quería sacar |
+| Lo que se acepta | Texto simple con o sin BOM (el `Set-Content` de Windows PowerShell 5 lo agrega); el `>` de PowerShell escribe UTF-16 y se rechaza diciendo cómo guardarlo | Los dos modos de equivocarse al crearlo a mano en Windows |
+| Permisos | `revisar` y `setup --cocina-config` revisan el archivo: en Windows con `icacls` (sin herencia y sin grupos amplios, en inglés y en español; imprime el `icacls … /inheritance:r /grant:r` que lo arregla), en POSIX modo 600. Si no se pueden leer los permisos, es un aviso, nunca un «bien» inventado | «Solo del usuario» es lo que protege al token de otros programas; `icacls` se corre sin ventana (regla de la PC) |
+| El valor | Nunca sale: ni en errores, ni en `repr`, ni en lo que imprimen `revisar` y `setup` | Es el mismo secreto que se rotó |

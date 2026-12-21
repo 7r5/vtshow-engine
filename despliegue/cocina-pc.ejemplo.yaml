@@ -1,10 +1,11 @@
 # vtshow · la cocina en la PC. Copia este archivo (p. ej. a <carpeta de la cocina>\vtshow\cocina-pc.yaml), cambia
 # <carpeta de la cocina> por la carpeta real de tu cocina, ajusta lo que cambie en tu PC y corre:
 #   vtshow cocina revisar --config <carpeta de la cocina>\vtshow\cocina-pc.yaml
-# El TOKEN no va aquí: se pone en la variable de entorno de abajo (token_env) y nunca se escribe en un archivo.
+# El TOKEN no va aquí: va en un archivo aparte (token_archivo), solo para tu usuario, y este solo dice dónde está.
 
 api: http://nas.tu-tailnet.ts.net:8770       # la API del Núcleo (por la tailnet; nunca se publica a internet)
-token_env: VTSHOW_TOKEN_COCINA               # variable con el token de `vtshow token nuevo --cliente cocina`
+token_archivo: <carpeta de la cocina>\vtshow\token-cocina.txt   # el token de `vtshow token nuevo --cliente cocina`, una línea, texto simple
+# token_env: VTSHOW_TOKEN_COCINA             # último recurso si no hay archivo: la ve cualquier programa del mismo usuario
 dueno: pc-cocina                             # nombre de esta PC en el Núcleo (una sola PC cocina a la vez)
 
 # La cocina que ya existe (se envuelve, no se cambia).
