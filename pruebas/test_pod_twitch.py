@@ -323,6 +323,17 @@ class IngestFalso:
         for c in self.conexiones:
             c.sendall(datos)
 
+    def cortar(self):
+        """El destino cierra de verdad: FIN al instante. `close()` desde otro hilo NO sirve: el hilo que atiende
+        la conexión está bloqueado en `recv` (timeout de 10 s) y mientras siga ahí el sistema no suelta el
+        socket, así que el cierre llegaba solo con el siguiente dato o a los 10 s, justo el tiempo que las
+        pruebas esperan. `shutdown` manda el FIN ya y despierta ese `recv`."""
+        for c in list(self.conexiones):
+            try:
+                c.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
     def detener(self):
         self._parar.set()
         try:
