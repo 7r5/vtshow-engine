@@ -195,6 +195,56 @@ def test_el_corte_suspende_solo_el_turno_y_no_la_semana(nucleo, p, reloj):
     assert not nucleo.anfitrion.autorizacion_vigente("pixela", reloj.ahora() + 26 * HORA, reloj.ahora() + 27 * HORA)
 
 
+def test_un_corte_cerca_del_fin_sigue_suspendido_tras_el_fin_programado(nucleo, p, reloj):
+    """Re-review del #112: corte a 1 min del fin. Al pasar el fin programado la sesión
+    sigue en «cierre» (hasta el tope de 15 min desde el corte), pero la suspensión y el
+    hueco en la autorización acababan en `fin`: el tramo de después volvía a cubrir el
+    instante, `suspension_actual` ya no veía nada y el relé no cortaba nunca. Ahora
+    ambos duran hasta `max(fin, corte + CIERRE_MAXIMO_MS)`."""
+    from vtshow.nucleo.anfitrion import CORTE_CIERRE_MAXIMO_MS
+    from vtshow.nucleo.programador import CIERRE_MAXIMO_MS
+    assert CORTE_CIERRE_MAXIMO_MS == CIERRE_MAXIMO_MS, \
+        "la suspensión tiene que durar lo que el cierre puede durar tras un corte"
+    nucleo.anfitrion.autorizar("pixela", desde=reloj.ahora() - HORA, hasta=reloj.ahora() + 7 * 24 * HORA)
+    en_vivo(p, reloj)   # turno: ahora .. ahora + 2 h
+    reloj.avanzar(2 * HORA - MINUTO)   # 1 min antes del fin programado
+    r = nucleo.comandos["pixela"].recibir(clave="corte", comando="cortar_stream")
+    nucleo.comandos["pixela"].confirmar(r["id"])
+    assert p.fila.sesion_activa()["estado"] == "cierre"
+    reloj.avanzar(2 * MINUTO)   # ya pasó el fin programado; la sesión sigue en cierre
+    s = p.fila.sesion_activa()
+    assert s is not None and s["estado"] == "cierre"
+    assert nucleo.anfitrion.suspension_actual("pixela") is not None, \
+        "la suspensión se perdió al pasar el fin programado: el relé no cortaría nunca"
+    assert not nucleo.anfitrion.autorizacion_vigente("pixela", reloj.ahora(), reloj.ahora()), \
+        "el hueco de la autorización se cerró al pasar el fin: volvió a cubrir el instante"
+    estado = nucleo.anfitrion.estado_autonomia("pixela")
+    assert estado["cortada"] is True and estado["vigente"] is False
+    # La suspensión de ESTE turno se sigue encontrando por el turno (es la fuente de los topes).
+    assert nucleo.anfitrion.suspension_de_turno(
+        "pixela", s["inicio_programado"], s["fin_programado"]) is not None
+    # Y no dura para siempre: pasado el tope desde el corte, ya no hay suspensión vigente.
+    reloj.avanzar(CIERRE_MAXIMO_MS)
+    assert nucleo.anfitrion.suspension_actual("pixela") is None
+
+
+def test_estado_autonomia_distingue_cortada_de_sin_autorizacion(nucleo, p, reloj):
+    """Re-review del #112 (la señal para /autonomia de #103): el estado que el relé
+    consulta expone `cortada` —la suspensión vigente— aparte de `vigente`: «sin
+    autorización» no es lo mismo que «cortada», y con autorización sin corte tampoco."""
+    sin = nucleo.anfitrion.estado_autonomia("pixela")
+    assert sin == {"vigente": False, "hasta": None, "cortada": False}
+    hasta = reloj.ahora() + 7 * 24 * HORA
+    nucleo.anfitrion.autorizar("pixela", desde=reloj.ahora() - HORA, hasta=hasta)
+    con = nucleo.anfitrion.estado_autonomia("pixela")
+    assert con["vigente"] is True and con["hasta"] == hasta and con["cortada"] is False
+    en_vivo(p, reloj)
+    r = nucleo.comandos["pixela"].recibir(clave="corte", comando="cortar_stream")
+    nucleo.comandos["pixela"].confirmar(r["id"])
+    cortada = nucleo.anfitrion.estado_autonomia("pixela")
+    assert cortada["cortada"] is True and cortada["vigente"] is False
+
+
 def test_el_tope_del_corte_se_lee_de_la_base_tras_un_reinicio(nucleo, p, reloj):
     """Re-review del #112: el instante del corte vivía solo en memoria (`_cortes`): si el
     Núcleo se reiniciaba a media despedida, el tope de 15 min volvía a contar desde el fin
