@@ -861,3 +861,77 @@ def test_se_nota_que_el_informe_diga_que_el_escalon_es_de_paginas_enormes_cuando
         return r
     detecta_en_carpetas(lambda mp: mp.setattr(informe, "_thp", siempre),
                         inf.verificar_un_escalon_que_no_es_de_paginas_enormes_se_dice_tambien, tmp_path)
+
+
+# ── la salida a Twitch (issue #96): el relé y su clave ──────────────
+
+import test_pod_twitch as tw
+from vtshow.pod import twitch as twitch_mod
+
+
+def _sin_reescritura_a_nivel_de_mensaje(mp):
+    """La crítica de la review del #103: si los comandos AMF no se reescriben a nivel de mensaje
+    (con los largos recalculados), el ingest parsea RTMP y la clave no llega como debe: o llega el
+    marcador, o el mensaje sale mal formado. Aquí la reescritura se apaga del todo."""
+    mp.setattr(twitch_mod, "reescribir_amf0", lambda payload, buscar, reemplazar: (payload, 0, ""))
+
+
+def test_se_nota_si_no_se_reescribe_a_nivel_de_mensaje():
+    detecta(_sin_reescritura_a_nivel_de_mensaje, tw.verificar_handshake)
+
+
+def _timeout_heredado(mp):
+    """La otra falla de #89: el socket remoto se queda con el timeout de la conexión (15 s)."""
+    abrir = twitch_mod.ReleTwitch._abrir_remoto
+    def abrir_roto(self):
+        s = abrir(self)
+        s.settimeout(15)
+        return s
+    mp.setattr(twitch_mod.ReleTwitch, "_abrir_remoto", abrir_roto)
+
+
+def test_se_nota_el_timeout_heredado_del_rele():
+    detecta(_timeout_heredado, tw.verificar_sin_timeout_heredado)
+
+
+def _sin_revisar_autorizacion(mp):
+    """El relé deja salir sin preguntar al Núcleo: cualquier conexión de FFmpeg llega al ingest."""
+    original = twitch_mod.ReleTwitch.__init__
+    def init_roto(self, *args, **kwargs):
+        kwargs["autorizacion"] = lambda: True
+        original(self, *args, **kwargs)
+    mp.setattr(twitch_mod.ReleTwitch, "__init__", init_roto)
+
+
+def test_se_nota_si_el_rele_no_revisa_la_autorizacion():
+    detecta(_sin_revisar_autorizacion, tw.verificar_sin_autorizacion_no_sale)
+
+
+def test_se_nota_que_el_reescritor_no_suelte_lo_retenido():
+    """La casilla del #96 tras la re-review de las 16:30 del #103: las mutaciones viejas rompían
+    el filtro de bytes que el relé ya no usa, así que no cuidaban nada. Esta rompe el `soltar`
+    del reescritor real: si pierde lo retenido, el handshake que llegó a trozos nunca sale."""
+    detecta(lambda mp: mp.setattr(twitch_mod.ReescritorRtmp, "soltar", lambda self: b""),
+            tw.verificar_soltar_del_reescritor)
+
+
+def test_se_nota_que_el_estado_se_aplique_antes_del_chunk_entero():
+    """Y esta aplica el delta de un fmt 1/2 al PARSEAR la cabecera, antes de saber si el chunk
+    llegó entero — el bug de timestamps de la re-review anterior —: partido en dos trozos, el
+    delta se suma dos veces y la verificación de marcas lo nota."""
+    original = twitch_mod.ReescritorRtmp._un_chunk
+
+    def prematuro(self):
+        buf = self._buf
+        if getattr(self, "_fase", 0) == 2 and buf:
+            b0 = buf[0]
+            fmt, csid = b0 >> 6, b0 & 0x3F
+            if fmt in (1, 2) and csid >= 2:
+                mh = {1: 7, 2: 3}[fmt]
+                if len(buf) >= 4 and len(buf) < 1 + mh + 4:   # ya se leen los 3 bytes del delta, sin chunk entero
+                    estado = self._estados.get(csid)
+                    if estado is not None and estado.iniciado:
+                        estado.marca += int.from_bytes(buf[1:4], "big")
+        return original(self)
+    detecta(lambda mp: mp.setattr(twitch_mod.ReescritorRtmp, "_un_chunk", prematuro),
+            tw.verificar_estado_hasta_chunk_entero)

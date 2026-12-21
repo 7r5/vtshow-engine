@@ -18,8 +18,14 @@ import yaml
 # `voz_precalentar` es solo la ruta de precalentar (sin pedir audio ni ver el estado de la voz), con tope duro: es lo
 # que el Cerebro necesita para dejar listo el audio de sus líneas. Un token del Cerebro anterior a este alcance guarda
 # sus alcances tal cual se crearon: no lo gana solo, hay que crear uno nuevo (`vtshow token nuevo --cliente cerebro`).
+# `autonomia` es de SOLO lectura y solo sirve para una cosa: preguntar si hay una autorización de
+# autonomía vigente (la ruta que consulta el relé de Twitch del pod). Lo trae el Conductor —cuyo
+# token es el que el pod usa por defecto para esa consulta— y el cliente `pod`, pensado para darle
+# al relé un token propio que no puede hacer NADA más: ni con `autonomia` ni con el token del
+# Conductor el pod puede autorizarse a sí mismo (eso sigue siendo `comandos`, del manager).
 ALCANCES_POR_CLIENTE: dict[str, set[str]] = {
-    "conductor": {"fila", "voz"},
+    "conductor": {"fila", "voz", "autonomia"},
+    "pod": {"autonomia"},
     "ingesta": {"eventos", "chat"},
     "cerebro": {"cerebro", "voz_precalentar"},
     "cocina": {"cocina"},
