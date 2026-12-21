@@ -126,6 +126,8 @@ def test_regalo_en_vivo_es_una_sola_alerta(p, reloj, tmp_path):
             "membershipGiftingDetails": {"giftMembershipsCount": 5,
                                          "giftMembershipsLevelName": "Fans"}})])
     assert ad.paso_entrada() == 1
-    alertas = p.db.todos("SELECT texto FROM tareas WHERE tipo = 'alerta'")
+    alertas = p.db.todos("SELECT id FROM tareas WHERE tipo = 'alerta'")
     assert len(alertas) == 1                               # no una por membresía regalada
-    assert "5" in alertas[0]["texto"]                      # la frase de regalo lleva el total
+    pasos = p.db.todos("SELECT parametros FROM pasos WHERE tarea_id = ?", (alertas[0]["id"],))
+    todo = " ".join(str(f["parametros"] or "") for f in pasos)
+    assert "Ana" in todo and "5" in todo, todo             # la alerta de regalo lleva nombre y total
