@@ -285,8 +285,7 @@ def verificar_el_fin_de_la_fuente_no_levanta_la_alarma():
 def verificar_la_caida_de_youtube_a_media_transmision_levanta_la_alarma():
     alarmas, ingest, rele, cliente = _rele_con_fuente_conectada()
     try:
-        for conexion in list(ingest.conexiones):          # YouTube cierra la conexión con el stream al aire
-            conexion.close()
+        ingest.cortar()                                   # YouTube cierra la conexión con el stream al aire
         assert esperar(lambda: len(alarmas.levantadas) == 1)
         assert alarmas.levantadas[0][0] == "salida_youtube"
         cliente.close()
