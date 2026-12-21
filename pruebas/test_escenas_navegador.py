@@ -406,6 +406,30 @@ def test_el_show_de_pixela_pasa_por_todas_sus_escenas(pixela):
     assert errores_de_los_marcos(pagina) == []
 
 
+def _pasar_por_las_escenas_con_la_transicion_rechazada(pixela, nombre_del_error):
+    pagina = pixela.abrir()
+    pagina.evaluate("""(nombre) => { HTMLVideoElement.prototype.play = function () {
+        return Promise.reject(new DOMException(nombre === "AbortError" ? "The play() request was interrupted because the media was removed from the document." : "play() failed", nombre)); }; }""",
+                    nombre_del_error)
+    for escena in [e.nombre for e in pixela.montaje.escenario.escenas]:
+        pixela.ir(escena)
+    return pagina
+
+
+def test_una_transicion_quitada_de_la_pagina_a_media_reproduccion_no_es_un_error(pixela):
+    """Con la máquina cargada el cambio de escena quita el video de la transición antes de que arranque: su play() se
+    rechaza con AbortError («the media was removed from the document») y no es un fallo del show."""
+    _pasar_por_las_escenas_con_la_transicion_rechazada(pixela, "AbortError")
+    assert pixela.foto()["pagina"]["errores"] == [] and pixela.errores == [], pixela.errores
+
+
+def test_una_transicion_que_el_navegador_no_deja_sonar_si_se_reporta_y_la_escena_cambia(pixela):
+    """El filtro de arriba es solo para las interrupciones: cualquier otro rechazo de play() se reporta y el show sigue."""
+    _pasar_por_las_escenas_con_la_transicion_rechazada(pixela, "NotAllowedError")
+    errores = pixela.foto()["pagina"]["errores"]
+    assert any(e.startswith("transición: ") for e in errores), errores
+
+
 def test_las_paginas_de_pixela_muestran_el_chat_y_los_eventos(pixela):
     pagina = pixela.abrir()
     pixela.ir("EN VIVO")
