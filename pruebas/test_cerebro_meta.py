@@ -211,6 +211,76 @@ def test_el_razonamiento_se_cobra_como_salida_ni_de_menos_ni_doble():
     assert aparte.entrada == 1000 and aparte.extra["conteos_de_uso"]["reasoning_tokens"] == 200
 
 
+# ── la forma real de la respuesta de Meta (issue #37) ──────────
+# La forma y los conteos salen de la llamada real del 2026-12-17 pegada en el issue #37 (campos y números,
+# nunca el texto de la respuesta ni identificadores): el cuerpo completo de Chat Completions, con
+# `prompt_tokens_details.cached_tokens` y `completion_tokens_details.reasoning_tokens`, tal como lo devolvió
+# la API. Lo que no se pudo repetir en vivo (la cuenta quedó sin facturación, 402) se prueba con esta forma.
+
+USO_REAL_37 = {"prompt_tokens": 8344, "completion_tokens": 248, "total_tokens": 8592,
+               "prompt_tokens_details": {"cached_tokens": 0},
+               "completion_tokens_details": {"reasoning_tokens": 180}}
+
+
+def _cliente_con_cuerpo(cuerpo: dict) -> ClienteMeta:
+    def manejar(_peticion: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=cuerpo)
+    http = httpx.Client(transport=httpx.MockTransport(manejar), base_url=BASE_META)
+    return ClienteMeta(Llave(LLAVE_DE_PRUEBA), http=http)
+
+
+def _cuerpo_real(*, mensaje: dict, fin: str | None, uso: dict) -> dict:
+    return {"id": "chatcmpl-forma-real", "object": "chat.completion", "created": 0, "model": EMBER,
+            "choices": [{"index": 0, "message": mensaje, "finish_reason": fin}], "usage": uso}
+
+
+def _intentar_con(cliente: ClienteMeta):
+    peticion = cliente.armar(modelo=EMBER, fijo="fijo", variable="variable", nombre_esquema="redaccion",
+                             esquema=esquema_redaccion(), max_salida=1200, razonamiento="low",
+                             temperatura=None, clave_cache="vtshow-pixela")
+    return cliente.intentar(peticion)
+
+
+def test_la_forma_real_de_la_respuesta_se_entiende_y_no_cuenta_doble():
+    """La respuesta real del 2026-12-17, con su forma completa: el razonamiento (180) ya viene dentro de
+    `completion_tokens` (248) y el total cuadra (8344 + 248 = 8592): la salida se queda en 248, no en 428."""
+    cuerpo = _cuerpo_real(mensaje={"role": "assistant", "content": '{"accion": "hablar"}', "refusal": None},
+                          fin="stop", uso=dict(USO_REAL_37))
+    r = _intentar_con(_cliente_con_cuerpo(cuerpo))
+    assert r.ok and r.resultado == "ok" and r.datos == {"accion": "hablar"}
+    assert r.entrada == 8344 and r.salida == 248 and r.cacheados == 0
+    assert r.extra["conteos_de_uso"] == {"prompt_tokens": 8344, "completion_tokens": 248, "total_tokens": 8592,
+                                         "cached_tokens": 0, "reasoning_tokens": 180}
+    for campo in ("prompt_tokens_details.cached_tokens", "completion_tokens_details.reasoning_tokens",
+                  "prompt_tokens", "completion_tokens", "total_tokens"):
+        assert campo in r.extra["campos_de_uso"]
+
+
+def test_la_forma_real_con_corte_por_largo_es_incompleto_y_cuenta_lo_gastado():
+    """Con `finish_reason: length` la forma real trae el tope consumido (razonamiento incluido): se anota
+    como incompleto y la salida contada es la de `completion_tokens`, sin sumar el razonamiento otra vez."""
+    uso = {"prompt_tokens": 8344, "completion_tokens": 1200, "total_tokens": 9544,
+           "prompt_tokens_details": {"cached_tokens": 0},
+           "completion_tokens_details": {"reasoning_tokens": 1180}}
+    cuerpo = _cuerpo_real(mensaje={"role": "assistant", "content": "", "refusal": None}, fin="length", uso=uso)
+    r = _intentar_con(_cliente_con_cuerpo(cuerpo))
+    assert r.resultado == "incompleto" and r.detalle == "incompleto:length" and not r.ok
+    assert r.entrada == 8344 and r.salida == 1200
+
+
+def test_la_forma_real_de_un_rechazo_se_anota_como_rechazo():
+    """El rechazo suave viaja en `message.refusal` (con `finish_reason: stop`), y el de filtro en
+    `finish_reason: content_filter`: las dos formas reales se anotan como rechazo del modelo."""
+    suave = _cuerpo_real(mensaje={"role": "assistant", "content": None, "refusal": "No puedo ayudar con eso."},
+                         fin="stop", uso=dict(USO_REAL_37))
+    r = _intentar_con(_cliente_con_cuerpo(suave))
+    assert r.resultado == "rechazo_del_modelo" and r.detalle == "refusal" and not r.ok
+    filtro = _cuerpo_real(mensaje={"role": "assistant", "content": None, "refusal": None},
+                          fin="content_filter", uso=dict(USO_REAL_37))
+    r = _intentar_con(_cliente_con_cuerpo(filtro))
+    assert r.resultado == "rechazo_del_modelo" and r.detalle == "content_filter" and not r.ok
+
+
 def test_probar_imprime_los_conteos_y_dice_donde_viene_el_razonamiento(nucleo, datos, personajes_dir, reloj):
     for aparte, frase in ((False, "ya viene dentro de completion_tokens"), (True, "viene aparte de completion_tokens")):
         srv = MetaFalso(razonamiento_tokens=150, razonamiento_aparte=aparte)
