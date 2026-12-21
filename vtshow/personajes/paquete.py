@@ -12,6 +12,7 @@
       chat.yaml         (opcional) lo que escribe en el chat: links de sus redes y candados
       canto.yaml        (opcional) cómo canta: expresiones por género, balanceo, voz guía
       cerebro.yaml      (opcional) el LLM: modelo, precios, presupuesto, memoria de streams
+      comunidad.yaml    (opcional) la fórmula del ranking de fans: pesos y niveles
       recetas/*.md      secciones del show
 
 Nunca entran al paquete: secretos, datos vivos ni binarios (solo su SHA-256).
@@ -482,6 +483,83 @@ class CerebroYaml(BaseModel):
         return self.precios[self.modelo]
 
 
+class NivelRanking(BaseModel):
+    nombre: str
+    minimo: int | None = None      # puntaje mínimo del nivel; None = el fondo: lo que no llega al anterior
+
+    @field_validator("nombre")
+    @classmethod
+    def _nombre(cls, v: str) -> str:
+        v = v.strip().upper()
+        if v not in ("S", "A", "B", "C", "D"):
+            raise ValueError(f"nivel «{v}» desconocido; la tabla ranking solo admite S, A, B, C, D")
+        return v
+
+
+class RankingYaml(BaseModel):
+    """La fórmula del ranking de fans, portada del sistema actual (fans-db/ranking.py,
+    orden del manager del 2026-11-18): cuánto vale cada participación y en qué nivel
+    cae cada puntaje. Es del personaje, no del motor: otra VTuber puede premiar otra
+    cosa sin tocar código; el motor solo ejecuta estos números.
+
+    En el sistema actual un «comentario» es cada interacción del fan; una «respuesta
+    en hilo» es su respuesta dentro de un hilo de la VTuber. Aquí las interacciones
+    ya son filas propias: cuentan como comentario todas menos las de tipo
+    «respuesta_hilo», que cuentan con su propio peso. Un «post distinto» es una URL
+    distinta en la misma red (el post_id del sistema actual) y un «día activo», un
+    día con interacciones en la zona horaria del personaje."""
+    por_comentario: int = Field(10, ge=0)
+    por_respuesta_hilo: int = Field(20, ge=0)
+    por_post_distinto_extra: int = Field(6, ge=0)
+    por_dia_activo_extra: int = Field(10, ge=0)
+    por_positivo: int = Field(3, ge=0)
+    por_negativo: int = Field(-4, le=0)
+    # Clasificaciones que restan. En este motor la clasificación solo admite
+    # positivo/neutral/negativo/vulgar; «duda» y «reclamo» vienen del sistema
+    # actual y quedan por si el esquema los suma.
+    negativos: list[str] = ["vulgar", "negativo", "duda", "reclamo"]
+    niveles: list[NivelRanking] = [
+        NivelRanking(nombre="S", minimo=100),
+        NivelRanking(nombre="A", minimo=60),
+        NivelRanking(nombre="B", minimo=40),
+        NivelRanking(nombre="C", minimo=20),
+        NivelRanking(nombre="D", minimo=None),
+    ]
+
+    @model_validator(mode="after")
+    def _niveles_coherentes(self):
+        nombres = [n.nombre for n in self.niveles]
+        if sorted(nombres) != ["A", "B", "C", "D", "S"] or len(set(nombres)) != 5:
+            raise ValueError("ranking: los niveles son S, A, B, C y D, una vez cada uno, de mayor a menor")
+        minimos = [n.minimo for n in self.niveles]
+        if minimos[-1] is not None or any(m is None for m in minimos[:-1]):
+            raise ValueError("ranking: solo el último nivel va sin mínimo (es el fondo)")
+        if any(a <= b for a, b in zip(minimos[:-1], minimos[1:-1])):
+            raise ValueError("ranking: los mínimos de los niveles van bajando en orden")
+        return self
+
+    def calcular(self, *, comentarios: int, respuestas_hilo: int, posts_distintos: int,
+                 dias_activos: int, positivos: int, negativos: int) -> int:
+        return (self.por_comentario * comentarios
+                + self.por_respuesta_hilo * respuestas_hilo
+                + self.por_post_distinto_extra * max(0, posts_distintos - 1)
+                + self.por_dia_activo_extra * max(0, dias_activos - 1)
+                + self.por_positivo * positivos
+                + self.por_negativo * negativos)
+
+    def nivel_para(self, puntos: int) -> str:
+        for nivel in self.niveles:
+            if nivel.minimo is None or puntos >= nivel.minimo:
+                return nivel.nombre
+        return self.niveles[-1].nombre
+
+
+class ComunidadYaml(BaseModel):
+    """Lo de la comunidad que es del personaje: hoy, la fórmula del ranking de fans.
+    La migración 0001 ya lo anunció: «la fórmula vive en personajes/<slug>/comunidad.yaml»."""
+    ranking: RankingYaml = RankingYaml()
+
+
 class EscenasYaml(BaseModel):
     escenas: dict[str, str]
 
@@ -589,6 +667,7 @@ class Paquete:
     chat: ChatYaml = field(default_factory=ChatYaml)
     canto: CantoYaml = field(default_factory=CantoYaml)
     cerebro: CerebroYaml = field(default_factory=CerebroYaml)
+    comunidad: ComunidadYaml = field(default_factory=ComunidadYaml)
 
     @property
     def slug(self) -> str:
@@ -657,6 +736,7 @@ def _cargar_sin_validar(ruta: Path) -> Paquete:
         chat=ChatYaml(**_yaml(ruta / "chat.yaml")) if (ruta / "chat.yaml").is_file() else ChatYaml(),
         canto=CantoYaml(**_yaml(ruta / "canto.yaml")) if (ruta / "canto.yaml").is_file() else CantoYaml(),
         cerebro=CerebroYaml(**_yaml(ruta / "cerebro.yaml")) if (ruta / "cerebro.yaml").is_file() else CerebroYaml(),
+        comunidad=ComunidadYaml(**_yaml(ruta / "comunidad.yaml")) if (ruta / "comunidad.yaml").is_file() else ComunidadYaml(),
     )
 
 
@@ -693,6 +773,8 @@ def validar(ruta: Path) -> list[str]:
         modelos["canto.yaml"] = CantoYaml
     if (ruta / "cerebro.yaml").is_file():
         modelos["cerebro.yaml"] = CerebroYaml
+    if (ruta / "comunidad.yaml").is_file():
+        modelos["comunidad.yaml"] = ComunidadYaml
     for nombre, modelo in modelos.items():
         try:
             modelo(**_yaml(ruta / nombre))
