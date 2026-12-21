@@ -4,7 +4,8 @@ Lo que se prueba es lo que es nuestro: la petición de Chat Completions de Meta 
 darían un 400), cómo se entiende su respuesta y sus errores, que el cambio de perfil (gpt ↔ ember) cambie de verdad
 a quién se le llama sin cambiar los topes ni dejar de contar el gasto, que cada key vaya solo a su proveedor, y que
 al aire nunca salga el nombre de lo que mueve a la VTuber. Que Meta hoy conteste exactamente así solo lo confirma
-`vtshow cerebro probar --perfil ember` con su key real.
+`vtshow cerebro probar --perfil ember` con su key real (el 2026-12-21 la cuenta devolvió 402
+`billing_not_configured` y las dos llamadas que faltan del #37 quedaron bloqueadas por facturación).
 """
 import io
 import json
