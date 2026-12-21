@@ -31,7 +31,8 @@ REFRESCO = "token-de-refresco-viejo"
 
 def credenciales(tmp_path, **cambios):
     datos = {"client_id": CLIENT_ID, "client_secret": SECRETO, "access_token": ACCESO,
-             "refresh_token": REFRESCO, "broadcaster_id": "111", "bot_id": "222"}
+             "refresh_token": REFRESCO, "broadcaster_id": "111", "bot_id": "222",
+             "canal_access_token": "token-del-canal", "canal_refresh_token": "refresco-del-canal"}
     datos.update(cambios)
     ruta = tmp_path / "secretos" / "twitch.yaml"
     ruta.parent.mkdir(parents=True, exist_ok=True)
@@ -161,7 +162,7 @@ def verificar_entrada_sin_duplicados(p, tmp_path):
         [bienvenida("sesion-2"), mensaje_chat("m-1", "hola"), mensaje_chat("m-2", "¿qué cantas?")])
     ad, falso = adaptador(p, tmp_path, transporte=transporte)
     ad.bucle_entrada(max_mensajes=6)
-    assert len(falso.suscripciones) == 1                      # en la sesión migrada NO se vuelve a suscribir
+    assert len(falso.suscripciones) == 9                      # en la sesión migrada NO se vuelve a suscribir
     assert transporte.urls[1] == "wss://mentira/reconectar"
     textos = [f["texto"] for f in p.db.todos("SELECT texto FROM interacciones ORDER BY id")]
     assert textos == ["hola", "¿qué cantas?"]
@@ -178,7 +179,7 @@ def test_tras_el_silencio_de_keepalive_se_vuelve_a_suscribir(p, tmp_path):
     transporte = TransporteFalso([bienvenida()], [bienvenida("sesion-2")])
     ad, falso = adaptador(p, tmp_path, transporte=transporte)
     ad.bucle_entrada(max_mensajes=2)
-    assert len(falso.suscripciones) == 2
+    assert len(falso.suscripciones) == 18               # 9 por sesión: la nueva vuelve a suscribir todo
     assert transporte.urls[1] == transporte.urls[0]     # la URL base, no una de reconexión
 
 
@@ -208,7 +209,7 @@ def test_si_el_socket_se_cierra_se_reconecta_en_fresco_y_se_resuscribe(p, tmp_pa
 
     ad, falso = adaptador(p, tmp_path, transporte=TransporteQueSeCierra())
     ad.bucle_entrada(max_mensajes=2)
-    assert len(falso.suscripciones) == 2
+    assert len(falso.suscripciones) == 18               # 9 por sesión nueva
 
 
 def test_la_entrega_al_nucleo_se_reintenta_sin_soltar_el_socket(tmp_path):
@@ -243,10 +244,11 @@ def test_la_sesion_se_suscribe_al_chat_del_canal(tmp_path):
     vistos = RegistroVistos()
     sesion = SesionEventSub(falso.helix(cred, ruta), lambda ev: None, vistos)
     assert sesion.procesar(bienvenida()) == "welcome"
-    (sub,) = falso.suscripciones
+    sub = falso.suscripciones[0]
     assert sub["type"] == "channel.chat.message"
     assert sub["condition"] == {"broadcaster_user_id": "111", "user_id": "222"}
     assert sub["transport"] == {"method": "websocket", "session_id": "sesion-1"}
+    assert len(falso.suscripciones) == 9                # chat + los eventos del #33
 
 
 # ── salida: a lo más una vez y con ritmo ──────────────────────────

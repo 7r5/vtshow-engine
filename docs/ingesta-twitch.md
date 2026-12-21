@@ -14,6 +14,16 @@ contesta.
   la suscripción `channel.chat.message` por Helix y cada mensaje se manda a
   `POST /v1/personajes/<slug>/eventos` como tipo `chat`, con el `message_id`
   de Twitch como id estable.
+- **Lee también los eventos de comunidad y dinero** (#33): en la misma
+  sesión pide follows, subs (nuevas, de regalo y con mensaje), bits, raids,
+  canjes de puntos y mensajes retenidos por AutoMod, y cada notificación se
+  convierte al tipo del Núcleo (`follow`, `sub`, `bits`, `raid`, `canje`,
+  `automod_retenido`). La tabla de tipos, versiones y scopes verificada
+  contra la documentación oficial (2026-12-20) vive en
+  `docs/decisiones.md`. El id de deduplicación es el id propio del evento
+  cuando lo trae (canje, retenido) o el `message_id` de la metadata de
+  EventSub: una reentrega no genera dos agradecimientos. El retenido por
+  AutoMod queda registrado restringido en el Núcleo y nunca sale al aire.
 - **Publica** lo que el personaje quiere escribir: toma mensajes con
   `POST …/chat/tomar` (long-poll), los manda por Helix
   (`POST /helix/chat/messages`) y avisa `…/chat/{id}/enviado` o `…/fallido`.
@@ -47,6 +57,13 @@ contesta.
 - **Los susurros no son chat.** Este adaptador no se suscribe a
   `user.whisper.message` y descarta cualquier notificación de ese tipo: un
   DM jamás llega al aire.
+- **Una suscripción fallida no tumba la sesión.** Cada tipo se suscribe por
+  separado; un 403, un scope faltante o un 409 se registra como fallo de ese
+  tipo y los demás (chat incluido) quedan suscritos.
+- **Un regalo se agradece una vez.** `channel.subscribe` con `is_gift=true`
+  (uno por receptor) se descarta; el agradecimiento es el evento de regalo,
+  con su `cantidad`. Y un cheer o regalo anónimo llega con la identidad fija
+  «Anónimo», no con campos vacíos que revienten el Núcleo.
 - **Vigilancia: latido por actividad, audiencia y jitter (#35).** El
   servicio chequea cada 10 s y late al Núcleo (`POST /latido`, componente
   `ingesta`) solo si el adaptador tuvo actividad real hace menos de 20 s:
@@ -80,10 +97,19 @@ Dos secretos distintos, ninguno va al chat, a un issue ni al repo:
 2. **Las credenciales de Twitch**, en `datos/secretos/twitch.yaml` (modo
    0600). La aplicación y la cuenta del bot las crea el manager en
    [dev.twitch.tv](https://dev.twitch.tv/console/apps): una aplicación con su
-   `client_id` y `client_secret`, y un OAuth de la cuenta del bot con los
-   scopes `user:read:chat`, `user:write:chat` y `channel:bot` (o
-   `moderator:manage` según el canal), del que salen `access_token` y
-   `refresh_token`.
+   `client_id` y `client_secret`, y **dos OAuth** (corrección de la review
+   del #106: un solo token no alcanza):
+
+   - El del **bot**, con `user:read:chat`, `user:write:chat` y `channel:bot`
+     (o `moderator:manage` según el canal), más `moderator:read:followers` y
+     `moderator:manage:automod`: manda el chat y, como el bot es moderador
+     del canal, es el `moderator_user_id` de follows y AutoMod.
+   - El del **canal**, con `channel:read:subscriptions`, `bits:read` y
+     `channel:read:redemptions`: Twitch exige el token del canal para
+     suscribir subs, regalos, resubs, bits y canjes. **Sin este par el
+     servicio arranca igual**: esos tipos fallan por separado, quedan
+     registrados en el log y el resto de la sesión (chat incluido) sigue
+     viva. Proveerlo es tarea del manager; el código no inventa tokens.
 
    ```yaml
    client_id: <id de la aplicación>
@@ -92,6 +118,8 @@ Dos secretos distintos, ninguno va al chat, a un issue ni al repo:
    refresh_token: <token de refresco del bot>
    broadcaster_id: <id numérico del canal>
    bot_id: <id numérico de la cuenta del bot>
+   canal_access_token: <token OAuth del canal>
+   canal_refresh_token: <token de refresco del canal>
    ```
 
 Al vencer el `access_token`, el adaptador lo refresca solo contra
@@ -129,7 +157,10 @@ del Núcleo.
 Contra un Twitch de mentira (un transporte WebSocket falso y un Helix falso
 en `pruebas/test_ingesta_twitch.py`): reconexión con reentrega sin
 duplicados, salida a lo más una vez, ritmo, emotes, susurros y refresco de
-token sin filtrar secretos. Las mutaciones de esas reglas están en
+token sin filtrar secretos. Los eventos del #33 (conversión por tipo, tabla
+de suscripciones, bits y follows agradecidos por nombre en vivo, reentrega
+sin duplicar y retenido restringido) están en
+`pruebas/test_ingesta_eventos.py`. Las mutaciones de esas reglas están en
 `pruebas/test_ingesta_mutaciones.py` (`pytest -m mutacion`).
 
     pytest pruebas/test_ingesta_twitch.py -q

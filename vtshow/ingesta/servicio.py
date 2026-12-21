@@ -96,6 +96,10 @@ def servir(*, datos: Path, api: str, slug: str, token_archivo: str | None = None
         return 2
     for aviso in secretos.avisos_de_permisos(ruta):
         log.warning("%s", aviso)
+    if not getattr(cred, "tiene_canal", False):
+        log.warning("sin OAuth del canal en %s: subs, regalos, resubs, bits y canjes no se podrán "
+                    "suscribir (Twitch exige el token del canal); chat, follows, raids y AutoMod "
+                    "siguen con el token del bot. Pendiente de que el manager lo provea", ruta)
     datos = Path(datos)
     cliente = ClienteHttp(api, slug, token)
     helix_kw: dict = {}
