@@ -129,6 +129,16 @@ class Anfitrion:
             "SELECT 1 FROM autorizaciones WHERE personaje_slug = ? AND tipo = 'autonomia' AND revocada_en IS NULL "
             "AND desde <= ? AND hasta >= ?", (slug, inicio, fin)))
 
+    def autorizacion_actual(self, slug: str, ahora: int | None = None) -> dict | None:
+        """La autorización de autonomía que cubre este instante para ESTE personaje, si la hay:
+        no revocada y con `desde <= ahora <= hasta`. Es la consulta que hace el pod (issue #96)
+        antes de salir a Twitch y mientras transmite, para cortar si se revoca o vence."""
+        ahora = self.reloj.ahora() if ahora is None else ahora
+        fila = self.db.uno(
+            "SELECT * FROM autorizaciones WHERE personaje_slug = ? AND tipo = 'autonomia' AND revocada_en IS NULL "
+            "AND desde <= ? AND hasta >= ? ORDER BY hasta DESC LIMIT 1", (slug, ahora, ahora))
+        return dict(fila) if fila else None
+
     # ── cocina ────────────────────────────────────────────────────
 
     def cocina_encolar(self, slug: str, cancion_ref: int, prioridad: int = 5) -> int:
