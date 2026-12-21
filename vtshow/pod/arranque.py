@@ -271,13 +271,13 @@ class Pod:
                                      "vivo": s.vivo(), "reinicios": s.reinicios} for s in self.servicios},
             "ffmpeg": progreso, "ffmpeg_actualizado_epoch": progreso_epoch, "advertencias_ffmpeg": advertencias,
             "ultimas_advertencias_ffmpeg": list(self.estado.ultimas_advertencias),
-            # Al mezclar con el PR #103: este dict conserva los campos `corte_*` de #47
-            # junto al `destino` tomado de `destino_efectivo` que trae ese PR; conviven.
+            # Mezcla con el PR #103 (ya en main): conviven los campos `corte_*` de #47
+            # y el `destino` tomado de `destino_efectivo` que trajo ese PR.
             "corte_en_epoch": self._corte_en,
             "corte_ms": (round((self._ffmpeg_detenido_en - self._corte_en) * 1000)
                          if self._corte_en is not None and self._ffmpeg_detenido_en is not None
                          else self._corte_ms_previo),
-            "destino": _sin_clave(self.cfg.destino),
+            "destino": _sin_clave(self.cfg.destino_efectivo),
         }
         ruta = self.cfg.ruta_estado
         ruta.parent.mkdir(parents=True, exist_ok=True)
@@ -437,7 +437,7 @@ class Pod:
             raise
         self.fase = "transmitiendo"
         self.escribir_estado()
-        _registrar(f"transmitiendo {self.cfg.tam}@{self.cfg.fps} a {_sin_clave(self.cfg.destino)}")
+        _registrar(f"transmitiendo {self.cfg.tam}@{self.cfg.fps} a {_sin_clave(self.cfg.destino_efectivo)}")
         codigo = SALIDA_OK
         while not self._parar.is_set():
             corte_en = self._corte_pedido()
@@ -530,7 +530,7 @@ def escribir_perfil_chromium(c: Config) -> None:
 
 def esperar_destino(c: Config, dormir: Callable[[float], None] = time.sleep, ahora: Callable[[], float] = time.monotonic) -> None:
     """Que el destino RTMP ya acepte conexiones: con `docker compose up`, MediaMTX y el pod arrancan a la vez."""
-    partes = urlsplit(c.destino)
+    partes = urlsplit(c.destino_efectivo)
     puerto = partes.port or 1935
     limite = ahora() + c.espera_arranque_s
     while True:
@@ -540,7 +540,7 @@ def esperar_destino(c: Config, dormir: Callable[[float], None] = time.sleep, aho
         except OSError as e:
             ultimo = e
         if ahora() >= limite:
-            raise ErrorArranque(f"el destino {_sin_clave(c.destino)} (puerto {puerto}) no aceptó conexiones en {c.espera_arranque_s:g} s: {ultimo}")
+            raise ErrorArranque(f"el destino {_sin_clave(c.destino_efectivo)} (puerto {puerto}) no aceptó conexiones en {c.espera_arranque_s:g} s: {ultimo}")
         dormir(0.5)
 
 
@@ -581,6 +581,32 @@ def revisar_token_conductor(c: Config) -> None:
         raise ErrorArranque(f"conductor: el archivo de su token está vacío: {ruta}")
 
 
+def argv_rele_twitch(c: Config) -> list[str]:
+    """El comando del relé de Twitch (issue #96). Lleva las RUTAS de los secretos (la clave y el
+    token), nunca su contenido: ni en `ps`, ni en el estado en disco, ni en los registros."""
+    return [sys.executable, "-m", "vtshow.pod.twitch",
+            "--puerto", str(c.twitch_rele_puerto), "--destino", c.twitch_destino,
+            "--clave-archivo", c.twitch_clave_archivo, "--api", c.api_url,
+            "--personaje", c.personaje_twitch, "--token-archivo", c.token_twitch]
+
+
+def rele_listo(servicio: Servicio, desde: int = 0) -> bool:
+    """El «listo» del relé sale del PROPIO hijo (la media de la review del #103): su línea
+    «escuchando en …» en su registro, escrita tras abrir el puerto, y el proceso sigue vivo.
+    Sondear el puerto no sirve: si otro proceso lo tiene tomado, la sonda conecta con ESE proceso
+    y dice «listo» mientras el relé arranca y muere al no poder abrirlo. `desde` es el tamaño que
+    el registro tenía antes de lanzar esta corrida: una línea de una corrida anterior no vale."""
+    if not servicio.vivo() or servicio.log is None:
+        return False
+    try:
+        with servicio.log.open("rb") as f:
+            f.seek(desde)
+            cola = f.read().decode("utf-8", "replace")
+    except OSError:
+        return False
+    return "escuchando en" in cola
+
+
 def construir_servicios(c: Config, estado: EstadoPod) -> list[Servicio]:
     ejec = Path(c.ejecucion)
     logs = ejec / "logs"
@@ -605,6 +631,24 @@ def construir_servicios(c: Config, estado: EstadoPod) -> list[Servicio]:
                  al_stdout=estado.linea_progreso, al_stderr=lambda l: (estado.linea_advertencia(l), _registrar(f"ffmpeg: {l.rstrip()}")),
                  cierre_normal=(0, 255), antes=lambda: esperar_destino(c)),         # FFmpeg sale con 255 al recibir SIGINT: es su cierre normal
     ]
+    if c.twitch:
+        # Antes de FFmpeg: el relé tiene que estar escuchando (y con la autorización comprobada:
+        # su proceso no arranca sin ella) para que FFmpeg le transmita a él, nunca a Twitch directo.
+        # Su «listo» es su propia línea «escuchando» en su registro (ver `rele_listo`), no una sonda
+        # al puerto: la marca es el tamaño del registro antes de lanzarlo, para no leer una línea vieja.
+        log_rele = logs / "rele-twitch.log"
+        marca_rele = {"desde": 0}
+
+        def _antes_rele() -> None:
+            try:
+                marca_rele["desde"] = log_rele.stat().st_size
+            except OSError:
+                marca_rele["desde"] = 0
+
+        servicio_rele = Servicio("rele-twitch", argv_rele_twitch(c), espera_s=espera, log=log_rele,
+                                 antes=_antes_rele)
+        servicio_rele.listo = lambda: rele_listo(servicio_rele, marca_rele["desde"])
+        servicios.insert(len(servicios) - 1, servicio_rele)
     if c.conductor:
         # El último: necesita el show ya sirviendo (escenas :8773 y avatar :8772, dentro de la pieza «escena»)
         # y la pantalla ya transmitiendo. Sin `listo`: no sirve ningún puerto; estar vivo es estar conduciendo

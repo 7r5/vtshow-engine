@@ -198,21 +198,29 @@ class Anfitrion:
         parte de este PR (#112): la señal explícita de que el manager cortó este turno
         (hay una suspensión vigente), que se distingue de «sin autorización» (vencida o
         nunca dada) y de un fallo de red. Es el estado que el endpoint `GET /autonomia`
-        de #103 consulta en el Anfitrión: al entrar ese PR, su respuesta suma `cortada`
-        desde aquí para que el vigilante corte en esa misma revisión en vez de contar
-        negativas (re-review del #112; #47 no se cierra sin eso)."""
+        (de #103, ya en main) expone: su respuesta suma `cortada` desde aquí para que el
+        vigilante corte en esa misma revisión en vez de contar negativas (re-review
+        del #112; #47 no se cierra sin eso)."""
         ahora = self.reloj.ahora() if ahora is None else ahora
-        fila = self.db.uno(
-            "SELECT * FROM autorizaciones WHERE personaje_slug = ? AND tipo = 'autonomia' AND revocada_en IS NULL "
-            "AND desde <= ? AND hasta >= ? ORDER BY hasta DESC LIMIT 1", (slug, ahora, ahora))
-        return {"vigente": fila is not None,
-                "hasta": fila["hasta"] if fila else None,
+        a = self.autorizacion_actual(slug, ahora)
+        return {"vigente": a is not None,
+                "hasta": a["hasta"] if a else None,
                 "cortada": self.suspension_actual(slug, ahora) is not None}
 
     def autorizacion_vigente(self, slug: str, inicio: int, fin: int) -> bool:
         return bool(self.db.uno(
             "SELECT 1 FROM autorizaciones WHERE personaje_slug = ? AND tipo = 'autonomia' AND revocada_en IS NULL "
             "AND desde <= ? AND hasta >= ?", (slug, inicio, fin)))
+
+    def autorizacion_actual(self, slug: str, ahora: int | None = None) -> dict | None:
+        """La autorización de autonomía que cubre este instante para ESTE personaje, si la hay:
+        no revocada y con `desde <= ahora <= hasta`. Es la consulta que hace el pod (issue #96)
+        antes de salir a Twitch y mientras transmite, para cortar si se revoca o vence."""
+        ahora = self.reloj.ahora() if ahora is None else ahora
+        fila = self.db.uno(
+            "SELECT * FROM autorizaciones WHERE personaje_slug = ? AND tipo = 'autonomia' AND revocada_en IS NULL "
+            "AND desde <= ? AND hasta >= ? ORDER BY hasta DESC LIMIT 1", (slug, ahora, ahora))
+        return dict(fila) if fila else None
 
     # ── cocina ────────────────────────────────────────────────────
 
