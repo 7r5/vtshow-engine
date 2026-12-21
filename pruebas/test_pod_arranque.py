@@ -633,3 +633,156 @@ def verificar_chromium_arranca_sin_traduccion(tmp_path):
 
 def test_chromium_arranca_sin_traduccion_y_sin_candados_viejos(tmp_path):
     verificar_chromium_arranca_sin_traduccion(tmp_path)
+
+
+# ── el corte directo en el pod (issue #47) ──────────────────────────
+
+def estado_del_pod(c):
+    try:
+        return json.loads(c.ruta_estado.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def verificar_el_corte_directo_detiene_la_salida_y_lo_mide(tmp_path):
+    """Sin Núcleo y sin Conductor: el archivo `corte` aparece y el pod detiene todo,
+    con el tiempo de FFmpeg medido en el estado. Es el corte que queda cuando lo demás no responde."""
+    c = cfg(tmp_path)
+    ff = Servicio("ffmpeg", py(DORMIR), listo=lambda: True, log=tmp_path / "ffmpeg.log")
+    otra = Servicio("escena", py(DORMIR), listo=lambda: True, log=tmp_path / "escena.log")
+    pod = pod_de(tmp_path, [otra, ff], cfg=c)
+    hilo, resultado = arrancar_en_hilo(pod)
+    try:
+        assert esperar(lambda: estado_del_pod(c).get("estado") == "transmitiendo")
+        arranque.pedir_corte(c)
+        hilo.join(15)
+        assert not hilo.is_alive(), "el pod no se detuvo tras el corte"
+        assert resultado["codigo"] == arranque.SALIDA_OK
+        assert not ff.vivo() and not otra.vivo()
+        estado = json.loads(c.ruta_estado.read_text())
+        assert estado["estado"] == "cortado"
+        assert estado["corte_en_epoch"] is not None
+        assert estado["corte_ms"] is not None and 0 < estado["corte_ms"] < 5000, \
+            f"el corte tardó {estado['corte_ms']} ms: la salida tiene que caer en segundos (y medir > 0, no un 0 fijo)"
+    finally:
+        parar_y_esperar(pod, hilo)
+
+
+def test_el_corte_directo_detiene_la_salida_y_lo_mide(tmp_path):
+    verificar_el_corte_directo_detiene_la_salida_y_lo_mide(tmp_path)
+
+
+def verificar_un_corte_previo_impide_que_el_pod_vuelva_a_transmitir(tmp_path):
+    """Review del #112: el corte SOBREVIVE a los reinicios. Con `restart: unless-stopped`,
+    Docker revivía el pod tras su propio corte y el arranque descartaba el archivo: volvía
+    a transmitir. Ahora un `corte` presente al arrancar impide arrancar la salida y el
+    archivo queda hasta que el manager lo quite. Re-review: el pod no sale con 0 (con
+    `unless-stopped` eso era un ciclo de arrancar-y-salir): se queda esperando, y al
+    quitarse el corte arranca la salida en el mismo proceso, sin reiniciar."""
+    c = cfg(tmp_path)
+    arranque.pedir_corte(c)
+    ff = Servicio("ffmpeg", py(DORMIR), listo=lambda: True, log=tmp_path / "ffmpeg.log")
+    pod = pod_de(tmp_path, [ff], cfg=c)
+    hilo, resultado = arrancar_en_hilo(pod)
+    try:
+        assert esperar(lambda: estado_del_pod(c).get("estado") == "cortado")
+        assert hilo.is_alive(), "el pod salió pese al corte: con unless-stopped eso es un ciclo de reinicio"
+        assert not ff.vivo(), "el pod transmitió pese a haber un corte pedido"
+        assert c.ruta_corte.exists(), "el corte se descartó solo: tiene que quitarlo el manager"
+        arranque.quitar_corte(c)
+        assert not c.ruta_corte.exists()
+        assert esperar(lambda: estado_del_pod(c).get("estado") == "transmitiendo"), \
+            "al quitar el corte el pod en espera no arrancó la salida"
+        assert ff.vivo()
+    finally:
+        parar_y_esperar(pod, hilo)
+    assert resultado["codigo"] == arranque.SALIDA_OK
+
+
+def test_un_corte_previo_impide_que_el_pod_vuelva_a_transmitir(tmp_path):
+    verificar_un_corte_previo_impide_que_el_pod_vuelva_a_transmitir(tmp_path)
+
+
+def test_el_reinicio_con_corte_conserva_la_medicion_del_corte(tmp_path):
+    """Re-review del #112: con `unless-stopped`, el arranque con un corte ya pedido
+    reescribía pod.json con `corte_ms` en None y la medición del corte que pide #47 se
+    perdía en el primer reinicio. El arranque relee el estado previo: si es del mismo
+    corte, su `corte_ms` se conserva en el estado nuevo."""
+    c = cfg(tmp_path)
+    arranque.pedir_corte(c)
+    corte_en = float(c.ruta_corte.read_text())
+    c.ruta_estado.parent.mkdir(parents=True, exist_ok=True)
+    c.ruta_estado.write_text(json.dumps(
+        {"estado": "cortado", "corte_en_epoch": corte_en, "corte_ms": 1234, "de_la_corrida_anterior": True}))
+    ff = Servicio("ffmpeg", py(DORMIR), listo=lambda: True, log=tmp_path / "ffmpeg.log")
+    pod = pod_de(tmp_path, [ff], cfg=c)
+    hilo, resultado = arrancar_en_hilo(pod)
+    try:
+        # Espera a que el pod REESCRIBA el estado: el archivo que dejó la prueba ya dice «cortado» y, leído
+        # antes de tiempo, haría pasar la prueba aunque el arranque pisara la medición.
+        assert esperar(lambda: "de_la_corrida_anterior" not in estado_del_pod(c)
+                       and estado_del_pod(c).get("estado") == "cortado"), "el pod no reescribió su estado"
+        estado = estado_del_pod(c)
+        assert estado["corte_en_epoch"] == corte_en
+        assert estado["corte_ms"] == 1234, \
+            f"el reinicio pisó la medición del corte: corte_ms={estado['corte_ms']}"
+        assert not ff.vivo(), "el pod transmitió pese a haber un corte pedido"
+    finally:
+        parar_y_esperar(pod, hilo)
+    assert resultado["codigo"] == arranque.SALIDA_OK
+
+
+def test_en_un_corte_ffmpeg_se_detiene_primero(tmp_path):
+    """Review del #112: detener primero al Conductor (su gracia) dejaba a FFmpeg mandando
+    segundos de más; en un corte, FFmpeg es la primera pieza que se detiene."""
+    c = cfg(tmp_path)
+    orden = []
+
+    class Grabador(Servicio):
+        def detener(self, *a, **kw):
+            orden.append(self.nombre)
+            return super().detener(*a, **kw)
+
+    servicios = [Grabador("ffmpeg", py(DORMIR), listo=lambda: True),
+                 Grabador("conductor", py(DORMIR), listo=lambda: True)]   # el orden real: FFmpeg antes que el Conductor
+    pod = pod_de(tmp_path, servicios, cfg=c)
+    for s in servicios:
+        s.iniciar()
+    pod._cortado = True
+    pod.detener()
+    assert orden[0] == "ffmpeg", f"en un corte FFmpeg va primero, no {orden}"
+
+
+def test_cortar_no_depender_de_que_el_resto_de_la_configuracion_valide(tmp_path, monkeypatch):
+    """Review del #112: `vtshow pod cortar` es un botón de emergencia: con un destino
+    inválido en el entorno (la configuración completa no validaría) igual deja el archivo."""
+    from vtshow.pod import cli
+    monkeypatch.setenv("VTSHOW_POD_EJECUCION", str(tmp_path / "run"))
+    monkeypatch.setenv("VTSHOW_POD_DESTINO", "rtmps://publico.example/en-vivo")
+    assert cli.cmd_cortar(None) == 0
+    assert (tmp_path / "run" / "corte").exists()
+
+
+def test_el_corte_vive_en_su_carpeta_si_hay_una_declarada(tmp_path, monkeypatch):
+    """Re-review del #112: el archivo `corte` va a un volumen (`VTSHOW_POD_CORTE_DIR`)
+    para poder quitarlo con el contenedor detenido. Pedir y quitar el corte con solo
+    las carpetas del entorno tiene que caer en ESE archivo, no en el de ejecución."""
+    from vtshow.pod import arranque, cli
+    monkeypatch.setenv("VTSHOW_POD_EJECUCION", str(tmp_path / "run"))
+    monkeypatch.setenv("VTSHOW_POD_CORTE_DIR", str(tmp_path / "volumen"))
+    c = arranque.config_solo_ejecucion()
+    assert c.ruta_corte == tmp_path / "volumen" / "corte"
+    assert cli.cmd_cortar(None) == 0
+    assert (tmp_path / "volumen" / "corte").exists()
+    assert not (tmp_path / "run" / "corte").exists()
+    assert cli.cmd_reanudar(None) == 0
+    assert not (tmp_path / "volumen" / "corte").exists()
+
+
+def test_el_comando_cortar_deja_el_archivo(tmp_path, monkeypatch):
+    """`vtshow pod cortar`: deja el archivo con el epoch y no habla con nadie más."""
+    from vtshow.pod import cli
+    monkeypatch.setenv("VTSHOW_POD_EJECUCION", str(tmp_path / "run"))
+    assert cli.cmd_cortar(None) == 0
+    ruta = Path(tmp_path / "run" / "corte")
+    assert ruta.exists() and float(ruta.read_text()) > 0

@@ -18,6 +18,10 @@ from .salud import Notificador, Salud
 
 COCINA_LEASE_MS = 60 * SEGUNDO
 MARGEN_TURNO_MS = 15 * MINUTO
+# Cuánto puede seguir en «cierre» una sesión cortada antes de que el Programador la
+# termine por el tope: es el mismo valor que `programador.CIERRE_MAXIMO_MS` (la
+# suspensión del turno dura eso desde el corte; una prueba vigila que no se separen).
+CORTE_CIERRE_MAXIMO_MS = 15 * MINUTO
 
 
 class Anfitrion:
@@ -123,6 +127,104 @@ class Anfitrion:
         return self.db.ejecutar("UPDATE autorizaciones SET revocada_en = ? WHERE personaje_slug = ? "
                                 "AND revocada_en IS NULL AND hasta > ?",
                                 (self.reloj.ahora(), slug, self.reloj.ahora())).rowcount
+
+    def suspender_turno(self, slug: str, inicio: int, fin: int, motivo: str | None = None,
+                        aire_desde: int | None = None) -> int:
+        """Suspende SOLO el turno [inicio, fin): es lo que hace un corte del manager (issue #47).
+
+        Revocar la autorización entera apagaba la semana completa (autorizar da 7 días por
+        defecto): tras un corte, el Programador ya no abría los turnos siguientes. Aquí cada
+        autorización vigente que traslapa el turno se parte en dos —lo de antes del turno y
+        lo de después— y el turno queda registrado en `suspensiones_turno`. Devuelve cuántas
+        autorizaciones se partieron.
+
+        La suspensión es además la señal explícita del corte: `suspension_actual` la distingue
+        de «no hay autorización» y de un fallo de red, para que quien vigile la autorización
+        (el relé de Twitch, PR #103) corte de inmediato en vez de contar negativas.
+
+        La suspensión y el hueco en la autorización duran hasta que la SESIÓN termina, no
+        hasta el fin programado del turno: `max(fin, corte + CORTE_CIERRE_MAXIMO_MS)`. Con
+        un corte a un minuto del fin, si el hueco acabara en `fin`, el tramo de después
+        volvería a cubrir el instante al pasar el fin —con la sesión aún en «cierre»— y
+        el relé no cortaría nunca (re-review del #112).
+
+        Con `aire_desde` (un turno reprogramado con «al_aire_en_espera», #27) el stream
+        ya está al aire ANTES del inicio programado, en la escena de espera: la suspensión
+        y el hueco empiezan cuando salió al aire —`min(aire_desde, inicio)`, o en el
+        instante del corte si es anterior—, no en `inicio`. Si empezaran en `inicio`, el
+        tramo de autorización de antes seguiría cubriendo la ventana al aire y un corte
+        pedido en plena espera no cortaría nunca la salida (re-review del #112 sobre
+        9ffe9d5)."""
+        ahora = self.reloj.ahora()
+        desde_suspension = inicio
+        if aire_desde is not None:
+            desde_suspension = min(aire_desde, inicio, ahora)
+        fin_suspension = max(fin, ahora + CORTE_CIERRE_MAXIMO_MS)
+        partidas = 0
+        with self.db.tx():
+            vigentes = self.db.todos(
+                "SELECT * FROM autorizaciones WHERE personaje_slug = ? AND tipo = 'autonomia' "
+                "AND revocada_en IS NULL AND desde < ? AND hasta > ?", (slug, fin, desde_suspension))
+            for a in vigentes:
+                self.db.ejecutar("UPDATE autorizaciones SET revocada_en = ? WHERE id = ?", (ahora, a["id"]))
+                for desde, hasta in ((a["desde"], desde_suspension), (fin_suspension, a["hasta"])):
+                    if hasta > desde:
+                        self.db.ejecutar(
+                            "INSERT INTO autorizaciones (personaje_slug, tipo, desde, hasta, otorgada_por, via, "
+                            "comando_ref, otorgada_en) VALUES (?, 'autonomia', ?, ?, 'manager', ?, ?, ?)",
+                            (slug, desde, hasta, a["via"], a["comando_ref"], ahora))
+                partidas += 1
+            self.db.ejecutar(
+                "INSERT INTO suspensiones_turno (personaje_slug, desde, hasta, creada_en, motivo) "
+                "VALUES (?, ?, ?, ?, ?)", (slug, desde_suspension, fin_suspension, ahora, motivo))
+        return partidas
+
+    def suspension_de_turno(self, slug: str, inicio: int, fin: int) -> dict | None:
+        """La suspensión registrada para el turno [inicio, fin), si ese turno se cortó.
+
+        Su `creada_en` es el instante del corte: es la fuente en base de los topes del
+        corte, así que sobreviven a un reinicio del Núcleo a media despedida. La suspensión
+        guardada puede durar MÁS que el turno (hasta que la sesión termine de cerrar) y,
+        con «al_aire_en_espera», puede empezar ANTES (en `aire_desde`), por eso se busca
+        la que cubre el turno —`desde` no posterior a su inicio y `hasta` que cubra su
+        fin—, no por igualdad."""
+        fila = self.db.uno(
+            "SELECT * FROM suspensiones_turno WHERE personaje_slug = ? AND desde <= ? AND hasta >= ? "
+            "ORDER BY creada_en DESC LIMIT 1", (slug, inicio, fin))
+        return dict(fila) if fila else None
+
+    def suspension_actual(self, slug: str, ahora: int | None = None) -> dict | None:
+        """La suspensión de turno que cubre este instante, si el manager cortó este turno.
+
+        Es la consulta del corte explícito: no nula = «revocada/cortada a propósito», a
+        diferencia de que simplemente no haya autorización vigente (vencida o nunca dada)."""
+        ahora = self.reloj.ahora() if ahora is None else ahora
+        fila = self.db.uno(
+            "SELECT * FROM suspensiones_turno WHERE personaje_slug = ? AND desde <= ? AND hasta > ? "
+            "ORDER BY creada_en DESC LIMIT 1", (slug, ahora, ahora))
+        return dict(fila) if fila else None
+
+    def estado_autonomia(self, slug: str, ahora: int | None = None) -> dict:
+        """El estado de autonomía de ESTE personaje en este instante: lo que el relé de
+        Twitch vigila para salir y seguir saliendo (PR #103, issue #96).
+
+        `vigente`/`hasta` salen de la autorización que cubre el instante. `cortada` es la
+        parte de este PR (#112): la señal explícita de que el manager cortó este turno
+        (hay una suspensión vigente), que se distingue de «sin autorización» (vencida o
+        nunca dada) y de un fallo de red. Es el estado que el endpoint `GET /autonomia`
+        (de #103, ya en main) expone: su respuesta suma `cortada` desde aquí para que el
+        vigilante corte en esa misma revisión en vez de contar negativas (re-review
+        del #112; #47 no se cierra sin eso)."""
+        ahora = self.reloj.ahora() if ahora is None else ahora
+        a = self.autorizacion_actual(slug, ahora)
+        cortada = self.suspension_actual(slug, ahora) is not None
+        # Con el corte justo en el inicio del turno, el tramo de autorización previo al
+        # turno todavía «cubre» ese instante por su borde (hasta >= ahora): vigente y
+        # cortada salían True a la vez. La suspensión manda: cortada => no vigente
+        # (re-review de Claudio sobre 8b10f31).
+        return {"vigente": a is not None and not cortada,
+                "hasta": a["hasta"] if a else None,
+                "cortada": cortada}
 
     def autorizacion_vigente(self, slug: str, inicio: int, fin: int) -> bool:
         return bool(self.db.uno(

@@ -54,6 +54,20 @@ def test_chromium_tiene_memoria_compartida_de_sobra():
     assert COMPOSE["services"]["pod"]["shm_size"] in ("1gb", "1g", "2gb", "2g")
 
 
+def test_el_corte_vive_en_un_volumen_y_el_pod_vuelve_tras_reiniciar_la_pc():
+    """Re-review del #112: con el corte en la carpeta de ejecución, `vtshow pod reanudar`
+    no se podía correr con el contenedor detenido (docker exec no corre en uno detenido y
+    `compose run` tiene su propio /run/vtshow). El corte va en un volumen compartido con
+    los contenedores de un solo uso, y el servicio vuelve a unless-stopped: tras reiniciar
+    la PC el pod vuelve solo (y si hay corte pedido, arranca, lo ve y no transmite)."""
+    pod = COMPOSE["services"]["pod"]
+    assert pod["restart"] == "unless-stopped"
+    assert pod["environment"]["VTSHOW_POD_CORTE_DIR"] == "/corte"
+    assert any(v.endswith(":/corte") for v in pod["volumes"]), "el corte no está en un volumen"
+    assert "corte" in (COMPOSE.get("volumes") or {}), "el volumen del corte no está declarado"
+    assert "/corte" in DOCKERFILE, "la imagen no crea /corte (el volumen heredaría otro dueño)"
+
+
 def test_chromium_tiene_descriptores_de_sobra():
     # El ulimits MITIGA una fuga de descriptores y no la corrige: la página del show abre ~250 por
     # minuto y el renderer no los suelta. El límite blando de 1024 del Docker CE de WSL solo hacía

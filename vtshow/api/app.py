@@ -311,10 +311,15 @@ def crear_app(nucleo: Nucleo, tokens: Tokens, *, programar_cada_s: float | None 
         cazó que antes exigía `observar`, que el token del pod no tiene (403 y el relé no arrancaba),
         y que los tokens que sí podían leerla (`muse`, `panel`) traen alcances de escritura. Con
         `autonomia` el pod lee esto y nada más; autorizarse sigue exigiendo `comandos`. `observar`
-        se sigue aceptando para el manager (la herramienta MCP `ver_autonomia`)."""
+        se sigue aceptando para el manager (la herramienta MCP `ver_autonomia`).
+
+        La respuesta suma `cortada` (PR #112, issue #47): si el manager cortó ESTE turno hay
+        una suspensión vigente en el Anfitrión, y eso se distingue de «sin autorización»
+        (vencida o nunca dada): el relé la trata como negativa confirmada y corta en esa
+        misma revisión, sin contar fallos como si fuera un tropiezo de red."""
         p = par[0]
-        a = nucleo.anfitrion.autorizacion_actual(p.slug)
-        return {"vigente": a is not None, "hasta": a["hasta"] if a else None}
+        e = nucleo.anfitrion.estado_autonomia(p.slug)
+        return {"vigente": e["vigente"], "hasta": e["hasta"], "cortada": e["cortada"]}
 
     # Conductor ────────────────────────────────────────────────────
     @app.post(P + "/fila/tomar")

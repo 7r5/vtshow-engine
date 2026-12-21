@@ -95,6 +95,7 @@ class Config:
     ffmpeg: str = "ffmpeg"
     ffmpeg_sin_thp: bool = True            # FFmpeg sin páginas enormes (issue #15); VTSHOW_POD_FFMPEG_THP=1 las deja
     ejecucion: str = "/run/vtshow"         # estado, registros y el socket de PulseAudio
+    corte_dir: str = ""                    # carpeta del archivo `corte`; vacío: la de ejecución. En el despliegue es un volumen (sobrevive al contenedor)
     espera_arranque_s: float = 60.0        # cada pieza tiene este tiempo para estar lista
     silencio_ffmpeg_max_s: float = 30.0    # sin progreso de FFmpeg más tiempo que esto, se declara caído
     reposo_s: float = 8.0                  # tras abrir Chromium y antes de capturar: ver docs/decisiones.md, «El reposo»
@@ -233,6 +234,20 @@ class Config:
     def ruta_estado(self) -> Path:
         return Path(self.ejecucion) / "pod.json"
 
+    @property
+    def ruta_corte(self) -> Path:
+        """El archivo que pide el corte directo de la salida (`vtshow pod cortar`): basta con que exista.
+
+        Es el botón de emergencia del propio pod: no pasa por el Núcleo, ni por el Conductor, ni por
+        la red — quien tenga a mano la carpeta del corte lo deja y el supervisor detiene la salida
+        en su siguiente vuelta. En el despliegue la carpeta es un VOLUMEN de Docker
+        (`VTSHOW_POD_CORTE_DIR`, ver despliegue/pod/compose.yaml): el archivo sobrevive al
+        contenedor, así que `vtshow pod reanudar` se puede correr con el contenedor detenido
+        (`docker compose run --rm --no-deps pod vtshow pod reanudar`, que comparte el volumen)
+        y quitar el corte sin arrancar el pod. Sin volumen (pruebas, a mano) vive en la carpeta
+        de ejecución, como antes."""
+        return Path(self.corte_dir or self.ejecucion) / "corte"
+
     @classmethod
     def desde_entorno(cls, entorno=None) -> "Config":
         e = os.environ if entorno is None else entorno
@@ -260,6 +275,7 @@ class Config:
             ffmpeg=texto("VTSHOW_POD_FFMPEG", "ffmpeg"),
             ffmpeg_sin_thp=e.get("VTSHOW_POD_FFMPEG_THP") != "1",
             ejecucion=texto("VTSHOW_POD_EJECUCION", "ejecucion"),
+            corte_dir=e.get("VTSHOW_POD_CORTE_DIR", ""),
             espera_arranque_s=float(e.get("VTSHOW_POD_ESPERA_ARRANQUE_S") or 60.0),
             silencio_ffmpeg_max_s=float(e.get("VTSHOW_POD_SILENCIO_FFMPEG_S") or 30.0),
             reposo_s=float(e.get("VTSHOW_POD_REPOSO_S") or 8.0),
