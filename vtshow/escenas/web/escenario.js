@@ -327,7 +327,7 @@ function cambiar(nombre) {
   turno.temporizador = setTimeout(cortarYa, ARRANQUE_TRANSICION_MS);
   video.src = cfg.transicion.url;
   raiz.appendChild(video);
-  video.play().catch(fallo);
+  video.play().catch(sinInterrupcion(fallo));   // el video quitado de la página a media transición no es un fallo
   reportar(true);
 }
 
