@@ -830,7 +830,7 @@ def servir(c: Config | None = None) -> int:
 # ── la sonda de salud de Docker ─────────────────────────────────────
 
 def salud(c: Config | None = None, ahora: Callable[[], float] = time.time, frescura_s: float = 20.0,
-          pagina_max_s: float = 30.0) -> tuple[bool, str]:
+          *, pagina_max_s: float = 30.0) -> tuple[bool, str]:
     """Sano = transmitiendo, con FFmpeg avanzando hace poco y con la página de escenas reportando
     fresca (#125: más de `pagina_max_s` sin reportar = no sano, aunque FFmpeg siga mandando el
     último cuadro). Es lo que revisa el HEALTHCHECK. Un estado viejo sin el dato de la página no
