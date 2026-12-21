@@ -8,8 +8,10 @@ Medidas (con la cocina activa, en 2 h):
     memoria del pod            estable, sin crecer hora tras hora
 
 Además, las condiciones sin las cuales ningún número vale: que se haya medido 2 horas, que el pod no se haya
-reiniciado, que la cocina de verdad estuviera corriendo y que el stream tenga el perfil pedido (1280×720 a 30 fps,
-fotograma clave cada 2 s). Un veredicto tiene tres resultados:
+reiniciado, que la cocina de verdad estuviera corriendo, que el stream tenga el perfil pedido (1280×720 a 30 fps,
+fotograma clave cada 2 s) y que la página de escenas haya reportado fresca casi todo el rato (#125: con el
+renderer congelado, FFmpeg sigue mandando el último cuadro y CPU, memoria y fotogramas se ven normales, así que
+sin esta condición una medición con la página muerta salía aprobada, como el 17 dic). Un veredicto tiene tres resultados:
 
     aprobado        todo se midió y todo pasa
     no_aprobado     alguna medida no pasa (da igual lo demás): el plan B del documento entra en la conversación
@@ -47,6 +49,9 @@ class Umbrales:
     evaluar_desde_s: float | None = None      # dónde empieza lo que cuenta; None = lo que se declaró al medir (`--calentamiento-min`)
     cocina_ventana_s: float = 600.0           # «la cocina estaba trabajando» se mira en ventanas de este largo, no en muestras sueltas
     tramo_s: float = 900.0                    # el informe resume la memoria y la cocina en tramos de este largo (no decide nada)
+    pagina_no_viva_max_pct: float = 2.0       # la página sin reportar fresca en más de este % de las muestras invalida la medición (#125)
+    pagina_edad_max_ms: float = 10000.0       # una edad mayor que esto ya es «la página no reporta fresca»
+    pagina_edad_ventana_s: float = 300.0      # …y si se sostiene una ventana de este largo, también invalida (#125)
 
 
 @dataclass
@@ -119,6 +124,37 @@ def evaluar(r: dict[str, Any], u: Umbrales = Umbrales()) -> Veredicto:
         pruebas.append(Prueba("perfil_del_stream", OK if not perfil["problemas"] else FALLA, perfil["resumen"],
                               perfil["esperado"], "el stream tiene el perfil pedido" if not perfil["problemas"] else
                               "; ".join(perfil["problemas"]), "condicion"))
+    # La página viva es CONDICIÓN y no medida (#125): no dice que el pod rinda mal, dice que sin ella los
+    # demás números no valen, porque un renderer congelado deja el último cuadro en pantalla con todo lo
+    # demás en verde. Por eso su falla da NO_CONCLUYENTE (vía `fallas_cond`), no NO_APROBADO.
+    pagina = r.get("pagina")
+    limite_pagina = (f"sin reportar fresca en ≤ {u.pagina_no_viva_max_pct:g} % de las muestras y ninguna ventana de "
+                     f"{u.pagina_edad_ventana_s / 60:g} min con edad > {u.pagina_edad_max_ms / 1000:g} s")
+    if pagina is None:
+        pruebas.append(_sin("pagina_viva", limite_pagina,
+                            "la medición no trae la salud de la página de escenas (#65): un renderer congelado pasaría invisible",
+                            "condicion"))
+    else:
+        no_viva_pct = pagina.get("no_viva_pct")
+        if no_viva_pct is None and pagina.get("con_salud"):     # un resumen anterior a #125: se deriva de lo que trae
+            no_viva_pct = (pagina["con_salud"] - pagina.get("viva", 0)) / pagina["con_salud"] * 100
+        ventana_s = pagina.get("edad_sobre_max_s") or 0.0
+        if no_viva_pct is None:
+            pruebas.append(_sin("pagina_viva", limite_pagina, "ninguna muestra trae la salud de la página", "condicion"))
+        else:
+            pasa = no_viva_pct <= u.pagina_no_viva_max_pct and ventana_s < u.pagina_edad_ventana_s
+            razones_pagina = []
+            if no_viva_pct > u.pagina_no_viva_max_pct:
+                razones_pagina.append(f"la página no reportó fresca en el {no_viva_pct:.1f} % de las muestras "
+                                      f"({pagina.get('muestras', '?')} muestras; las de error cuentan como no viva)")
+            if ventana_s >= u.pagina_edad_ventana_s:
+                razones_pagina.append(f"la edad de la página pasó de {u.pagina_edad_max_ms / 1000:g} s durante "
+                                      f"{ventana_s / 60:.1f} min seguidos")
+            pruebas.append(Prueba("pagina_viva", OK if pasa else FALLA, round(no_viva_pct, 1), limite_pagina,
+                                  "la página reportó fresca casi todo el rato "
+                                  f"(sin reportar en el {no_viva_pct:.1f} % de las muestras; ventana mayor con edad alta: "
+                                  f"{ventana_s:.0f} s)" if pasa else "; ".join(razones_pagina),
+                                  "condicion"))
 
     # ── medidas ──
     cpu = r.get("cpu")
