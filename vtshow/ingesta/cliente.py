@@ -13,6 +13,7 @@ import httpx
 
 from ..cocina.cliente import ErrorRed
 from ..errores import ErrorVtshow, InvarianteRota, NoAutenticado, NoEncontrado, Rechazado, SinPermiso
+from ..nucleo import consumo
 
 __all__ = ["ClienteIngesta", "ClienteHttp", "ClienteLocal", "ErrorRed"]
 
@@ -25,6 +26,8 @@ class ClienteIngesta(Protocol):
     def chat_enviado(self, mensaje_id: int, dueno: str) -> dict: ...
     def chat_fallido(self, mensaje_id: int, dueno: str, error: str) -> dict: ...
     def latido(self, detalle: str | None = None) -> dict: ...
+    def alarma(self, severidad: str, mensaje: str, clave: str | None = None) -> dict: ...
+    def resolver_alarma(self, clave: str) -> dict: ...
     def audiencia(self, red: str, espectadores: int) -> dict: ...
 
 
@@ -69,6 +72,13 @@ class ClienteHttp:
     def latido(self, detalle=None):
         return self._post("/latido", {"componente": "ingesta", "detalle": detalle})
 
+    def alarma(self, severidad, mensaje, clave=None):
+        return self._post("/ingesta/alarmas", {"severidad": severidad, "mensaje": str(mensaje)[:500],
+                                               "clave": clave})
+
+    def resolver_alarma(self, clave):
+        return self._post("/ingesta/alarmas/resolver", {"clave": clave})
+
     def audiencia(self, red, espectadores):
         return self._post("/audiencia", {"red": red, "espectadores": espectadores})
 
@@ -99,6 +109,15 @@ class ClienteLocal:
 
     def latido(self, detalle=None):
         self.p.salud.latido("ingesta", detalle)
+        return {"ok": True}
+
+    def alarma(self, severidad, mensaje, clave=None):
+        mensaje = consumo.LLAVE.sub("«key»", str(mensaje))
+        clave = f"ingesta-{clave}" if clave else None
+        return {"alarma_id": self.p.salud.alarma("ingesta", severidad, mensaje, clave=clave)}
+
+    def resolver_alarma(self, clave):
+        self.p.salud.resolver(f"ingesta-{clave}")
         return {"ok": True}
 
     def audiencia(self, red, espectadores):

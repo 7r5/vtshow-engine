@@ -139,3 +139,29 @@ def test_sin_jitter_la_espera_es_siempre_la_entera(tmp_path):
 
     detecta(lambda mp: mp.setattr(servicio, "espera_con_jitter", lambda espera, aleatorio: espera),
             verificar, tmp_path)
+
+
+# ── mutaciones del #33 ────────────────────────────────────────────
+
+def _verificar_bits():
+    import test_ingesta_eventos as e
+    ev = e.convertir("channel.cheer", {"user_id": "999", "user_login": "ana", "bits": 250})
+    assert ev is not None and ev["tipo"] == "bits" and ev["datos"]["cantidad"] == 250
+
+
+def _verificar_retenido():
+    import test_ingesta_eventos as e
+    ev = e.convertir("automod.message.hold", {
+        "user_id": "999", "user_login": "ana", "message_id": "r-1",
+        "message": {"text": "x"}, "category": "harassment"})
+    assert ev is not None and ev["tipo"] == "automod_retenido"
+
+
+def test_si_el_tipo_de_bits_dejara_de_reconocerse_la_prueba_lo_nota():
+    """Mutación: `channel.cheer` ya no se reconoce → los bits no llegan al Núcleo."""
+    detecta(lambda mp: mp.setattr(twitch, "TIPO_BITS", "channel.cheer.roto"), _verificar_bits)
+
+
+def test_si_el_retenido_dejara_de_reconocerse_la_prueba_lo_nota():
+    """Mutación: `automod.message.hold` ya no se reconoce → el retenido no queda restringido."""
+    detecta(lambda mp: mp.setattr(twitch, "TIPO_AUTOMOD", "automod.message.hold.roto"), _verificar_retenido)

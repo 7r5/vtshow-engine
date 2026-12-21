@@ -17,12 +17,18 @@ saludo_cumpleanos:     # {nombre}
   - "¡{nombre}! Mi memoria dice que hoy es tu cumpleaños. ¡Muchas felicidades!"
 sub:                   # {nombre}
   - "¡{nombre}, muchísimas gracias por la sub! ¡Fiesta!"
+sub_regalo:            # {nombre} {cantidad}
+  - "¡{nombre}, muchísimas gracias por regalar {cantidad} subs! ¡Fiesta!"
 donacion:              # {nombre}
   - "¡{nombre}, muchísimas gracias por el apoyo, de verdad!"
 bits:                  # {nombre} {cantidad}
   - "¡{nombre}, gracias por esos {cantidad} bits!"
 follow:                # {nombre}
   - "{nombre}, ¡gracias por el follow! Bienvenido."
+raid:                  # {nombre} {cantidad}
+  - "¡{nombre}, gracias por esa raid con {cantidad} personas! ¡Bienvenidos todos!"
+canje:                 # {nombre}
+  - "¡{nombre}, gracias por tu canje!"
 acuse_cancion:         # {nombre} {titulo}
   - "{nombre}, ya mandé a producir tu canción: {titulo}."
 cancion_ya_pedida:     # {nombre} {titulo}
