@@ -6,9 +6,15 @@ la propia respuesta indica. Cada mensaje de texto se convierte en un evento
 `chat` del Núcleo con `mensaje_id` estable (el `id` del mensaje de YouTube):
 si una página se repite o el sondeo se solapa, el adaptador lo reconoce en
 su registro de vistos y no lo vuelve a mandar, y si se le escapara, el
-Núcleo deduplica por (`red`, `mensaje_id`). Los eventos que no son texto
-(Super Chat, Super Sticker, membresías) NO son de este adaptador: son el
-#98 y aquí se descartan.
+Núcleo deduplica por (`red`, `mensaje_id`). Los eventos de dinero y de
+membresía que llegan en el mismo `list` (#98) también se convierten, a los
+eventos que el Núcleo ya conoce: Super Chat y Super Sticker → `donacion`;
+membresía nueva, hito de miembro y regalo de membresías → `sub` (el regalo,
+con `es_regalo` y la cantidad total: una sola alerta, no una por membresía).
+Un regalo recibido (`giftMembershipReceivedEvent`) no produce evento: solo
+se cuenta, para no levantar una alerta por cada persona que lo recibe. Y
+un tipo que no se conoce tampoco tumba la ingesta: se cuenta y se registra
+su tipo, sin el contenido (`conteo_tipos` del adaptador).
 
 Escribir: `liveChatMessages.insert`. Y cada mensaje del Núcleo se publica
 **a lo más una vez**, con el mismo registro en disco de la base compartida
@@ -122,15 +128,27 @@ def _razones_error(respuesta: httpx.Response) -> list[str]:
 
 # ── conversión de mensajes ────────────────────────────────────────
 
-def evento_desde_mensaje(item: dict) -> dict | None:
-    """Un item de `liveChatMessages.list` → el `EventoIn` del Núcleo, o None si no es texto.
+def _micros(valor) -> int | None:
+    """`amountMicros` llega como texto («5000000»): a entero, o None si no viene."""
+    try:
+        return int(valor)
+    except (TypeError, ValueError):
+        return None
 
-    Solo `textMessageEvent` es chat de texto. Un Super Chat, un Super
-    Sticker o una membresía son eventos de dinero/comunidad (#98), no chat:
-    aquí no se convierten.
+
+def evento_desde_mensaje(item: dict) -> dict | None:
+    """Un item de `liveChatMessages.list` → el `EventoIn` del Núcleo, o None si no se convierte.
+
+    `textMessageEvent` es `chat`; los de dinero y membresía (#98) van a
+    `donacion`/`sub` con la tabla de `docs/ingesta-youtube.md`. No se
+    convierten (None): un regalo de membresía RECIBIDO (levantaría una
+    alerta por cada persona que lo recibe; el regalo ya avisó una vez como
+    `sub` de quien regala) y cualquier tipo desconocido. El adaptador
+    cuenta esos tipos sin convertirlos (`_contar_no_convertido`).
     """
     snippet = item.get("snippet") or {}
-    if snippet.get("type") != "textMessageEvent":
+    tipo_yt = snippet.get("type")
+    if tipo_yt in ("giftMembershipReceivedEvent",):
         return None
     mensaje_id = item.get("id")
     if not mensaje_id:
@@ -140,17 +158,64 @@ def evento_desde_mensaje(item: dict) -> dict | None:
     if not usuario_id:
         return None
     nombre = autor.get("displayName") or ""
-    detalle = snippet.get("textMessageDetails") or {}
     # `usuario` es el channelId, no el nombre visible: el nombre no es único y
     # cualquiera se lo puede poner (impostor del manager); el nombre va en `nombre`.
-    return {"red": RED, "tipo": "chat", "mensaje_id": str(mensaje_id),
+    base = {"red": RED, "mensaje_id": str(mensaje_id),
             "usuario_id": usuario_id, "usuario": usuario_id, "nombre": nombre or None,
-            "texto": snippet.get("displayMessage") or detalle.get("messageText") or "",
-            "ocurrio_en": _ms_de_iso(snippet.get("publishedAt")),
-            "datos": {"es_emote": False, "es_dueno": bool(autor.get("isChatOwner")),
-                      "es_moderador": bool(autor.get("isChatModerator")),
-                      "es_miembro": bool(autor.get("isChatSponsor")),
-                      "live_chat_id": snippet.get("liveChatId")}}
+            "ocurrio_en": _ms_de_iso(snippet.get("publishedAt"))}
+    datos_base = {"es_emote": False, "es_dueno": bool(autor.get("isChatOwner")),
+                  "es_moderador": bool(autor.get("isChatModerator")),
+                  "es_miembro": bool(autor.get("isChatSponsor")),
+                  "live_chat_id": snippet.get("liveChatId")}
+    if tipo_yt == "textMessageEvent":
+        detalle = snippet.get("textMessageDetails") or {}
+        return {**base, "tipo": "chat",
+                "texto": snippet.get("displayMessage") or detalle.get("messageText") or "",
+                "datos": datos_base}
+    if tipo_yt in ("superChatEvent", "superStickerEvent"):
+        if tipo_yt == "superChatEvent":
+            detalle = snippet.get("superChatDetails") or {}
+            texto = detalle.get("userComment") or None
+            clase = "super_chat"
+        else:
+            detalle = snippet.get("superStickerDetails") or {}
+            texto = None                     # el sticker no trae texto del fan
+            clase = "super_sticker"
+        # La cantidad va como texto legible (`amountDisplayString`, para la
+        # frase de la alerta) y en micros con su moneda: el Núcleo no
+        # convierte monedas. El texto del Super Chat viaja como `texto` del
+        # evento (queda registrado como interacción), pero la frase de
+        # `donacion` solo usa {nombre} y {cantidad}: el texto no se lee en
+        # la alerta, así que un texto que el filtro de salida rechazaría no
+        # llega al aire y la alerta de dinero sí se da.
+        return {**base, "tipo": "donacion", "texto": texto,
+                "datos": {**datos_base, "clase": clase,
+                          "cantidad": detalle.get("amountDisplayString") or "",
+                          "cantidad_micros": _micros(detalle.get("amountMicros")),
+                          "moneda": detalle.get("currency") or None}}
+    if tipo_yt == "newSponsorEvent":
+        detalle = snippet.get("newSponsorDetails") or {}
+        return {**base, "tipo": "sub", "texto": None,
+                "datos": {**datos_base, "clase": "membresia_nueva",
+                          "nivel": detalle.get("memberLevelName") or None,
+                          "es_mejora": bool(detalle.get("isUpgrade"))}}
+    if tipo_yt == "memberMilestoneChatEvent":
+        detalle = snippet.get("memberMilestoneChatDetails") or {}
+        return {**base, "tipo": "sub", "texto": detalle.get("userComment") or None,
+                "datos": {**datos_base, "clase": "membresia_hito",
+                          "nivel": detalle.get("memberCurrentLevelName") or None,
+                          "meses": detalle.get("memberTotalDurationMonths")}}
+    if tipo_yt == "membershipGiftingEvent":
+        detalle = snippet.get("membershipGiftingDetails") or {}
+        # Un solo evento `sub` de regalo con el total: el Núcleo usa su
+        # receta `sub_regalo` con {cantidad} = membresías regaladas. Una
+        # alerta por persona que recibe sería spam (y esos recibos llegan
+        # como `giftMembershipReceivedEvent`, que no se convierte).
+        return {**base, "tipo": "sub", "texto": None,
+                "datos": {**datos_base, "clase": "membresia_regalo", "es_regalo": True,
+                          "cantidad": detalle.get("giftMembershipsCount"),
+                          "nivel": detalle.get("giftMembershipsLevelName") or None}}
+    return None
 
 
 # ── el libro de la cuota ──────────────────────────────────────────
@@ -458,6 +523,10 @@ class AdaptadorYouTube:
         self._textos_en_vuelo: deque[str] = deque(maxlen=PROPIOS_MAX)
         self._candado_en_vuelo = threading.Lock()
         self._proxima_busqueda = 0.0
+        # Los tipos que llegan y NO se convierten en evento (#98): regalos
+        # recibidos y tipos desconocidos. Se cuentan por tipo, sin contenido,
+        # para que una novedad de YouTube se vea sin tumbar la ingesta.
+        self.conteo_tipos: dict[str, int] = {}
         self._dia_cuota_visto = presupuesto.dia if presupuesto is not None else None
         if presupuesto is not None:
             api.cobrar = self._anotar_cuota     # la API cobra cada llamada al libro, falle o no
@@ -540,6 +609,22 @@ class AdaptadorYouTube:
                             evento.get("mensaje_id"), intento, self.entrega_intentos, espera)
                 self.dormir(espera)
                 espera *= 2
+
+    def _contar_no_convertido(self, item: dict) -> None:
+        """Cuenta un item que no se convierte (#98), una sola vez por `id`.
+
+        Regalos recibidos y tipos desconocidos: se anota el TIPO en
+        `conteo_tipos` y en el log, nunca el contenido. El `id` pasa por el
+        registro de vistos para que una página repetida no lo cuente dos
+        veces (mismo criterio que los eventos entregados).
+        """
+        mensaje_id = item.get("id")
+        if mensaje_id and not self.vistos.registrar(str(mensaje_id)):
+            return
+        tipo = str((item.get("snippet") or {}).get("type") or "sin_tipo")
+        self.conteo_tipos[tipo] = self.conteo_tipos.get(tipo, 0) + 1
+        log.info("mensaje de YouTube de tipo %s: no se convierte en evento; contado (%d)",
+                 tipo, self.conteo_tipos[tipo])
 
     def _es_propio(self, evento: dict) -> bool:
         """¿Es un mensaje que este adaptador insertó? Vuelve por `list` como del canal dueño.
@@ -662,6 +747,7 @@ class AdaptadorYouTube:
         for item in pagina.get("items") or []:
             evento = evento_desde_mensaje(item)
             if evento is None:
+                self._contar_no_convertido(item)
                 continue
             if not self.vistos.registrar(evento["mensaje_id"]):
                 log.debug("mensaje reentregado por YouTube (%s): no se duplica", evento["mensaje_id"])
