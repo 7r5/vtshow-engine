@@ -32,6 +32,37 @@ def test_estado_dice_que_suena_la_voz_de_pruebas_y_por_que(tmp_path, capsys):
     assert "voz de PRUEBAS" in salida and "key de ElevenLabs" in salida
 
 
+def test_estado_dice_cuanto_pesa_la_cache_y_su_tope_sin_podar(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("VTSHOW_VOZ_CACHE_MAX_MB", "1")
+    assert vtshow(tmp_path, "decir", "Hola, soy una voz de pruebas", "--sin-sonido") == 0
+    capsys.readouterr()
+    assert vtshow(tmp_path, "estado") == 0
+    salida = capsys.readouterr().out
+    assert "1 audios" in salida and "de un tope de 1.0 MB" in salida, salida
+    monkeypatch.setenv("VTSHOW_VOZ_CACHE_MAX_MB", "0")
+    assert vtshow(tmp_path, "estado") == 0
+    assert "sin tope" in capsys.readouterr().out
+
+
+def test_estado_no_poda_aunque_la_cache_pase_del_tope(tmp_path, capsys, monkeypatch):
+    assert vtshow(tmp_path, "decir", "Hola, soy una voz de pruebas", "--sin-sonido") == 0
+    antes = sorted((tmp_path / "datos" / "voz").rglob("*.wav"))
+    assert antes
+    import os
+    for a in antes:
+        os.utime(a, (1, 1))                                                          # nada reciente que proteger
+    from vtshow.voz import servicio as mod
+    monkeypatch.setattr(mod, "tope_de_cache", lambda config, entorno=None: 1)       # un tope de 1 byte
+    assert vtshow(tmp_path, "estado") == 0
+    assert sorted((tmp_path / "datos" / "voz").rglob("*.wav")) == antes, "mirar el estado no borra nada"
+
+
+def test_un_tope_mal_escrito_se_dice_con_claridad(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("VTSHOW_VOZ_CACHE_MAX_MB", "2GB")
+    with pytest.raises(ValueError, match="VTSHOW_VOZ_CACHE_MAX_MB"):
+        vtshow(tmp_path, "estado")
+
+
 def test_decir_guarda_un_wav_completo_sin_gastar_ni_salir_a_la_red(tmp_path, capsys):
     destino = tmp_path / "hola.wav"
     assert vtshow(tmp_path, "decir", "Hola, soy una voz de pruebas", "--sin-sonido", "--guardar", str(destino)) == 0

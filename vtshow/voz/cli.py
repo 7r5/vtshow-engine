@@ -37,7 +37,7 @@ def _slug(args, personajes_de: Callable) -> str:
     return candidatos[0]
 
 
-def _servicio(args, datos_de: Callable, personajes_de: Callable) -> tuple[ServicioVoz, object]:
+def _servicio(args, datos_de: Callable, personajes_de: Callable, **kw) -> tuple[ServicioVoz, object]:
     from ..nucleo.app import leer_secretos
     slug = _slug(args, personajes_de)
     paquete = cargar_paquete(personajes_de(args) / slug)
@@ -46,7 +46,7 @@ def _servicio(args, datos_de: Callable, personajes_de: Callable) -> tuple[Servic
         entorno["VTSHOW_VOZ"] = "local"
     datos = datos_de(args)
     servicio = crear_servicio(paquete.personaje.voz, leer_secretos(datos, slug), datos, paquete.personaje.idioma, slug,
-                              entorno=entorno)
+                              entorno=entorno, **kw)
     return servicio, paquete
 
 
@@ -54,6 +54,19 @@ def _describir(servicio: ServicioVoz) -> str:
     quien = f"voz de PRUEBAS ({servicio.sintetizador.huella.split(':')[1]})" if servicio.de_pruebas \
         else "voz REAL (ElevenLabs)"
     return f"{quien}: {servicio.motivo}"
+
+
+def _mb(n: int) -> str:
+    return f"{n / (1024 * 1024):,.1f} MB"
+
+
+def _describir_cache(cache: dict) -> str:
+    """Cuánto pesa la caché de audio y contra qué tope (#128): el comando del manager para saber si el NAS se va llenando."""
+    tope = cache.get("tope_bytes")
+    if not tope:
+        return f"  {cache['audios']} audios, {_mb(cache['bytes'])}, sin tope (VTSHOW_VOZ_CACHE_MAX_MB o voz.cache_max_mb lo fija)"
+    return (f"  {cache['audios']} audios, {_mb(cache['bytes'])} de un tope de {_mb(tope)} "
+            f"({100 * cache['bytes'] / tope:.0f} %); se poda lo menos usado al pasarlo un 10 %")
 
 
 def _filtro_de(paquete, emocion: str | None):
@@ -77,11 +90,13 @@ def _sonar(dicho, sonido: bool) -> None:
 
 
 def cmd_estado(args, datos_de, personajes_de) -> int:
-    servicio, _ = _servicio(args, datos_de, personajes_de)
+    servicio, _ = _servicio(args, datos_de, personajes_de, podar_al_iniciar=False)     # mirar no poda
     print(_describir(servicio))
-    print("ffmpeg: disponible" if servicio.estado()["ffmpeg"] else
+    estado = servicio.estado()
+    print("ffmpeg: disponible" if estado["ffmpeg"] else
           "ffmpeg: falta — sin ffmpeg no se puede decodificar el MP3 de ElevenLabs (instálalo)")
     print(f"caché: {servicio.cache.carpeta}")
+    print(_describir_cache(estado["cache"]))
     return 0
 
 
