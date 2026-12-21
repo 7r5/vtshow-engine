@@ -936,3 +936,10 @@ Decisiones:
 | Rutas sin token | De todas las rutas de la API solo `GET /v1/salud` contesta 200 sin token; `/docs`, `/redoc`, `/openapi.json` y `/docs/oauth2-redirect` no existen salvo con `--docs` o `VTSHOW_API_DOCS=1` (desarrollo) | El puerto 8770 se publica en la red del NAS: sin token no hay por qué contar las rutas ni sus parámetros |
 | `/v1/salud` | Responde `{"ok", "version"}`, sin la lista de personajes | La lista la da `/v1/yo`, que sí exige token; nadie en el código leía `personajes` de la salud |
 | Interfaz de la API | `VTSHOW_API_BIND` en `.env`, con `0.0.0.0` por defecto | Es lo que el NAS ya hacía: cambiar el valor por defecto cortaría a quien llega por la LAN. El manager la cierra a la tailnet poniendo ahí la IP del NAS (ver `docs/despliegue-nas.md`) |
+
+## Nombres reales fuera del árbol (issue #124) (2026-12-21)
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| Nombre del canal en el árbol | Se quita también del árbol, sin excepción (decisión del manager, 2026-12-21): en la prosa se dice «el canal» y en los valores de ejemplo va `<canal>` | El repo es público y la regla de nombres reales no distingue entre el nombre del manager, el del personaje o el del canal |
+| Mutex de la cocina en el ejemplo | El ejemplo trae `<canal>Cocina-Global` como marcador: el valor real debe coincidir con el mutex del lanzador viejo y solo vive en la copia local de la PC, nunca en el repo | Cambiar el mutex real sin coordinarlo con el lanzador viejo rompería el cuidado mutuo entre la cocina nueva y la vieja |
