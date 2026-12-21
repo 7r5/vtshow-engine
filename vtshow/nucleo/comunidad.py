@@ -106,6 +106,9 @@ class Comunidad:
         c = self.db.uno("SELECT dia, mes FROM cumpleanos WHERE persona_id = ?", (pid,))
         p["cumpleanos"] = dict(c) if c else None
         p["reglas"] = self.reglas_vigentes(pid)
+        r = self.db.uno("SELECT puntos, nivel FROM ranking WHERE persona_id = ?", (pid,))
+        p["puntos"] = r["puntos"] if r else None
+        p["nivel"] = r["nivel"] if r else None
         return p
 
     def buscar(self, texto: str, limite: int = 20) -> list[dict]:
@@ -167,6 +170,57 @@ class Comunidad:
             "UPDATE interacciones SET texto = NULL WHERE texto IS NOT NULL AND borrar_texto_en IS NOT NULL "
             "AND borrar_texto_en <= ?", (self.reloj.ahora(),))
         return cur.rowcount
+
+    # ── ranking ───────────────────────────────────────────────────
+
+    def recalcular_ranking(self, cfg) -> int:
+        """Recalcula el ranking entero con la fórmula del personaje (`cfg`, el
+        `RankingYaml` de su `comunidad.yaml`); el motor solo ejecuta esos números.
+
+        Espejo del ranking.py del sistema actual sobre las tablas de aquí, por
+        persona canónica: cada interacción cuenta como comentario, salvo las de
+        tipo «respuesta_hilo», que cuentan con su propio peso; un «post distinto»
+        es una URL distinta en la misma red; un «día activo» es un día con
+        interacciones en la zona horaria del personaje. Quedan fuera quien no
+        sea fan y quien tenga vigente la regla «no_es_fan» (en el sistema actual:
+        manager, equipo y la propia VTuber, por su rol). Determinista: con los
+        mismos datos, la tabla queda igual. Regresa cuántos fans quedaron.
+        """
+        agg: dict[int, dict] = {}
+        for f in self.db.todos(
+                "SELECT idn.persona_id AS persona_id, i.tipo, i.red, i.url, i.ocurrio_en, i.clasificacion "
+                "FROM interacciones i JOIN identidades idn ON idn.id = i.identidad_id"):
+            pid = self.canonica(f["persona_id"])
+            e = agg.setdefault(pid, {"comentarios": 0, "respuestas_hilo": 0, "posts": set(),
+                                     "dias": set(), "positivos": 0, "negativos": 0})
+            if f["tipo"] == "respuesta_hilo":
+                e["respuestas_hilo"] += 1
+            else:
+                e["comentarios"] += 1
+            if f["url"]:
+                e["posts"].add((f["red"], f["url"]))
+            e["dias"].add(datetime.fromtimestamp(f["ocurrio_en"] / 1000, self.tz).date())
+            if f["clasificacion"] == "positivo":
+                e["positivos"] += 1
+            elif f["clasificacion"] in cfg.negativos:
+                e["negativos"] += 1
+        ahora = self.reloj.ahora()
+        with self.db.tx():
+            self.db.ejecutar("DELETE FROM ranking")
+            n = 0
+            for pid in sorted(agg):
+                p = self.db.uno("SELECT rol FROM personas WHERE id = ?", (pid,))
+                if p is None or p["rol"] != "fan" or self.tiene_regla(pid, "no_es_fan"):
+                    continue
+                e = agg[pid]
+                puntos = cfg.calcular(comentarios=e["comentarios"], respuestas_hilo=e["respuestas_hilo"],
+                                      posts_distintos=len(e["posts"]), dias_activos=len(e["dias"]),
+                                      positivos=e["positivos"], negativos=e["negativos"])
+                self.db.ejecutar(
+                    "INSERT INTO ranking (persona_id, puntos, nivel, calculado_en) VALUES (?, ?, ?, ?)",
+                    (pid, puntos, cfg.nivel_para(puntos), ahora))
+                n += 1
+        return n
 
     # ── lo que el personaje sabe de cada fan ──────────────────────
 
