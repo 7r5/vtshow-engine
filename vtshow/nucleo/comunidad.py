@@ -15,6 +15,7 @@ from ..reloj import Reloj, DIA
 
 TIPOS_PRIVADOS = ("dm", "whisper")
 RETENCION_PRIVADA_MS = 30 * DIA
+NOMBRE_OLVIDADA = "persona olvidada"     # lo que queda de una persona tras `olvidar()`; no vuelve al ranking
 
 
 class Comunidad:
@@ -209,8 +210,11 @@ class Comunidad:
             self.db.ejecutar("DELETE FROM ranking")
             n = 0
             for pid in sorted(agg):
-                p = self.db.uno("SELECT rol FROM personas WHERE id = ?", (pid,))
-                if p is None or p["rol"] != "fan" or self.tiene_regla(pid, "no_es_fan"):
+                p = self.db.uno("SELECT rol, nombre_publico FROM personas WHERE id = ?", (pid,))
+                # Una persona olvidada no vuelve al ranking: `olvidar()` borró su fila y recalcularla
+                # (sus interacciones siguen ahí, sin texto) deshacería el olvido.
+                if (p is None or p["rol"] != "fan" or p["nombre_publico"] == NOMBRE_OLVIDADA
+                        or self.tiene_regla(pid, "no_es_fan")):
                     continue
                 e = agg[pid]
                 puntos = cfg.calcular(comentarios=e["comentarios"], respuestas_hilo=e["respuestas_hilo"],
@@ -285,5 +289,5 @@ class Comunidad:
             self.db.ejecutar(
                 "UPDATE interacciones SET texto = NULL, url = NULL, restringida = 1 "
                 "WHERE identidad_id IN (SELECT id FROM identidades WHERE persona_id = ?)", (pid,))
-            self.db.ejecutar("UPDATE personas SET nombre_publico = 'persona olvidada', notas_internas = NULL "
-                             "WHERE id = ?", (pid,))
+            self.db.ejecutar("UPDATE personas SET nombre_publico = ?, notas_internas = NULL "
+                             "WHERE id = ?", (NOMBRE_OLVIDADA, pid))

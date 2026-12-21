@@ -151,3 +151,17 @@ def test_persona_unificada_suma_todas_sus_redes(p):
     canonica = p.comunidad.canonica(pid_a)
     assert _fila(p, canonica)["puntos"] == 20
     assert p.db.valor("SELECT COUNT(*) FROM ranking") == 1
+
+
+def test_una_persona_olvidada_no_vuelve_al_ranking(p):
+    """`olvidar()` borra su fila del ranking; recalcular al cerrar la siguiente sesión (sus interacciones siguen
+    ahí, sin texto) no puede deshacer el olvido."""
+    pid, iid = _fan(p, "Fan Olvidada")
+    _decir(p, iid, DIA1, clasificacion="positivo")
+    cfg = p.paquete.comunidad.ranking
+    p.comunidad.recalcular_ranking(cfg)
+    assert _fila(p, pid) is not None
+    p.comunidad.olvidar(pid)
+    assert _fila(p, pid) is None
+    assert p.comunidad.recalcular_ranking(cfg) == 0
+    assert _fila(p, pid) is None
