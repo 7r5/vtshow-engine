@@ -46,6 +46,54 @@ def test_pedir_escena_inicial_no_pide_nada_si_ya_esta_en_la_inicial():
     assert ordenes == []
 
 
+class _NucleoFalso:
+    """El Núcleo de mentira del bucle de reporte: responde el estado de la sesión."""
+
+    def __init__(self, sesion):
+        self.sesion = sesion
+        self.reportes = []
+
+    def reportar_pod(self, reporte):
+        self.reportes.append(reporte)
+        return {"sesion": self.sesion}
+
+
+class _ConductorFalso:
+    """Un Conductor recién reiniciado: sin tarea en curso y `ultima_tarea_en` en None."""
+
+    def __init__(self, sesion, tarea_en_curso=False):
+        self.nucleo = _NucleoFalso(sesion)
+        self.tarea_en_curso = tarea_en_curso
+        self.ultima_tarea_en = None
+
+
+def _vuelta(monkeypatch, sesion, tarea_en_curso=False):
+    from vtshow.conductor.servicio import _vuelta_de_reporte
+    pedidos = []
+    monkeypatch.setattr("vtshow.pod.reporte.armar_reporte",
+                        lambda cfg, url_escenas: {"escena": "GRACIAS"})
+    monkeypatch.setattr("vtshow.pod.reporte.pedir_escena_inicial",
+                        lambda url: pedidos.append(url) or True)
+    c = _ConductorFalso(sesion, tarea_en_curso)
+    _vuelta_de_reporte(c, object(), "http://pod")
+    assert len(c.nucleo.reportes) == 1, "la vuelta reporta antes de decidir"
+    return pedidos
+
+
+def test_un_conductor_recien_reiniciado_no_manda_la_escena_inicial_en_vivo(monkeypatch):
+    """Reinicio a media transmisión: el Núcleo dice «en_vivo» y la escena no se toca,
+    aunque para el Conductor (`ultima_tarea_en` en None) parezca que no hay show."""
+    assert _vuelta(monkeypatch, "en_vivo") == []
+
+
+def test_la_escena_inicial_se_pide_solo_sin_show_al_aire(monkeypatch):
+    assert _vuelta(monkeypatch, None) == ["http://pod"]       # sin sesión: el cierre anterior la dejó en GRACIAS
+    assert _vuelta(monkeypatch, "preflight") == ["http://pod"]
+    assert _vuelta(monkeypatch, "espera") == ["http://pod"]
+    assert _vuelta(monkeypatch, "cierre") == []               # el cierre es show: su escena no se toca
+    assert _vuelta(monkeypatch, "preflight", tarea_en_curso=True) == []
+
+
 def test_leer_pagina_sin_respuesta_no_inventa_nada():
     def atender(request):
         raise httpx.ConnectError("sin página", request=request)

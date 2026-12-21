@@ -386,8 +386,14 @@ def crear_app(nucleo: Nucleo, tokens: Tokens, *, programar_cada_s: float | None 
         """
         if cred.cliente != "conductor" or not ("*" in cred.personajes or slug in cred.personajes):
             raise SinPermiso("sin_permiso", "el estado del pod solo lo reporta el Conductor")
-        nucleo.personaje(slug).salud.reportar_pod(cuerpo)
-        return {"ok": True}
+        p = nucleo.personaje(slug)
+        p.salud.reportar_pod(cuerpo)
+        # La respuesta dice en qué estado está la sesión según el Núcleo: es la única
+        # fuente que sabe si hay show al aire. El Conductor la usa para decidir si
+        # puede pedir la escena inicial sin pisar un stream en vivo (un Conductor
+        # recién reiniciado no lo sabe por sí mismo; review de Claudio en #105).
+        s = p.fila.sesion_activa()
+        return {"ok": True, "sesion": s["estado"] if s else None}
 
     # Cerebro ──────────────────────────────────────────────────────
     @app.get(P + "/contexto")

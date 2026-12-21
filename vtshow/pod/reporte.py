@@ -60,7 +60,8 @@ def pedir_escena_inicial(url_escenas: str = "http://127.0.0.1:8773",
     El pod corre siempre y la receta de cierre deja la página en la escena de despedida:
     sin esto, el preflight del SIGUIENTE stream abortaba por «la página está en la escena
     GRACIAS». Pedirla es seguro solo sin show en curso (quien llama — el bucle de reporte
-    del Conductor — lo garantiza: no hay tarea ejecutándose ni reciente); la verificación
+    del Conductor — lo garantiza con el estado de la sesión que responde el Núcleo:
+    sin sesión activa o en `preflight`/`espera`, nunca en vivo); la verificación
     sigue siendo del preflight, que lee la escena de vuelta en el reporte.
     """
     cliente = cliente or httpx.Client(timeout=2.0)
