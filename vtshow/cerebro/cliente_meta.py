@@ -105,8 +105,11 @@ class ClienteMeta:
                     salida=int(uso.get("completion_tokens") or 0),
                     extra={"campos_de_uso": campos_de_uso(uso), "conteos_de_uso": conteos})
         base["cacheados"] = min(base["cacheados"], base["entrada"])
-        # El razonamiento se cobra como salida. Si Meta lo cuenta aparte de `completion_tokens` (el total supera
-        # entrada + salida justo por esos tokens), se suma; si ya viene dentro, no se toca: nunca se cuenta doble.
+        # El razonamiento se cobra como salida. Confirmado con la llamada real del 2026-12-17 y con la doc
+        # oficial de Meta (issue #37, 2026-12-21): `reasoning_tokens` viene DENTRO de `completion_tokens`, así
+        # que la suma de abajo queda como red de seguridad SIN USO con la contabilidad actual de Meta: solo
+        # sumaría si un día el total superara entrada + salida justo por los tokens de razonamiento (que
+        # vinieran aparte). Nunca se cuenta doble.
         razonado = conteos.get("reasoning_tokens", 0)
         if razonado and conteos.get("total_tokens", 0) - base["entrada"] - base["salida"] >= razonado:
             base["salida"] += razonado
