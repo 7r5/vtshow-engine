@@ -44,8 +44,10 @@ def corre(paths: list[str], archivo: str) -> bool:
 
 def _paths_de_pod_yml() -> list[str]:
     flujo = yaml.safe_load(POD_YML.read_text("utf-8"))
-    # Sin «paths» el workflow corre con cualquier archivo: equivale a ["**"].
-    return flujo.get("on", flujo.get(True))["pull_request"].get("paths", ["**"])
+    # Sin «paths» el workflow corre con cualquier archivo: equivale a ["**"]. Sin filtro, «pull_request:» queda vacío
+    # y YAML lo lee como None, no como un diccionario.
+    pull_request = flujo.get("on", flujo.get(True))["pull_request"] or {}
+    return pull_request.get("paths", ["**"])
 
 
 def _modulo_a_archivo(modulo: str, carpetas: tuple[Path, ...]) -> Path | None:
