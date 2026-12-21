@@ -184,3 +184,48 @@ def test_long_poll_toma_en_menos_de_2_segundos(datos, personajes_dir):
     hilo.join(10)
     assert resultado["r"]["clave_idempotencia"] == "sub-1"
     assert resultado["s"] < 2
+
+
+def test_el_conductor_reporta_el_estado_del_pod_y_nadie_mas(api, p):
+    """El reporte del pod (#28) llega por su propio endpoint y queda en la salud del personaje."""
+    cliente, t = api
+    reporte = {"pagina_ms": 100, "escena": "YA COMENZAMOS", "audio_db": -18.0, "mediamtx": True, "ffmpeg": True}
+    r = cliente.post("/v1/personajes/pixela/pod", json=reporte, headers=h(t["conductor"]))
+    assert r.status_code == 200
+    guardado, edad = p.salud.reporte_pod()
+    assert guardado is not None and guardado.model_dump() == reporte and edad is not None and edad < 1000
+    r = cliente.post("/v1/personajes/pixela/pod", json=reporte, headers=h(t["ingesta"]))
+    assert r.status_code == 403, "el estado del pod solo lo reporta el Conductor"
+
+
+def test_el_reporte_del_pod_no_refresca_el_latido_del_conductor(api, p):
+    """Reportar el pod no mantiene vivo al Conductor: su latido solo lo mueve su sondeo."""
+    cliente, t = api
+    assert p.salud.ultimo("conductor") is None
+    reporte = {"pagina_ms": 100, "escena": "YA COMENZAMOS", "audio_db": -18.0, "mediamtx": True, "ffmpeg": True}
+    r = cliente.post("/v1/personajes/pixela/pod", json=reporte, headers=h(t["conductor"]))
+    assert r.status_code == 200
+    assert p.salud.ultimo("conductor") is None, "el reporte del pod refrescó el latido del Conductor"
+    assert p.salud.ultimo("pod") is not None
+
+
+def test_el_reporte_del_pod_responde_el_estado_de_la_sesion(api, p):
+    """La respuesta de `POST /pod` trae la sesión según el Núcleo: con ella el Conductor
+    decide si puede pedir la escena inicial sin pisar un show al aire (#105)."""
+    cliente, t = api
+    reporte = {"pagina_ms": 100, "escena": "YA COMENZAMOS", "audio_db": -18.0, "mediamtx": True, "ffmpeg": True}
+    r = cliente.post("/v1/personajes/pixela/pod", json=reporte, headers=h(t["conductor"]))
+    assert r.status_code == 200 and r.json()["sesion"] is None
+    ahora = p.reloj.ahora()
+    p.abrir_sesion(turno_ref=None, inicio=ahora, fin=ahora + 60 * 60 * 1000)
+    r = cliente.post("/v1/personajes/pixela/pod", json=reporte, headers=h(t["conductor"]))
+    assert r.status_code == 200 and r.json()["sesion"] == "preflight"
+
+
+def test_un_reporte_del_pod_mal_formado_se_rechaza_y_no_se_guarda(api, p):
+    """Un `audio_db` que no es número es un 422 del modelo tipado, no un TypeError en el preflight."""
+    cliente, t = api
+    reporte = {"pagina_ms": 100, "escena": "YA COMENZAMOS", "audio_db": "fuerte", "mediamtx": True, "ffmpeg": True}
+    r = cliente.post("/v1/personajes/pixela/pod", json=reporte, headers=h(t["conductor"]))
+    assert r.status_code == 422
+    assert p.salud.reporte_pod() == (None, None)
