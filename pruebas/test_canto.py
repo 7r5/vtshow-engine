@@ -220,6 +220,21 @@ def test_el_balanceo_fuera_de_ritmo_avisa_una_vez_y_sigue(p, reloj):
     assert json.loads(paso_cantar(p, tid)["verificacion"])["deriva_max_ms"] == 150
 
 
+@pytest.mark.parametrize("deriva, avisa", [(0, False), (79, False), (80, False), (-80, False), (81, True), (-81, True), (150, True)])
+def test_la_regla_de_los_80_ms_es_exacta_con_un_reloj_falso(p, reloj, deriva, avisa):
+    """#126: la regla del balanceo (más de 80 ms de deriva, en cualquier sentido, avisa; 80 justos no) se prueba con el
+    desfase inyectado, sin navegador ni reloj real: así no depende de qué tan cargada vaya la máquina de CI."""
+    en_vivo(p, reloj)
+    tid = cancion_en_fila(p, reloj)
+    m = Mundo(p, reloj, deriva_ms=deriva)
+    pasar_gracia(p, reloj)
+    m.vaciar()
+    assert p.fila.detalle(tid)["estado"] == "hecha"
+    avisos = [a for a in alarmas(p) if "fuera del ritmo" in a["mensaje"]]
+    assert len(avisos) == (1 if avisa else 0)
+    assert json.loads(paso_cantar(p, tid)["verificacion"])["deriva_max_ms"] == abs(deriva)
+
+
 def test_el_fin_tiene_que_sostenerse(p, reloj):
     """Un «terminó» que dura menos de 2 s (el medio se reinicia) no cierra la canción."""
     en_vivo(p, reloj)
