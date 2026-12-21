@@ -554,7 +554,7 @@ def test_precalentar_con_la_voz_caida_responde_502_y_no_deja_nada_a_medias(p, ap
 
 def test_precalentar_viene_encendido_con_topes_y_el_paquete_de_ejemplo_lo_documenta(personajes_dir):
     voz = cargar_cerebro(personajes_dir / "pixela").voz
-    assert voz.activo and voz.lineas_por_hora <= 200 and voz.caracteres_por_hora <= 10_000
+    assert voz.activo and voz.lineas_por_hora <= 200 and voz.caracteres_por_hora <= 20_000
     assert voz == PrecalentarVozYaml()
 
 

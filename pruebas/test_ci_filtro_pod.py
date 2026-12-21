@@ -1,8 +1,10 @@
-"""El filtro de rutas de pod.yml (qué cambios de un PR hacen correr el CI del pod) no se queda corto.
+"""pod.yml corre en cada PR: ningún archivo que el pod lee puede quedarse sin dispararlo.
 
-pod.yml parte de «todo» y quita lo que el pod no lee. Si el pod empieza a leer algo de lo quitado (un import nuevo, un
-ayudante de pruebas), un PR que lo rompa pasaría sin que corra el pod. Esta prueba calcula lo que el pod y sus pruebas
-leen de verdad (imports, también los de dentro de funciones) y exige que un cambio en cada archivo dispare pod.yml.
+pod.yml ya no trae filtro de rutas (decisión del manager, #132: la protección de main exige sus checks en todo PR
+y un check que nunca reporta bloquea el merge). Sin filtro, todo cambio dispara el workflow y la exigencia se
+cumple sola; esta prueba lo verifica igual que antes — calcula lo que el pod y sus pruebas leen de verdad
+(imports, también los de dentro de funciones) y exige que un cambio en cada archivo dispare pod.yml — y vigila
+que el filtro no vuelva a aparecer.
 """
 from __future__ import annotations
 
@@ -42,7 +44,10 @@ def corre(paths: list[str], archivo: str) -> bool:
 
 def _paths_de_pod_yml() -> list[str]:
     flujo = yaml.safe_load(POD_YML.read_text("utf-8"))
-    return flujo.get("on", flujo.get(True))["pull_request"]["paths"]
+    # Sin «paths» el workflow corre con cualquier archivo: equivale a ["**"]. Sin filtro, «pull_request:» queda vacío
+    # y YAML lo lee como None, no como un diccionario.
+    pull_request = flujo.get("on", flujo.get(True))["pull_request"] or {}
+    return pull_request.get("paths", ["**"])
 
 
 def _modulo_a_archivo(modulo: str, carpetas: tuple[Path, ...]) -> Path | None:
@@ -121,5 +126,7 @@ def test_el_pod_corre_con_lo_que_lo_construye_o_lo_configura():
     for archivo in ("pyproject.toml", "despliegue/pod/Dockerfile", "despliegue/pod/compose.yaml", ".github/workflows/pod.yml",
                     "vtshow/pod/arranque.py", "vtshow/avatar/__init__.py"):
         assert corre(paths, archivo), archivo
+    # Y también con lo que antes el filtro excluía: sin filtro no hay ahorro, pero todo PR reporta los checks
+    # que la protección de main exige (#132).
     for archivo in ("docs/decisiones.md", "README.md", "vtshow/cerebro/__init__.py", "vtshow/cocina/__init__.py"):
-        assert not corre(paths, archivo), f"{archivo}: el filtro ya no ahorra nada"
+        assert corre(paths, archivo), f"{archivo}: pod.yml ya no trae filtro de rutas (#132)"

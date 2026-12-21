@@ -5,9 +5,9 @@ on:
   push:
     branches: [main]
   pull_request:
-    # Un PR que solo toca documentación no corre el CI completo: lo cubre docs.yml (ligero). Los .md de personajes/ NO se
-    # ignoran: son la biblia y las recetas, y las pruebas y los shows simulados las leen.
-    paths-ignore: ['docs/**', '*.md']
+    # Sin filtro de rutas (decisión del manager, #132): corre en CADA PR. La protección de main exige los checks de
+    # este workflow y un check requerido que nunca reporta bloquea el merge para siempre; con el paths-ignore
+    # anterior, un PR de solo documentación nunca los disparaba y quedaba imposible de mezclar.
 
 # Permisos mínimos (#132): los jobs solo leen el código; ninguno escribe en el repo ni en los PR.
 permissions:
