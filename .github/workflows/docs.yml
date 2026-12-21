@@ -33,3 +33,5 @@ jobs:
         run: pytest pruebas/test_secretos_en_el_repo.py
       - name: La prueba del despliegue del NAS (la única que lee un .md, docs/despliegue-nas.md)
         run: pytest pruebas/test_despliegue_mcp_bind.py
+      - name: Cada comando `vtshow …` de la documentación existe en la CLI (#134; es lo que un PR de solo documentación puede romper)
+        run: pytest pruebas/test_docs_comandos.py
