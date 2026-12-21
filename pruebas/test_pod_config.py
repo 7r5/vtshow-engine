@@ -51,6 +51,12 @@ def test_valores_del_hito_por_defecto():
     assert (c.ancho, c.alto, c.fps, c.kbps, c.clave_cada_s, c.preset) == (1280, 720, 30, 3000, 2, "veryfast")
     assert c.fotogramas_por_clave == 60 and c.tam == "1280x720" and c.monitor == "escena.monitor"
     assert c.destino == "rtmp://mediamtx:1935/escena" and c.reposo_s == 8.0 and c.audio_retardo_ms == 0
+    assert c.ffmpeg_sin_thp is True                      # FFmpeg sin páginas enormes (issue #15)
+
+
+def test_las_paginas_enormes_de_ffmpeg_solo_vuelven_a_proposito():
+    assert Config.desde_entorno({"VTSHOW_POD_FFMPEG_THP": "1"}).ffmpeg_sin_thp is False
+    assert Config.desde_entorno({"VTSHOW_POD_FFMPEG_THP": "0"}).ffmpeg_sin_thp is True
 
 
 def test_todo_se_puede_ajustar_por_el_entorno():

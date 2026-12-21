@@ -16,6 +16,7 @@ for p in /proc/[0-9]*; do
     ffmpeg|chromium|chrome|Xvfb|pulseaudio|mediamtx)
       printf '%s pid %s: ' "$c" "${p#/proc/}"
       grep -E '^(Rss|Anonymous|AnonHugePages):' "$p/smaps_rollup" 2>/dev/null | tr -s ' ' | tr '\n' ' '
+      grep -E '^THP_enabled:' "$p/status" 2>/dev/null | tr -s ' \t' ' ' | tr '\n' ' '
       echo "| edad: $(ps -o etime= -p "${p#/proc/}" 2>/dev/null | tr -d ' ')"
       ;;
   esac

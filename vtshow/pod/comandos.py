@@ -6,6 +6,7 @@ fotograma clave cada 2 s (Twitch pide ese intervalo). Lo demás se ajusta con la
 from __future__ import annotations
 
 from pathlib import Path
+import sys
 
 from .config import Config
 
@@ -90,6 +91,19 @@ def argv_captura_pantalla(c: Config, *, destino: str | None = None) -> list[str]
     if destino:
         return base + ["-q:v", "5", "-y", destino]
     return base + ["-pix_fmt", "gray", "-f", "rawvideo", "-"]
+
+
+def argv_sin_thp(argv: list[str]) -> list[str]:
+    """`argv` lanzado con las páginas enormes (THP) apagadas: ver `vtshow.pod.sin_thp` y el issue #15."""
+    return [sys.executable, "-m", "vtshow.pod.sin_thp", "--", *argv]
+
+
+def argv_ffmpeg_pod(c: Config) -> list[str]:
+    """El comando con el que el pod lanza FFmpeg: sin THP salvo que `ffmpeg_sin_thp` esté apagado
+    (`VTSHOW_POD_FFMPEG_THP=1`, solo para medir el «antes»). La marca es de Linux: en otro sistema
+    no hay THP que apagar y FFmpeg arranca tal cual."""
+    a = argv_ffmpeg(c)
+    return argv_sin_thp(a) if c.ffmpeg_sin_thp and sys.platform.startswith("linux") else a
 
 
 def argv_ffmpeg(c: Config) -> list[str]:

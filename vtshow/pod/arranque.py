@@ -537,7 +537,7 @@ def construir_servicios(c: Config, estado: EstadoPod) -> list[Servicio]:
         Servicio("chromium", cmd.argv_chromium(c), entorno=ambiente, listo=lambda: pantalla_pinta(c),
                  espera_s=espera, log=logs / "chromium.log", gracia_s=8.0,
                  reposo_s=c.reposo_s, antes=lambda: escribir_perfil_chromium(c)),
-        Servicio("ffmpeg", cmd.argv_ffmpeg(c), entorno=ambiente, listo=ffmpeg_listo(estado), espera_s=espera,
+        Servicio("ffmpeg", cmd.argv_ffmpeg_pod(c), entorno=ambiente, listo=ffmpeg_listo(estado), espera_s=espera,
                  senal_de_cierre=signal.SIGINT, gracia_s=10.0, log=logs / "ffmpeg.log",
                  al_stdout=estado.linea_progreso, al_stderr=lambda l: (estado.linea_advertencia(l), _registrar(f"ffmpeg: {l.rstrip()}")),
                  cierre_normal=(0, 255), antes=lambda: esperar_destino(c)),         # FFmpeg sale con 255 al recibir SIGINT: es su cierre normal
