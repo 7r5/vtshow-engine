@@ -190,11 +190,40 @@ El servicio `respaldo` copia todas las bases con la API de respaldo de SQLite ca
 
 Mientras el manager no elija el destino, **sigue sin haber copia fuera del pool**. El servicio `copia-fuera` del compose ya está listo y apagado (`profiles: ["copia-fuera"]`): copia cada 24 h el respaldo más reciente de cada base a otra carpeta, comprueba que la copia es idéntica (SHA-256) y sana (`integrity_check`), conserva 14 días (siempre quedan las 3 más nuevas) y deja en el destino `copia-fuera.json` con la fecha, los bytes y el hash de cada copia.
 
-1. **Elige el destino** (decisión del manager): un disco externo o un equipo de la red privada, montado en el NAS. No sirve una carpeta del mismo pool. Si es una nube o un equipo ajeno, el cifrado del lado nuestro va en ese destino (p. ej. un volumen cifrado): `copiar-respaldos` copia el archivo tal cual y no cifra.
+1. **Elige el destino** (decisión del manager): un disco externo o un equipo de la red privada, montado en el NAS. Para esto solo (sin nube) no sirve una carpeta del mismo pool. Si es una nube o un equipo ajeno, el cifrado del lado nuestro va en ese destino: `copiar-respaldos` copia el archivo tal cual y no cifra. **La nube elegida es Google Drive: ver la sección siguiente** (ahí esta carpeta es solo de paso y sí puede estar en el mismo pool).
 2. En `.env`: `VTSHOW_COPIA_FUERA_HOST=<la carpeta montada>`. Debe existir y poder escribirla el uid 1000 (como `/tmp/restaurado` abajo); si no existe, el servicio falla en vez de crearla en el mismo disco.
 3. `docker compose -f despliegue/compose.yaml --profile copia-fuera up -d copia-fuera`.
 4. **La alarma:** la salud del servicio es la edad de la última copia **completa**; con más de 26 h (o si una base no se pudo copiar, o nunca hubo copia) queda `unhealthy`. A mano: `vtshow copiar-respaldos --revisar --destino <la carpeta de afuera>` sale con 1 y dice por qué. Para probarla, apaga el servicio un día y mira que pase a `unhealthy` (hasta entonces solo está probada con relojes falsos).
 5. **Restaurar desde la copia** (misma receta de arriba, con la carpeta de afuera como origen): `vtshow restaurar <copia-fuera>/anfitrion/<archivo>.db /restaurado/anfitrion.db`, y lo mismo con cada `<slug>`; luego `migrar` y comparar los conteos de filas con los del origen.
+
+### La copia en la nube: Google Drive cifrado (issue #127)
+
+El manager eligió **Google Drive** (21 dic 2026) como la copia fuera del pool. Las bases traen datos de fans, así que se cifra de NUESTRO lado antes de subir: Google solo ve archivos con nombre y contenido ilegibles. Piezas:
+
+- `copia-fuera` (arriba) sigue dejando el respaldo más reciente de cada base en una carpeta de paso (`VTSHOW_COPIA_FUERA_HOST`). Con la nube esa carpeta **puede estar en el mismo pool**: la copia de verdad es la de Drive.
+- `copia-nube` (servicio apagado, perfil `copia-nube`) la sube cada hora **cifrada** con `rclone` (`crypt`: contenido, nombres de archivo y de carpeta) y solo con el permiso `drive.file` de Google (ve únicamente lo que ella misma sube, no el resto del Drive). Después **comprueba** lo subido con `rclone cryptcheck` y solo entonces cuenta la copia como buena; conserva 14 días (siempre las 3 más nuevas de cada base) y deja `copia-nube.json` en el volumen `nube-estado`. La imagen (`despliegue/Dockerfile.nube`) es la del Núcleo más `rclone` en versión fija, comprobado contra su SHA-256.
+- **La alarma:** la salud del servicio es la edad de la última copia **verificada en la nube**; con más de 26 h, o si nunca hubo una, queda `unhealthy`. A mano: `vtshow subir-copias --revisar --copia /copia --estado /estado` (dentro del contenedor) sale con 1 y dice por qué.
+
+**Lo que solo el manager puede hacer, en persona y una sola vez:**
+
+1. **Dos frases largas** (la clave y la sal del cifrado, distintas, de 20 caracteres o más). `vtshow nube-configurar` puede inventarlas y mostrarlas una vez, o las escribe él dos veces. Se guardan **fuera del NAS** (gestor de contraseñas y papel): sin ellas, lo que hay en Drive no se puede abrir nunca, y si se pierden no hay cómo recuperarlas.
+2. **El permiso de Google, una vez, desde su PC con navegador:** `rclone authorize "drive" "eyJzY29wZSI6ImRyaXZlLmZpbGUifQ"`, elegir la cuenta de Google donde irán las copias y aceptar el permiso. rclone imprime un código (una línea que empieza con `{`); **se pega solo en la terminal del NAS cuando `nube-configurar` lo pide**: no va en un chat, un issue ni un archivo del repo.
+3. Decir **qué cuenta de Google** es.
+
+**Pasos del NAS:**
+
+1. En `.env`: `VTSHOW_COPIA_FUERA_HOST=<carpeta de paso>` y `VTSHOW_NUBE_CONFIG_HOST=<carpeta nueva, 0700, dueño uid 1000, fuera del repo>`. Si no existen, el servicio falla en vez de crearlas en cualquier lado.
+2. Construir (primero el Núcleo, luego la imagen de la nube): `docker compose -f despliegue/compose.yaml build nucleo` y `docker compose -f despliegue/compose.yaml --profile copia-nube build copia-nube`.
+3. **Configurarla (la corre el manager, en una terminal de verdad; Muse no ve las claves ni el código de Google):**
+
+```
+docker compose -f despliegue/compose.yaml --profile copia-nube run --rm --no-deps -it copia-nube vtshow nube-configurar
+```
+
+   Pide el código de Google y las dos frases, escribe `rclone.conf` (0600) en `VTSHOW_NUBE_CONFIG_HOST` y **se prueba solo**: sube un archivo de prueba, lo comprueba, confirma que su nombre en Drive NO se lee y lo borra. Si algo falla no deja la configuración a medias. `--forzar` la reemplaza.
+4. Encender: `docker compose -f despliegue/compose.yaml --profile copia-fuera --profile copia-nube up -d copia-fuera copia-nube` (la nube espera a que `copia-fuera` tenga una copia sana).
+5. **Probar la alarma** (hasta entonces solo está probada con relojes falsos): apagar `copia-nube` un día y ver que pasa a `unhealthy`.
+6. **Restaurar desde Drive** (con las dos frases y el permiso de Google en cualquier equipo con `rclone`; `vtshow nube-configurar --config <archivo>` arma el `rclone.conf` allí): `rclone copy nube:anfitrion /tmp/desde-drive/anfitrion --include "*.db"`, y luego, como en la receta de abajo, `vtshow restaurar /tmp/desde-drive/anfitrion/<archivo>.db /restaurado/anfitrion.db`, lo mismo con cada `<slug>`, `migrar` y comparar los conteos de filas con los del origen.
 
 ### Restaurar de verdad (procedimiento probado en el NAS el 2026-12-19)
 

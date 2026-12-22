@@ -482,6 +482,40 @@ def cmd_copiar_respaldos(args) -> int:
         time.sleep(args.cada_h * 3600)
 
 
+def cmd_subir_copias(args) -> int:
+    """Sube la copia de paso a la nube cifrada (#127), o con --revisar dice si la última subida verificada está al día."""
+    from .reloj import RelojReal
+    from . import respaldo_nube
+    reloj = RelojReal()
+    copia = Path(args.copia)
+    if args.revisar:
+        al_dia, texto = respaldo_nube.revisar(Path(args.estado or args.copia), reloj, maximo_h=args.maximo_h)
+        print(("✓ " if al_dia else "✗ ") + texto)
+        return 0 if al_dia else 1
+    ejecutar = respaldo_nube.ejecutor(args.rclone)
+    while True:
+        try:
+            estado = respaldo_nube.subir(copia, args.remoto, reloj, ejecutar=ejecutar, conservar_dias=args.conservar_dias,
+                                         estado_en=args.estado)
+        except respaldo_nube.NubeError as e:                     # rclone no existe o se colgó: se dice y se reintenta
+            estado = {"errores": [str(e)]}
+        for e in estado["errores"]:
+            print(f"✗ {e}", flush=True)
+        if estado.get("sin_cambios"):
+            print("· la última copia de paso ya está verificada en la nube", flush=True)
+        elif not estado["errores"]:
+            print(f"✓ {len(estado['subidas'])} archivo(s) cifrados en {args.remoto} y verificados; "
+                  f"{estado['borradas']} vieja(s) borradas de la nube", flush=True)
+        if not args.cada_min:
+            return 1 if estado["errores"] else 0
+        time.sleep(args.cada_min * 60)
+
+
+def cmd_nube_configurar(args) -> int:
+    from . import nube_config
+    return nube_config.main_interactivo(args.config, args.forzar, args.rclone)
+
+
 def cmd_restaurar(args) -> int:
     from .respaldo import restaurar
     destino = restaurar(Path(args.respaldo), Path(args.destino), forzar=args.forzar)
@@ -851,6 +885,23 @@ def crear_parser() -> argparse.ArgumentParser:
     s.add_argument("--revisar", action="store_true", help="no copia: sale con 1 si la última copia completa tiene más de --maximo-h")
     s.add_argument("--maximo-h", type=float, default=26, help="la edad máxima de la última copia completa para --revisar")
     s.set_defaults(f=cmd_copiar_respaldos)
+    s = sub.add_parser("subir-copias", help="sube la carpeta de paso de `copiar-respaldos` a la nube CIFRADA (rclone crypt), la "
+                                            "comprueba con cryptcheck y deja su estado; con --revisar dice si la última subida está al día")
+    s.add_argument("--copia", required=True, help="la carpeta de paso que llena `copiar-respaldos` (<copia>/<base>/*.db)")
+    s.add_argument("--estado", help="la carpeta donde se guarda copia-nube.json (por defecto, la misma carpeta de paso)")
+    s.add_argument("--remoto", default="nube:", help="el remoto CIFRADO de rclone (lo escribe `nube-configurar`; por defecto «nube:»)")
+    s.add_argument("--rclone", default="rclone", help="el ejecutable de rclone")
+    s.add_argument("--conservar-dias", type=int, default=14, help="cuántos días de copias quedan en la nube (siempre las 3 más nuevas)")
+    s.add_argument("--cada-min", type=float, default=0, help="revisa y sube lo nuevo cada tantos minutos (0: una sola vez)")
+    s.add_argument("--revisar", action="store_true", help="no sube: sale con 1 si la última copia verificada en la nube tiene más de --maximo-h")
+    s.add_argument("--maximo-h", type=float, default=26, help="la edad máxima de la copia verificada para --revisar")
+    s.set_defaults(f=cmd_subir_copias)
+    s = sub.add_parser("nube-configurar", help="la configuración guiada de la copia en la nube (Google Drive cifrado): la corre el manager, "
+                                               "en una terminal; pide el código de Google y las claves con la escritura oculta")
+    s.add_argument("--config", default="/config/rclone.conf", help="dónde se escribe rclone.conf (0600, fuera del repo)")
+    s.add_argument("--rclone", default="rclone", help="el ejecutable de rclone")
+    s.add_argument("--forzar", action="store_true", help="reemplazar una configuración que ya existe")
+    s.set_defaults(f=cmd_nube_configurar)
     s = sub.add_parser("restaurar", help="restaura una base desde un respaldo (el origen debe ser un archivo "
                                          "de respaldo, sin un -wal al lado; no una base viva)")
     s.add_argument("respaldo", help="archivo de respaldo de origen (sin -wal al lado)")

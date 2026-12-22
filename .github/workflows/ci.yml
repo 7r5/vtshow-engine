@@ -38,6 +38,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
+      - name: rclone en la versión de la imagen de la nube (la copia cifrada se prueba con rclone de verdad; mismo instalador y mismos SHA-256)
+        run: |
+          set -eu
+          sudo python3 despliegue/instalar_rclone.py $(grep -v '^#' despliegue/rclone.version)
+          rclone version
       - run: pip install -e ".[dev]"
       - run: python -c "import sqlite3; print('SQLite', sqlite3.sqlite_version)"
       # El avatar web se prueba en un Chromium de verdad y con Node: sin ellos las pruebas FALLAN, no se saltan.
@@ -57,6 +62,7 @@ jobs:
       - run: pytest -n logical --dist worksteal
         env:
           VTSHOW_EXIGIR_NAVEGADOR: "1"
+          VTSHOW_EXIGIR_RCLONE: "1"
       - name: Show simulado de 2 horas
         run: vtshow simular --slug pixela --horas 2
       - name: Show simulado de 2 horas con el Cerebro real (contra un OpenAI de mentiras)
@@ -119,6 +125,15 @@ jobs:
       # La imagen oficial de Python desde el espejo de Google: el inicio de sesión
       # anónimo de Docker Hub falla a veces en los runners (401) y no es de vtshow.
       - run: docker build -f despliegue/Dockerfile --build-arg BASE=mirror.gcr.io/library/python:3.12-slim -t vtshow-nucleo .
+      - name: La imagen de la copia en la nube (Núcleo + rclone fijado y comprobado) se construye y arranca
+        run: |
+          docker build -f despliegue/Dockerfile.nube --build-arg BASE_NUCLEO=vtshow-nucleo -t vtshow-nucleo-nube .
+          docker run --rm vtshow-nucleo-nube rclone version
+          docker run --rm vtshow-nucleo-nube vtshow subir-copias --help > /dev/null
+          # sin carpeta de paso con copia no hay nada que decir de la nube: la alarma se pone sola, no se queda muda
+          code=0
+          docker run --rm vtshow-nucleo-nube vtshow subir-copias --revisar --copia /tmp --estado /estado || code=$?
+          test "$code" = 1
       - name: Las páginas del avatar y de las escenas viajan en la imagen (package-data)
         run: |
           docker run --rm vtshow-nucleo python -c "
