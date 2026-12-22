@@ -144,6 +144,8 @@ eso). v2 hace lo mismo en `vtshow/nucleo/pedidos.py`.
 | Una sola entrada (#174) | Pedir otra vez una canción reutiliza la que hay (mismo título y artista, o mismo link si a uno le falta el título); la que falló se reintenta en la misma entrada | El 2026-12-22 una canción llegó a seis filas, con dos «listas» |
 | Otro link del manager | Es otra versión: entrada nueva que, al estar lista, descarta las anteriores y se queda con sus pedidos | Regenerar no debe dejar viva la mala, ni quedarse sin ninguna si la nueva falla |
 | `borrar_cancion` | Descarta todas las entradas de ese título (y artista, si se da): no se cocina lo pendiente, no suena lo que esperaba, se corta la que suena y el chat no la revive; una orden nueva del manager sí | Una borrada volvió a sonar sola por su duplicado |
+| Cantar o generar (#177) | `pedir_cancion` responde qué hizo: `camino` es `cantar`, `generar` o `ya_se_genera`, con la frase en `detalle` (sin stream abierto no promete que ya suena) | El manager no tiene que saber de antemano cuál de las dos toca |
+| `tocar_cancion` (#177) | Solo canta una que está «lista»; si no lo está, la rechaza diciendo por qué y no manda nada a la cocina | Para volver a poner una canción hubo que insertar el pedido a mano en la base |
 | Sin aprobación | Como se decidió para v2: el pedido va directo a la cocina | El Director pedía clic del manager; v2 es automático |
 
 ## Canto (2026-12-16)

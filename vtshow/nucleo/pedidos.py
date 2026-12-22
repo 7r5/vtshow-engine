@@ -314,32 +314,71 @@ def _cantada_hoy(p: "NucleoPersonaje", cancion_id: int) -> bool:
 
 def desde_manager(p: "NucleoPersonaje", *, titulo: str, artista: str | None, url: str | None, cuando: str,
                   comando_id: int | None) -> int:
-    if cuando not in PRIORIDAD_CANCION:
-        raise InvarianteRota("cuando_invalido", "cuando debe ser ya, entre_bloques o al_cierre")
+    return pedido_del_manager(p, titulo=titulo, artista=artista, url=url, cuando=cuando,
+                              comando_id=comando_id)["pedido_id"]
+
+
+def pedido_del_manager(p: "NucleoPersonaje", *, titulo: str, artista: str | None, url: str | None, cuando: str,
+                       comando_id: int | None) -> dict:
+    """«Produce esta canción»: la canta si ya la tiene, si no la genera; dice cuál de los caminos tomó (#177)."""
+    _cuando_valido(cuando)
     ahora = p.reloj.ahora()
-    texto = f"{titulo} — {artista or ''}".strip(" —")
     with p.db.tx():
         actual = next(iter(buscar(p, titulo, artista, url)), None)
         if actual and url and url != actual["fuente_url"] and actual["estado"] in ("lista", "en_cocina", "pedida"):
             artista, actual = artista or actual["artista"], None      # otro link: otra versión
-        lista = actual is not None and actual["estado"] == "lista"
+        if actual is not None and actual["estado"] == "lista":
+            return _cantar_lista(p, actual, cuando=cuando, comando_id=comando_id, texto=_texto_pedido(titulo, artista))
+        generando = actual is not None and actual["estado"] in ("en_cocina", "pedida")
         if actual is None:
             cancion_id = p.db.ejecutar(
                 "INSERT INTO canciones (titulo, artista, fuente_url, estado, creada_en) "
                 "VALUES (?, ?, ?, 'en_cocina', ?)", (titulo, artista, url, ahora)).lastrowid
         else:
             cancion_id = actual["id"]
-            if not lista:
-                _volver_a_cocinar(p, cancion_id, url, ahora)
-        pedido_id = p.db.ejecutar(
-            "INSERT INTO pedidos_cancion (origen, texto_original, comando_id, cancion_id, estado, cuando, creado_en, "
-            " actualizado_en) VALUES ('manager', ?, ?, ?, ?, ?, ?, ?)",
-            (texto, comando_id, cancion_id, "lista" if lista else "en_produccion", cuando, ahora, ahora)).lastrowid
-    if not lista:
-        p.cocina_encolar(cancion_id, PRIORIDAD_COCINA_MANAGER)
-    elif cuando != "al_cierre":
+            _volver_a_cocinar(p, cancion_id, url, ahora)
+        pedido_id = _anotar_del_manager(p, cancion_id, _texto_pedido(titulo, artista), "en_produccion", cuando, comando_id)
+    p.cocina_encolar(cancion_id, PRIORIDAD_COCINA_MANAGER)
+    camino, detalle = (("ya_se_genera", "ya se está generando: la canto cuando esté lista") if generando else
+                       ("generar", "no la tengo lista: la voy a generar"))
+    return {"pedido_id": pedido_id, "cancion_id": cancion_id, "camino": camino, "detalle": detalle}
+
+
+def cantar_lista(p: "NucleoPersonaje", cancion: dict, *, cuando: str, comando_id: int | None) -> dict:
+    """«Ponla»: canta una entrada que ya está «lista». Nunca cocina."""
+    _cuando_valido(cuando)
+    with p.db.tx():
+        return _cantar_lista(p, cancion, cuando=cuando, comando_id=comando_id,
+                             texto=_texto_pedido(cancion["titulo"], cancion["artista"]))
+
+
+def _cuando_valido(cuando: str) -> None:
+    if cuando not in PRIORIDAD_CANCION:
+        raise InvarianteRota("cuando_invalido", "cuando debe ser ya, entre_bloques o al_cierre")
+
+
+def _texto_pedido(titulo: str, artista: str | None) -> str:
+    return f"{titulo} — {artista or ''}".strip(" —")
+
+
+def _anotar_del_manager(p: "NucleoPersonaje", cancion_id: int, texto: str, estado: str, cuando: str,
+                        comando_id: int | None) -> int:
+    ahora = p.reloj.ahora()
+    return p.db.ejecutar(
+        "INSERT INTO pedidos_cancion (origen, texto_original, comando_id, cancion_id, estado, cuando, creado_en, "
+        " actualizado_en) VALUES ('manager', ?, ?, ?, ?, ?, ?, ?)",
+        (texto, comando_id, cancion_id, estado, cuando, ahora, ahora)).lastrowid
+
+
+def _cantar_lista(p: "NucleoPersonaje", cancion: dict, *, cuando: str, comando_id: int | None, texto: str) -> dict:
+    pedido_id = _anotar_del_manager(p, cancion["id"], texto, "lista", cuando, comando_id)
+    if cuando == "al_cierre":
+        detalle = "ya la tengo: la canto al cierre"
+    else:
         encolar_cancion(p, dict(p.db.uno("SELECT * FROM pedidos_cancion WHERE id = ?", (pedido_id,))))
-    return pedido_id
+        detalle = ("ya la tengo: la canto" if p.fila.sesion_con_voz() else
+                   "ya la tengo: la canto cuando abra el stream")
+    return {"pedido_id": pedido_id, "cancion_id": cancion["id"], "camino": "cantar", "detalle": detalle}
 
 
 def cancion_lista(p: "NucleoPersonaje", cancion_id: int, *, archivo_ref: str, sha256: str, duracion_ms: int,
