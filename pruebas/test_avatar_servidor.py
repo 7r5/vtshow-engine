@@ -66,7 +66,7 @@ def test_el_avatar_de_pixela_completo_se_levanta_y_la_pagina_recibe_sus_40_estad
     for archivo in ("motor.js", "avatar.js", "estilo.css"):
         assert http.get(f"/web/{archivo}").status_code == 200
     assert "javascript" in http.get("/web/motor.js").headers["content-type"], "los módulos de ES necesitan el tipo de JavaScript"
-    assert http.get("/web/motor.js").headers["cache-control"] == "no-store"
+    assert http.get("/web/motor.js").headers["cache-control"] == "no-cache"
 
 
 def _problemas(copia):
@@ -147,6 +147,20 @@ def test_una_clave_de_dedo_en_avatar_yaml_no_se_ignora(arte, tmp_path):
 ])
 def test_solo_se_sirve_lo_que_debe(http, ruta):
     assert http.get(ruta).status_code in (404, 422), ruta
+
+
+def test_nada_de_lo_que_la_pagina_pide_se_sirve_con_no_store(http, tmp_path):
+    """#116: con `Cache-Control: no-store` el Chromium del pod deja abierta una memoria compartida de 2 MiB por CADA
+    petición de la página (reporta cada 250 ms: ~240 descriptores por minuto sin meseta). `no-cache` pide lo mismo
+    (revalidar siempre) y no la deja. El conteo real de descriptores del renderer lo vigila `pod.yml` con el Chromium
+    de la imagen; aquí solo la cabecera."""
+    respuestas = [http.get(r) for r in ("/", "/web/avatar.js", "/arte/capas/feliz-cuerpo.png", "/audio/c.mp3", "/v1/ordenes",
+                                        "/v1/estado", "/v1/salud")]
+    respuestas.append(http.post("/v1/estado", json={"listo": True}))
+    respuestas.append(http.post("/v1/ordenes", json={"tipo": "callar"}))
+    for r in respuestas:
+        assert r.status_code == 200, (r.request.url, r.status_code)
+        assert r.headers["cache-control"] == "no-cache", r.request.url
 
 
 def test_el_audio_y_las_capas_se_sirven(http, tmp_path):

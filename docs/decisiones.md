@@ -519,7 +519,7 @@ que no existe no se crea vacía. El canto desde la carpeta montada aparte se pru
 (mezcla sin silencios, SHA-256 válido) suena entera dentro del pod y una mezcla alterada en el disco no suena, porque su SHA ya no es el del plan.
 **Sin medir ni probar con el arte real.** Con el de verdad (los archivos de las 16 escenas, un modelo de 133 capas, un videoclip de reacción
 con sonido) falta: CPU/memoria/fotogramas con esta página (las mediciones de 2 h y de 3 h fueron con la de prueba), lectura desde una carpeta de Windows
-montada en Docker Desktop (el show manda `no-store`), y la letra del karaoke (en Linux, la del sistema). **Nada de esto está aprobado.**
+montada en Docker Desktop (el show manda `no-cache`: Chromium revalida cada imagen), y la letra del karaoke (en Linux, la del sistema). **Nada de esto está aprobado.**
 
 ## Pendientes de verificar antes del primer stream real
 
@@ -1034,3 +1034,12 @@ Del 17 al 21 de diciembre `ci` de `main` falló 8 veces sin que nada del código
 | Quién configura | `vtshow nube-configurar` lo corre el manager en una terminal real: pide el código de Google y las frases (o las genera y las muestra una vez), escribe `rclone.conf` (0600, fuera del repo) y **se prueba solo** (sube, comprueba, confirma que el nombre en Drive no se lee y borra la prueba) | Que ningún secreto pase por Muse ni por un archivo del repo |
 | rclone | En la imagen `despliegue/Dockerfile.nube` (Núcleo + rclone 1.68.2 con su SHA-256 por arquitectura, `despliegue/rclone.version`); en CI, la misma versión con el mismo instalador | Una versión fija y comprobada; si cambia el hash, la imagen no se construye |
 | Qué NO está probado | La conversación real con Google (el permiso, la cuota, los límites de la API): las pruebas usan `rclone` de verdad con un almacenamiento local en lugar de Drive, con el mismo `crypt`. Falta, en el NAS: configurar, la primera subida, la alarma apagando el servicio y restaurar desde Drive con los conteos de filas | Solo se prueba con la cuenta real: `Refs #127`, no `Closes` |
+
+## La fuga de descriptores del renderer de Chromium: la causa era `Cache-Control: no-store` (issue #116) (2026-12-22)
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| Causa | Con `Cache-Control: no-store` en la respuesta, el Chromium deja abierta una región de memoria compartida (`memfd`) de **2 MiB por cada petición** que hace la página, aunque la respuesta pese 11 bytes. La página reporta su estado cada 250 ms (la escena y el avatar): unos 480 descriptores por minuto sin meseta, y unos 1 000 MB por minuto de memoria compartida reservada (sin tocar, pero mapeada) | Medido el 22 dic en Chromium 158.0.8127.88 (el de Playwright) con Xvfb y los mismos flags del pod, con la página real y arte de mentiras: 124 → 284 `memfd` en 20 s, todos de 2 097 152 bytes. Quitar `fetch` de la página en caliente detuvo la fuga; en una página mínima con un servidor de prueba la causa quedó en esa sola cabecera (HTTP/1.1 sin ella, o con `nosniff`, no la deja; `no-cache` y `max-age=0, must-revalidate` tampoco) |
+| Arreglo | Los dos servidores (escenas y avatar) mandan `Cache-Control: no-cache` en lugar de `no-store`: se revalida siempre (ETag y Last-Modified de `FileResponse`), nunca se sirve una copia vieja, y no se deja el descriptor | Pedía lo mismo que `no-store` para el arte (que cambia en el disco entre una escena y otra) sin la fuga. Con el arreglo, la página real quedó en 4 `memfd` planos durante más de 2 minutos |
+| Qué NO prueba | Que el Chromium del pod (el de la imagen Debian) quede plano durante 3 h: eso lo dice la medición con la sección «Descriptores del renderer de Chromium» del informe | Lo vigila ahora `pod.yml` con el Chromium de la imagen (45 s sin crecer más de 40 descriptores), y el issue #116 sigue abierto hasta que una medición larga lo confirme |
+| Por qué no basta `ulimits` | El tope de 1 048 576 del PR #115 solo retrasaba el SIGTRAP; la fuga también puede agotar los mapeos de memoria del proceso (`vm.max_map_count`, 65 530 por defecto) mucho antes: ~8 por segundo llenan eso en ~2 h | Es una hipótesis aún sin medir en la PC; si la página se congela antes, es el primer lugar donde mirar |
