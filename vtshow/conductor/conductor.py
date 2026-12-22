@@ -277,7 +277,7 @@ class Conductor:
             if not arranco:
                 # No arrancó: se limpia y se reintenta desde cero (aún no se oyó nada).
                 self.escena.detener_medio()
-                self.escena.canto_cerrar(None)
+                self.escena.canto_cerrar(plan.get("expresion_final"))
                 return None
             return self._vigilar_canto(tid, paso, clave)
         raise ValueError(f"tipo de paso desconocido: {tipo}")
@@ -352,7 +352,7 @@ class Conductor:
             ahora = self.reloj.ahora()
             if e.get("guia_al_aire"):
                 self.escena.detener_medio()
-                self.escena.canto_cerrar(None)
+                self.escena.canto_cerrar(plan.get("expresion_final"))
                 raise _PasoPerdido("la voz guía salió al aire: se cortó la canción")
             estado = e.get("estado")
             if estado == "desconocido":
@@ -383,7 +383,7 @@ class Conductor:
         tope = int(plan["duracion_ms"]) + MINUTO
         if not self._esperar(tid, mirar, tope):
             self.escena.detener_medio()
-            self.escena.canto_cerrar(None)
+            self.escena.canto_cerrar(plan.get("expresion_final"))
             raise _PasoPerdido("la canción no terminó a tiempo", "aviso")
 
         final = plan.get("expresion_final")
@@ -426,14 +426,45 @@ class Conductor:
         return max(15 * SEGUNDO, len(texto) * 150)
 
     def _volver_a_en_vivo(self, tarea: dict) -> None:
-        """Receta de recuperación: nunca dejar el stream en CANTO, con música colgada o en otra escena."""
+        """Receta de recuperación: nunca dejar el stream en CANTO, con música colgada, en otra escena o
+        con la cara de canto puesta tras cortar una canción."""
         if not tarea.get("pasos"):
             return
         if self.escena.musica_activa():
             self.escena.musica_detener()
-        if not self.escena.canto_limpio():
+        cara = self._cara_de_reposo(tarea)
+        falta_cerrar = not self.escena.canto_limpio() or bool(cara and self.avatar.actual() != cara)
+        if falta_cerrar:
             self.escena.detener_medio()
-            self.escena.canto_cerrar(None)
+            self.escena.canto_cerrar(cara)
+        self._cambiar_a_en_vivo(tarea)
+        if falta_cerrar:
+            self._confirmar_cierre(tarea, cara)
+
+    @staticmethod
+    def _cara_de_reposo(tarea: dict) -> str | None:
+        """La cara con la que queda el avatar tras una canción (`expresion_final` del plan); None si no canta."""
+        for paso in tarea.get("pasos") or []:
+            if paso["tipo"] == "cantar":
+                return paso["parametros"]["plan"].get("expresion_final")
+        return None
+
+    def _confirmar_cierre(self, tarea: dict, cara: str | None) -> None:
+        """Se lee que la canción cortada quedó limpia y con la cara de reposo; si no, se vuelve a mandar.
+        No usa `_esperar`: la tarea ya terminó y el latido la daría por interrumpida otra vez."""
+        for intento in range(3):
+            if intento:
+                self.escena.canto_cerrar(cara)
+            tope = self.reloj.ahora() + self.espera_escena_ms
+            while True:
+                if self.escena.canto_limpio() and (not cara or self.avatar.actual() == cara):
+                    return
+                if self.reloj.ahora() >= tope:
+                    break
+                self.reloj.dormir(self.sondeo_ms)
+        self.nucleo.reportar("aviso", f"tarea {tarea['id']}: tras cortar el canto quedó letra, guía o la cara equivocada")
+
+    def _cambiar_a_en_vivo(self, tarea: dict) -> None:
         if self.escena.actual() == self.escena_en_vivo:
             return
         self.escena.detener_medio()
