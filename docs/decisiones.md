@@ -141,6 +141,9 @@ eso). v2 hace lo mismo en `vtshow/nucleo/pedidos.py`.
 | Lo que no es pedido | «me encanta cómo cantas», «esa canción es hermosa», «canta algo», «canta una de Juan Gabriel» siguen como plática: el Cerebro responde y pregunta cuál | Mejor preguntar que cocinar una canción que nadie pidió |
 | Duplicados | Si ya va en camino: «ya está en la fila». Si ya la cantó hoy: «pídeme otra». Si está cocinada de otro día: se canta sin volver a cocinarla | Reglas del Director; la cocina es lo caro |
 | Límites | 5 min entre pedidos (en silencio) y a lo más 2 pendientes por fan; el manager y el equipo sin límites | Igual que el sistema actual |
+| Una sola entrada (#174) | Pedir otra vez una canción reutiliza la que hay (mismo título y artista, o mismo link si a uno le falta el título); la que falló se reintenta en la misma entrada | El 2026-12-22 una canción llegó a seis filas, con dos «listas» |
+| Otro link del manager | Es otra versión: entrada nueva que, al estar lista, descarta las anteriores y se queda con sus pedidos | Regenerar no debe dejar viva la mala, ni quedarse sin ninguna si la nueva falla |
+| `borrar_cancion` | Descarta todas las entradas de ese título (y artista, si se da): no se cocina lo pendiente, no suena lo que esperaba, se corta la que suena y el chat no la revive; una orden nueva del manager sí | Una borrada volvió a sonar sola por su duplicado |
 | Sin aprobación | Como se decidió para v2: el pedido va directo a la cocina | El Director pedía clic del manager; v2 es automático |
 
 ## Canto (2026-12-16)

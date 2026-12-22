@@ -223,13 +223,25 @@ def saltar_cancion(p, args, cid):
     return {"cancelada": pendiente["id"]}
 
 
+def borrar_cancion(p, args, cid):
+    """«Borra esa canción»: se va con sus duplicados, no suena lo que estaba en fila y el chat no la revive."""
+    titulo = _texto(args, "titulo")
+    borradas = pedidos.borrar(p, titulo, args.get("artista"))
+    if not borradas:
+        raise Rechazado("cancion_desconocida", f"no tengo una canción «{titulo}»")
+    for c in borradas:
+        _app(p).anfitrion.cocina_cancelar(p.slug, c["id"])
+    return {"borradas": borradas}
+
+
 def genero_cancion(p, args, cid):
     """«Esa es ranchera», «la 12 empieza en rock y a los 2:10 se vuelve cumbia»."""
     from . import canto
     cancion_id = args.get("cancion_id")
     if cancion_id is None:
         titulo = _texto(args, "titulo")
-        fila = p.db.uno("SELECT id FROM canciones WHERE titulo = ? COLLATE NOCASE ORDER BY id DESC LIMIT 1", (titulo,))
+        fila = p.db.uno("SELECT id FROM canciones WHERE titulo = ? COLLATE NOCASE AND estado <> 'descartada' "
+                        "ORDER BY id DESC LIMIT 1", (titulo,))
         if fila is None:
             raise Rechazado("cancion_desconocida", f"no tengo una canción «{titulo}»")
         cancion_id = fila["id"]
@@ -256,7 +268,8 @@ def destrabar_cocina(p, args, cid):
         raise Rechazado("trabajo_ajeno", "ese trabajo es de otro personaje")
     r = app.anfitrion.cocina_destrabar(int(trabajo_id), accion)
     if accion == "descartar":
-        p.db.ejecutar("UPDATE canciones SET estado = 'fallida' WHERE id = ? AND estado <> 'lista'", (t["cancion_ref"],))
+        p.db.ejecutar("UPDATE canciones SET estado = 'fallida' WHERE id = ? AND estado NOT IN ('lista','descartada')",
+                      (t["cancion_ref"],))
     return {"trabajo_id": r["id"], "estado": r["estado"]}
 
 
@@ -413,6 +426,7 @@ CATALOGO: dict[str, Comando] = {c.nombre: c for c in [
     Comando("evitar", "bajo", "no vuelvas a decir eso", evitar),
     Comando("pedir_cancion", "bajo", "produce esta canción y mándala", pedir_cancion),
     Comando("saltar_cancion", "medio", "brinca esa canción", saltar_cancion),
+    Comando("borrar_cancion", "medio", "borra esa canción y no la vuelvas a poner", borrar_cancion),
     Comando("destrabar_cocina", "medio", "la cocina se atoró: reintenta o descarta", destrabar_cocina),
     Comando("genero_cancion", "bajo", "esa canción es ranchera (o cambia de género a la mitad)", genero_cancion),
     Comando("agregar_a_cierre", "bajo", "al despedirte di…", agregar_a_cierre),
@@ -445,6 +459,7 @@ ARGUMENTOS: dict[str, dict[str, str]] = {
     "pedir_cancion": {"titulo": "título de la canción", "artista": "opcional", "url": "opcional: link de la canción",
                       "cuando": "ya, entre_bloques (por defecto) o al_cierre"},
     "saltar_cancion": {},
+    "borrar_cancion": {"titulo": "título de la canción a borrar", "artista": "opcional: solo la de ese artista"},
     "destrabar_cocina": {"accion": "reintentar o descartar",
                          "trabajo_id": "opcional: por defecto la cocina atorada de este personaje"},
     "genero_cancion": {"genero": "género de la canción", "cancion_id": "la canción (o «titulo»)",
