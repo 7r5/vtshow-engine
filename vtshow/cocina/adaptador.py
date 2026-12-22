@@ -34,6 +34,19 @@ def _con_lo_oido(c: letra_oida.Contraste | None) -> str:
     return f"; lo que Whisper oyó ni la confirma ni la contradice (coincide {c.coincidencia:.0%} de {c.palabras} palabras)"
 
 
+def _aviso_de_letra(hallada: letra_internet.Encontrada, alineada: letra_internet.Alineada) -> str:
+    """Qué letra se puso y cómo se le dieron los tiempos; sin texto de la letra."""
+    otra = ""
+    if not hallada.misma_edicion:
+        otra = f"; es de otra versión ({hallada.artista or 'sin artista'}, {round(hallada.duracion_s)} s): revísala"
+    if alineada.modo == letra_internet.TEXTO:
+        e = alineada.emparejado
+        return (f"letra de internet ({hallada.fuente}): {len(alineada.lineas)} líneas, con los tiempos puestos según lo "
+                f"que Whisper oyó ({e.apoyadas} de {e.palabras} palabras){otra}")
+    return (f"letra de internet ({hallada.fuente}): {len(alineada.lineas)} líneas alineadas con la voz "
+            f"(desfase {alineada.desfase_s:+.2f} s){_con_lo_oido(alineada.contraste)}{otra}")
+
+
 @dataclass(frozen=True)
 class Tiempos:
     sondeo_s: float = 0.5           # cada cuánto se mira si la cocina terminó
@@ -410,8 +423,13 @@ class Adaptador:
             transcrita = json.loads((self.cfg.canciones / f"cancion-{kid}-letra.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             transcrita = None
-        crudo = self._letra_de_internet(tr, datos, duracion_ms, avisos, letra_oida.oidas_de(transcrita))
-        if crudo is None:
+        # Con la letra de internet encendida, en pantalla va esa o ninguna: la transcripción se equivoca demasiado para
+        # mostrarla y solo sirve para comprobar y colocar la de internet. Apagada, vale la de la cocina.
+        if self.letras is not None and (self.letras_activas is None or self.letras_activas()):
+            crudo = self._letra_de_internet(tr, datos, duracion_ms, avisos, letra_oida.oidas_de(transcrita))
+            if crudo is None:
+                avisos.append("sin letra en pantalla: ninguna de internet se pudo comprobar para esta canción")
+        else:
             crudo = transcrita
             if crudo is None:
                 avisos.append("sin letra: la cocina no dejó su transcripción")
@@ -453,22 +471,19 @@ class Adaptador:
 
     def _letra_de_internet(self, tr: Trabajo, datos: dict, duracion_ms: int, avisos: list[str],
                            oidas: list[letra_oida.Oida] | None = None) -> dict | None:
-        """La letra con tiempos de internet, ALINEADA con la voz de esta canción (la envolvente que ya se midió) y
-        contrastada con lo que Whisper sí oyó (`oidas`); si no encaja, no se usa. Regresa `{"lineas": [...]}` en segundos como la cocina, o None: entonces vale la que
-        transcribió la cocina. Que falle o no encuentre NUNCA estorba la entrega."""
-        if self.letras is None or not tr.artista:
-            return None
-        if self.letras_activas is not None and not self.letras_activas():      # apagado en la config, sin reiniciar
-            return None
+        """La letra de internet con los tiempos de ESTA canción: el texto de internet manda; la voz y lo que Whisper
+        oyó (`oidas`) lo colocan y evitan una letra ajena o corrida (ver `letra_internet.evaluar`). Regresa
+        `{"lineas": [...]}` en segundos como la cocina, o None: entonces la canción sale sin letra. Que falle o no
+        encuentre NUNCA estorba la entrega."""
         if not datos.get("boca"):
             avisos.append("letra de internet sin buscar: sin envolvente de la voz no hay con qué validarla")
             return None
         try:
-            hallada = self.letras.buscar(tr.titulo, tr.artista, duracion_ms / 1000.0)
-            if hallada is None:
+            elegida = letra_internet.elegir(self.letras.candidatas(tr.titulo, tr.artista, duracion_ms / 1000.0),
+                                            datos["boca"], duracion_ms, oidas)
+            if elegida is None:
                 log.info("trabajo %s: no hay letra sincronizada en internet", tr.id)
                 return None
-            alineada = letra_internet.alinear(hallada, datos["boca"], duracion_ms, oidas)
         except letra_internet.LetraNoDisponible as e:
             log.warning("trabajo %s: no pude buscar la letra: %s", tr.id, e)
             avisos.append(f"letra de internet: {e}"[:200])
@@ -481,9 +496,8 @@ class Adaptador:
             log.exception("trabajo %s: falló la búsqueda de la letra", tr.id)
             avisos.append(f"letra de internet: falló la búsqueda ({e.__class__.__name__})")
             return None
-        avisos.append(f"letra de internet ({hallada.fuente}): {len(alineada.lineas)} líneas alineadas con la voz "
-                      f"(desfase {alineada.desfase_s:+.2f} s){_con_lo_oido(alineada.contraste)}")
-        return {"idioma": None, "lineas": alineada.lineas}
+        avisos.append(_aviso_de_letra(*elegida))
+        return {"idioma": None, "lineas": elegida[1].lineas}
 
     def _averiguar_genero(self, tr: Trabajo, datos: dict, avisos: list[str]) -> None:
         """Las etiquetas de género de internet. Que falle o no encuentre NUNCA estorba la entrega: queda un aviso y el

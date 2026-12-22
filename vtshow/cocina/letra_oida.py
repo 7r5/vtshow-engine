@@ -47,6 +47,11 @@ FIN_LINEA_MAX_S = 12.0      # una línea sin siguiente dura, a lo más, esto
 PARECIDO_MIN = 0.8          # dos palabras de 5+ letras son «la misma» (Whisper oye casi igual) con este parecido
 PISO_MAD = 0.03             # el ruido de los demás desfases nunca se toma por menos que esto (evita pico infinito)
 
+APOYO_HUECO = 2             # una palabra emparejada solo cuenta si hay otra pareja a esto o menos en la letra Y en lo oído
+COBERTURA_MIN = 0.30        # fracción de lo oído que está, en orden, en la letra, para decir que es la letra de esta canción
+APOYADAS_MIN = 20           # y cuántas palabras, como mínimo
+PALABRA_S = 0.6             # lo que dura una palabra cantada, para repartir las de una línea
+
 CONFIRMA, CONTRADICE, NO_CONFIRMA, SIN_DATOS = "confirma", "contradice", "no_confirma", "sin_datos"
 
 
@@ -209,3 +214,80 @@ def contrastar(lineas: list[tuple[float, str]], oidas: list[Oida], desfase_s: fl
     else:
         veredicto = NO_CONFIRMA
     return Contraste(veredicto, len(oidas_h), c0, p0, desfase_s + k_texto * PASO_S, c1, p1)
+
+
+@dataclass(frozen=True)
+class Ancla:
+    """Una palabra de la letra que Whisper oyó: cuándo dice la letra que va y cuándo se oyó."""
+    linea: int                          # posición de su línea entre las que se dieron
+    t_letra_s: float
+    t_oida_s: float
+
+
+@dataclass(frozen=True)
+class Emparejado:
+    palabras: int                       # palabras oídas que cuentan
+    apoyadas: int                       # las que están en la letra, en el mismo orden y junto a otra
+    cobertura: float                    # apoyadas / palabras
+    anclas: list[Ancla]
+
+    @property
+    def es_esta_letra(self) -> bool:
+        return self.apoyadas >= APOYADAS_MIN and self.cobertura >= COBERTURA_MIN
+
+
+def _comun_en_orden(a: list[str], b: list[str]) -> list[tuple[int, int]]:
+    """Las parejas (i, j) de la subsecuencia común más larga, contando como iguales las palabras parecidas."""
+    iguales: dict[tuple[str, str], bool] = {}
+
+    def igual(x: str, y: str) -> bool:
+        r = iguales.get((x, y))
+        if r is None:
+            r = iguales[(x, y)] = _parecidas(x, y)
+        return r
+
+    n, m = len(a), len(b)
+    largo = [[0] * (m + 1) for _ in range(n + 1)]
+    for i in range(n - 1, -1, -1):
+        fila, abajo, x = largo[i], largo[i + 1], a[i]
+        for j in range(m - 1, -1, -1):
+            mejor = abajo[j] if abajo[j] > fila[j + 1] else fila[j + 1]
+            if abajo[j + 1] >= mejor and igual(x, b[j]):
+                mejor = abajo[j + 1] + 1
+            fila[j] = mejor
+    out, i, j = [], 0, 0
+    while i < n and j < m:
+        if largo[i][j] == largo[i + 1][j + 1] + 1 and igual(a[i], b[j]):
+            out.append((i, j))
+            i, j = i + 1, j + 1
+        elif largo[i + 1][j] >= largo[i][j + 1]:
+            i += 1
+        else:
+            j += 1
+    return out
+
+
+def emparejar(lineas: list[tuple[float, str]], oidas: list[Oida]) -> Emparejado:
+    """Busca lo que Whisper oyó DENTRO de la letra (inicio_s, texto) por el orden de las palabras, sin mirar las horas:
+    así sirve también para otra edición o un cover, con los tiempos corridos. Una palabra suelta que coincide no dice
+    nada (cualquier letra comparte «que» o «corazón»): solo cuentan las que tienen otra pareja al lado."""
+    oidas_h = _horas_de_las_palabras(oidas)
+    letra: list[tuple[int, float, str]] = []
+    for k, (inicio, texto) in enumerate(lineas):
+        ps = palabras(texto)
+        if not ps:
+            continue
+        sigue = lineas[k + 1][0] if k + 1 < len(lineas) else math.inf
+        dura = max(0.0, min(sigue - inicio, FIN_LINEA_MAX_S, PALABRA_S * (len(ps) + 1)))
+        letra += [(k, inicio + (n + 0.5) / len(ps) * dura, p) for n, p in enumerate(ps)]
+    letra = letra[:MAX_PALABRAS]
+    if not oidas_h or not letra:
+        return Emparejado(len(oidas_h), 0, 0.0, [])
+    pares = _comun_en_orden([p for _, _, p in letra], [p for _, p in oidas_h])
+    apoyados: set[int] = set()
+    for x in range(len(pares) - 1):
+        (i, j), (i2, j2) = pares[x], pares[x + 1]
+        if i2 - i <= APOYO_HUECO and j2 - j <= APOYO_HUECO:
+            apoyados |= {x, x + 1}
+    anclas = [Ancla(letra[pares[x][0]][0], letra[pares[x][0]][1], oidas_h[pares[x][1]][0]) for x in sorted(apoyados)]
+    return Emparejado(len(oidas_h), len(anclas), len(anclas) / len(oidas_h), anclas)
