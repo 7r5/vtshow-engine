@@ -1,5 +1,6 @@
 """`vtshow cocina rehacer-letra` (#60): solo la letra de lo ya cocinado, sin tocar el audio. Letras inventadas."""
 import json
+import wave
 
 import pytest
 from fastapi.testclient import TestClient
@@ -56,7 +57,8 @@ def test_el_ensayo_dice_y_no_cambia_nada(p, cliente, lista):
     assert r["ensayo"] and r["estados"] == {"rehecha": 1} and lineas_de(p, lista["cid"]) == lista["antes"]
 
 
-@pytest.mark.parametrize("caso, estado", [("sin_voz", "sin_voz_original"), ("otra_mezcla", "sin_sus_archivos"),
+@pytest.mark.parametrize("caso, estado", [("sin_voz", "sin_voz_original"), ("voz_de_otra", "sin_voz_original"),
+                                          ("otra_mezcla", "sin_sus_archivos"),
                                           ("sin_oido", "sin_sus_archivos"), ("sin_red", "internet_no_respondio"),
                                           ("rara", "fallo")])
 def test_lo_que_no_se_puede_rehacer_se_queda_como_estaba(p, cliente, lista, caso, estado):
@@ -64,6 +66,9 @@ def test_lo_que_no_se_puede_rehacer_se_queda_como_estaba(p, cliente, lista, caso
     letras = LetrasFalsas(lista["letra"])
     if caso == "sin_voz":
         cfg.ruta_voz_original(kid).unlink()
+    elif caso == "voz_de_otra":                                  # la carpeta de trabajo se reusó con otra canción
+        with wave.open(str(cfg.ruta_voz_original(kid)), "wb") as w:
+            w.setnchannels(1), w.setsampwidth(2), w.setframerate(8000), w.writeframes(bytes(2 * 8000 * 3))
     elif caso == "otra_mezcla":
         (cfg.canciones / f"cancion-{kid}-completa.mp3").write_bytes(b"otra cancion con el mismo numero")
     elif caso == "sin_oido":

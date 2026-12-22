@@ -189,7 +189,8 @@ que la letra de internet sea de esa canción. Todo es automático, sin revisión
    de 10 s de donde se oyó. Si queda menos de la mitad de la letra (o menos de 8 líneas), se prueba la siguiente
    candidata.
 4. **Las líneas largas salen en pedazos** de a lo más 44 letras, uno tras otro, cortados en la puntuación o entre frases
-   y sin dejar una palabra sola (`partir.py`). Cada pedazo entra cuando se canta su primera palabra.
+   y sin dejar una palabra sola (`partir.py`). Cada pedazo entra cuando se canta su primera palabra. Ninguno pasa como un
+   destello: el que duraría menos de un segundo se queda un poco más, entra un poco antes o se junta con su vecino.
 
 El aviso de la entrega dice qué pasó: «N líneas, alineadas con la voz original», «es de otra versión (…): revísala», o
 «sin letra en pantalla: ninguna de internet se pudo comprobar».
@@ -202,7 +203,8 @@ El aviso de la entrega dice qué pasó: «N líneas, alineadas con la voz origin
   <carpeta de la cocina>\alineador\Scripts\python -m pip install stable-ts-whisperless==2.19.1 faster-whisper
   ```
 
-  y en `cocina-pc.yaml`: `alineador_python: <carpeta de la cocina>\alineador\Scripts\python.exe`. La voz original se toma
+  y en `cocina-pc.yaml`: `alineador_python: <carpeta de la cocina>\alineador\Scripts\python.exe`. No necesita `ffmpeg`
+  en el PATH: el audio lo lee PyAV, que viene con faster-whisper. La voz original se toma
   de `voz_original` (por defecto, donde la deja Demucs dentro de la carpeta de trabajo). El modelo se baja solo la primera
   vez si no está ya en la PC. `vtshow cocina revisar` dice si ese Python puede importar las bibliotecas. **Sin**
   `alineador_python`, o si la alineación falla, la letra comprobada se muestra con tiempos aproximados (los del LRC

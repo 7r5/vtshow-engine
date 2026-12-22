@@ -39,9 +39,12 @@ def palabras_por_linea(lineas: list, palabras: list) -> list:
 
 def alinear(pedido: dict) -> list:
     import stable_whisper
+    from faster_whisper.audio import decode_audio
     modelo = stable_whisper.load_faster_whisper(pedido["modelo"], device="cpu", compute_type="int8")
-    r = modelo.align(pedido["audio"], "\n".join(pedido["lineas"]), language=pedido["idioma"], original_split=True,
-                     verbose=None)
+    # Con una RUTA, stable-ts llama a `ffmpeg` por su nombre y en la PC no está en el PATH: el audio lo lee PyAV (viene
+    # con faster-whisper) y se le entregan las muestras a 16 kHz.
+    audio = decode_audio(pedido["audio"], sampling_rate=16000)
+    r = modelo.align(audio, "\n".join(pedido["lineas"]), language=pedido["idioma"], original_split=True, verbose=None)
     palabras = [(w.start, w.end, w.word) for s in r.segments for w in s.words]
     return palabras_por_linea(pedido["lineas"], palabras)
 

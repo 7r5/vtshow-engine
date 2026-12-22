@@ -94,8 +94,9 @@ def _en_pantalla(lineas) -> dict:
     p = partir.en_pedazos(lineas)
     if not p:
         return {}
-    return {"pedazos": len(p), "largo_max": max(len(x["texto"]) for x in p),
-            "mas_corto_s": round(min(x["fin"] - x["inicio"] for x in p), 2)}
+    duran = [x["fin"] - x["inicio"] for x in p]
+    return {"pedazos": len(p), "largo_max": max(len(x["texto"]) for x in p), "mas_corto_s": round(min(duran), 2),
+            "destellos": sum(d < partir.MIN_EN_PANTALLA_S - 0.001 for d in duran)}
 
 
 def medir(cfg: ConfigPC, canciones: list[Cancion], letras: Letras, alineador=None) -> dict:

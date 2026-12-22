@@ -1,6 +1,7 @@
 """Parte las líneas largas de la letra en pedazos cortos, uno tras otro (decisión del manager, 2026-12-22).
 
-Cada pedazo es una línea normal, con su inicio y su fin: la página no cambia. Se corta en la puntuación, donde la voz
+Cada pedazo es una línea normal, con su inicio y su fin: la página no cambia. Ninguno pasa como un destello: el que
+duraría menos de `MIN_EN_PANTALLA_S` se queda un poco más, se adelanta o se junta con su vecino. Se corta en la puntuación, donde la voz
 hace una pausa o antes de una palabra que abre frase («y», «que», «pero»…), sin dejar una palabra sola y en pedazos
 parejos. Con la hora de cada palabra (`palabras`: [[posición en el texto, inicio, fin], …]) cada pedazo empieza cuando
 se canta; sin ellas, el tiempo de la línea se reparte por letras.
@@ -13,7 +14,7 @@ MAX_PEDAZO = 44             # letras: la línea y «la que sigue» se ven entera
 ABREN_FRASE = frozenset("y e o ni que pero porque cuando como donde si aunque mientras hasta para por con sin".split())
 NO_CIERRAN = frozenset("y e o ni que de del a al en con por para sin el la los las un una mi tu su".split())
 PUNTUACION = ",.;:!?…"
-SEPARACION_S = 0.3          # dos pedazos no empiezan más juntos que esto
+MIN_EN_PANTALLA_S = 1.0     # menos que esto no se alcanza a leer
 PAUSA_S = 0.6               # un silencio así entre dos palabras es buen sitio para cortar
 
 
@@ -68,17 +69,48 @@ def partir(texto: str, inicio: float, fin: float, palabras: list | None = None, 
         return [{"inicio": inicio, "fin": fin, "texto": texto}]
     entero = " ".join(pedazos)
     inicios, posicion = [inicio], 0
+    minimo = min(MIN_EN_PANTALLA_S, (fin - inicio) / len(pedazos))
     for k, pedazo in enumerate(pedazos[:-1], 1):
         posicion += len(pedazo) + 1
         suya = [i for p, i, _ in (palabras or []) if p <= posicion]
         t = suya[-1] if suya else inicio + (fin - inicio) * posicion / len(entero)
         # en orden y dentro de la línea, con sitio para los que faltan
         resto = len(pedazos) - k
-        tope = fin - resto * min(SEPARACION_S, (fin - inicio) / len(pedazos))
-        piso = inicios[-1] + min(SEPARACION_S, (fin - inicio) / len(pedazos))
+        tope = fin - resto * minimo
+        piso = inicios[-1] + minimo
         inicios.append(round(min(max(t, piso), tope), 3))
     finales = inicios[1:] + [fin]
     return [{"inicio": a, "fin": b, "texto": p} for a, b, p in zip(inicios, finales, pedazos)]
+
+
+def _corta(x: dict) -> bool:
+    return x["fin"] - x["inicio"] < MIN_EN_PANTALLA_S - 0.001
+
+
+def legibles(lineas: list[dict], max_car: int = MAX_PEDAZO) -> list[dict]:
+    """Las que durarían un destello: se quedan hasta que entra la siguiente, se adelantan en el silencio de antes o, si
+    van pegadas a sus vecinas y juntas caben, se juntan con una."""
+    salida = [dict(x) for x in lineas]
+    k = 0
+    while k < len(salida):
+        x = salida[k]
+        if _corta(x):
+            antes = salida[k - 1]["fin"] if k else 0.0
+            despues = salida[k + 1]["inicio"] if k + 1 < len(salida) else math.inf
+            x["fin"] = round(max(x["fin"], min(despues, x["inicio"] + MIN_EN_PANTALLA_S)), 3)
+            x["inicio"] = round(min(x["inicio"], max(antes, x["fin"] - MIN_EN_PANTALLA_S)), 3)
+            if _corta(x):
+                for j in (k, k - 1):                                    # con la siguiente; si no, con la anterior
+                    if not 0 <= j < len(salida) - 1:
+                        continue
+                    a, b = salida[j], salida[j + 1]
+                    texto = f"{a['texto']} {b['texto']}"
+                    if len(texto) <= max_car and b["inicio"] - a["fin"] < PAUSA_S:
+                        salida[j:j + 2] = [{"inicio": a["inicio"], "fin": max(a["fin"], b["fin"]), "texto": texto}]
+                        k = j - 1                                       # la junta se vuelve a mirar
+                        break
+        k += 1
+    return salida
 
 
 def _hora(v) -> bool:
@@ -92,10 +124,13 @@ def en_pedazos(crudo):
     if not isinstance(lineas, list):
         return crudo
     salida: list = []
+    tramo: list = []                                                    # las buenas seguidas; lo raro las separa
     for x in lineas:
         if isinstance(x, dict) and isinstance(x.get("texto"), str) and _hora(x.get("inicio")) and _hora(x.get("fin")) \
                 and x["fin"] > x["inicio"]:
-            salida += partir(x["texto"], x["inicio"], x["fin"], x.get("palabras"))
+            tramo += partir(x["texto"], x["inicio"], x["fin"], x.get("palabras"))
         else:
-            salida.append(x)
+            salida += legibles(tramo) + [x]
+            tramo = []
+    salida += legibles(tramo)
     return {**crudo, "lineas": salida} if isinstance(crudo, dict) else salida

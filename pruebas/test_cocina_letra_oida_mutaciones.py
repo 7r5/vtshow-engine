@@ -197,7 +197,7 @@ def test_sin_quitar_la_carpeta_del_trabajador_nuestro_token_tapa_al_de_python(tm
     copia.parent.mkdir()
     fuente = ta.alinear_voz.TRABAJADOR.read_text(encoding="utf-8")
     (copia.parent / "token.py").write_text("", encoding="utf-8")
-    (tmp_path / "stable_whisper.py").write_text(ta.STABLE_DE_MENTIRAS, encoding="utf-8")
+    ta.bibliotecas_de_mentiras(tmp_path)
     (tmp_path / "vocals.wav").write_bytes(b"RIFF")
     monkeypatch.setenv("PYTHONPATH", str(tmp_path))
     monkeypatch.setattr(ta.alinear_voz, "TRABAJADOR", copia)
@@ -207,6 +207,20 @@ def test_sin_quitar_la_carpeta_del_trabajador_nuestro_token_tapa_al_de_python(tm
     copia.write_text(fuente.replace("    del sys.path[0]", "    pass"), encoding="utf-8")
     with pytest.raises(ta.AlineacionFallida):
         corre()
+
+
+def test_si_a_stable_ts_le_llega_la_ruta_en_vez_de_las_muestras_se_nota(tmp_path, monkeypatch):
+    """Mutación: con una ruta, stable-ts llama a `ffmpeg` por su nombre y en la PC no está en el PATH."""
+    copia = tmp_path / "trabajador.py"
+    fuente = ta.alinear_voz.TRABAJADOR.read_text(encoding="utf-8")
+    assert "r = modelo.align(audio," in fuente
+    ta.bibliotecas_de_mentiras(tmp_path)
+    (tmp_path / "vocals.wav").write_bytes(b"RIFF")
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    monkeypatch.setattr(ta.alinear_voz, "TRABAJADOR", copia)
+    copia.write_text(fuente.replace("r = modelo.align(audio,", 'r = modelo.align(pedido["audio"],'), encoding="utf-8")
+    with pytest.raises(ta.AlineacionFallida, match="AssertionError"):
+        ta.alinear_voz.Alineador(sys.executable)(tmp_path / "vocals.wav", ["uno dos"])
 
 
 def test_si_las_palabras_no_se_reparten_por_letras_se_nota():

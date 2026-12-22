@@ -77,7 +77,7 @@ def test_cuenta_las_verdaderas_y_ninguna_ajena_pasa_y_no_sale_ningun_texto(pc):
     assert fila["kid"] == 1002 and abs(fila["desfase_s"] - 1.2) <= 0.1 and fila["modo"] == "voz"
     assert (fila["candidatas"], fila["elegida"], fila["aceptada"], fila["lineas"]) == (1, 1, True, 28)
     assert fila["oido_en_la_letra"]["cobertura"] >= 0.3
-    assert fila["pedazos"] >= fila["lineas"] and 0 < fila["largo_max"] <= 44 and fila["mas_corto_s"] > 0, fila
+    assert fila["pedazos"] >= fila["lineas"] and 0 < fila["largo_max"] <= 44 and fila["mas_corto_s"] >= 1.0 and fila["destellos"] == 0, fila
     assert fugas(json.dumps(informe, ensure_ascii=False), palabras_de_letras) == [], "el informe es solo números"
     una = next(w for w in sorted(palabras_de_letras) if w not in t.COMUNES)
     assert fugas(f"Primera inventada {una}", palabras_de_letras) == [una, "Primera inventada"], "la revisión de fugas sí ve una fuga"

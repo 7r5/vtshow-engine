@@ -18,6 +18,16 @@ log = logging.getLogger("vtshow.cocina")
 MEZCLA = re.compile(r"(?:^|[/\\])cancion-(\d+)-completa\.mp3$")
 
 
+def _de_otra_cancion(voz: Path, dura_ms: int) -> bool:
+    """La carpeta de trabajo se puede reusar (`probar` vuelve a numerar desde 1): si la voz no dura lo que la canción,
+    no es la suya. Si no se puede leer su duración, se intenta igual."""
+    try:
+        with wave.open(str(voz), "rb") as w:
+            return abs(w.getnframes() * 1000 / w.getframerate() - dura_ms) > 2000
+    except (wave.Error, EOFError, OSError, ZeroDivisionError):
+        return False
+
+
 def _una(cfg: ConfigPC, c: dict, letras: letra_internet.Letras, alineador) -> tuple[dict, list[dict] | None]:
     """(lo que se cuenta de la canción, las líneas nuevas). Líneas None: no se toca."""
     numero = MEZCLA.search(c.get("archivo_ref") or "")
@@ -29,7 +39,7 @@ def _una(cfg: ConfigPC, c: dict, letras: letra_internet.Letras, alineador) -> tu
     fila: dict = {"kid": kid}
     if not mezcla.is_file() or entrega.sha256_archivo(mezcla) != c.get("sha256"):
         return {**fila, "estado": "sin_sus_archivos"}, None          # ese número ya es de otra cocinada
-    if not voz.is_file():
+    if not voz.is_file() or _de_otra_cancion(voz, c["duracion_ms"]):
         return {**fila, "estado": "sin_voz_original"}, None
     dura_ms = c["duracion_ms"]
     try:

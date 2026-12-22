@@ -106,6 +106,7 @@ from types import SimpleNamespace as N
 class Modelo:
     def align(self, audio, texto, *, language, original_split, verbose):
         assert language == "es" and original_split is True and verbose is None
+        assert audio == "muestras de vocals.wav", "a stable-ts le llegan muestras, no una ruta (con ruta pide ffmpeg)"
         print("ruido de la biblioteca")
         palabras, t = [], 1.0
         for linea in texto.split("\\n"):
@@ -122,9 +123,19 @@ def load_faster_whisper(modelo, **kw):
 '''
 
 
+def bibliotecas_de_mentiras(carpeta) -> None:
+    """`stable_whisper` y `faster_whisper` de mentiras en `carpeta`, para ponerla en PYTHONPATH."""
+    (carpeta / "stable_whisper.py").write_text(STABLE_DE_MENTIRAS, encoding="utf-8")
+    (carpeta / "faster_whisper").mkdir()
+    (carpeta / "faster_whisper" / "__init__.py").write_text("", encoding="utf-8")
+    (carpeta / "faster_whisper" / "audio.py").write_text(
+        "import os\n\ndef decode_audio(ruta, sampling_rate):\n    assert sampling_rate == 16000\n"
+        "    return f'muestras de {os.path.basename(ruta)}'\n", encoding="utf-8")
+
+
 @pytest.fixture()
 def stable(tmp_path, monkeypatch):
-    (tmp_path / "stable_whisper.py").write_text(STABLE_DE_MENTIRAS, encoding="utf-8")
+    bibliotecas_de_mentiras(tmp_path)
     monkeypatch.setenv("PYTHONPATH", str(tmp_path))
     voz = tmp_path / "vocals.wav"
     voz.write_bytes(b"RIFF")
@@ -221,6 +232,35 @@ def test_sin_tiempos_por_palabra_se_reparte_por_letras_y_en_orden():
     assert all(abs((x["fin"] - x["inicio"]) - 4.0) < 0.3 for x in r), r
     corta = partir.partir(texto, 0.0, 0.5, [[0, 0.0, 0.1], [8, 9.0, 9.1]])
     assert all(a["inicio"] < a["fin"] == b["inicio"] for a, b in zip(corta, corta[1:]))
+
+
+def lineas(*datos):
+    return [{"inicio": a, "fin": b, "texto": t} for a, b, t in datos]
+
+
+@pytest.mark.parametrize("antes, despues", [
+    # se queda hasta que entra la siguiente
+    ([(1.0, 1.3, "uno"), (5.0, 7.0, "dos")], [(1.0, 2.0, "uno"), (5.0, 7.0, "dos")]),
+    # no hay sitio después: se adelanta en el silencio de antes
+    ([(1.0, 2.0, "uno"), (4.0, 4.3, "dos"), (4.3, 7.0, "tres")], [(1.0, 2.0, "uno"), (3.3, 4.3, "dos"), (4.3, 7.0, "tres")]),
+    # pegada por los dos lados: se junta con la siguiente
+    ([(1.0, 4.0, "uno"), (4.0, 4.3, "dos"), (4.3, 7.0, "tres")], [(1.0, 4.0, "uno"), (4.0, 7.0, "dos tres")]),
+    # con la siguiente no cabe: con la anterior
+    ([(1.0, 4.0, "uno"), (4.0, 4.3, "dos"), (4.3, 7.0, "t" * 44)], [(1.0, 4.3, "uno dos"), (4.3, 7.0, "t" * 44)]),
+    # no cabe con ninguna: se queda como está
+    ([(1.0, 4.0, "u" * 44), (4.0, 4.3, "dos"), (4.3, 7.0, "t" * 44)],
+     [(1.0, 4.0, "u" * 44), (4.0, 4.3, "dos"), (4.3, 7.0, "t" * 44)]),
+    # la última se queda su segundo
+    ([(9.0, 9.3, "fin")], [(9.0, 10.0, "fin")]),
+])
+def test_ningun_pedazo_pasa_como_un_destello(antes, despues):
+    assert partir.en_pedazos(lineas(*antes)) == lineas(*despues)
+
+
+def test_los_pedazos_de_una_larga_duran_al_menos_un_segundo_aunque_las_marcas_vengan_amontonadas():
+    texto = " ".join(["palabra"] * 15)
+    r = partir.partir(texto, 0.0, 9.0, [[p, 0.0, 0.1] for p in range(0, len(texto), 8)])
+    assert len(r) == 3 and all(x["fin"] - x["inicio"] >= 1.0 for x in r), r
 
 
 def test_en_pedazos_respeta_la_forma_de_la_cocina_y_deja_pasar_lo_raro():
