@@ -128,6 +128,16 @@ def test_la_api_del_nucleo_solo_puede_ser_privada():
     assert not es_api_privada("rtmp://nucleo:1935")
 
 
+def test_la_api_en_la_red_cgnat_de_tailscale_es_privada():
+    # El despliegue real alcanza el NAS por su dirección de Tailscale (100.64.0.0/10):
+    # `ipaddress` no la marca privada ni global, y sin aceptarla el Conductor no arranca (#167).
+    assert es_api_privada("http://100.84.97.64:8770")
+    assert es_api_privada("http://100.64.0.1:8770") and es_api_privada("http://100.127.255.254:8770")
+    assert not es_api_privada("http://100.128.0.1:8770"), "fuera del /10 ya no es la red CGNAT"
+    assert not es_api_privada("http://100.63.255.255:8770")
+    assert not es_api_privada("http://token-secreto@100.84.97.64:8770"), "ni en la tailnet van credenciales en la URL"
+
+
 def test_con_el_conductor_encendido_falta_algo_y_se_dice():
     with pytest.raises(ConfigPodInvalida):
         Config(conductor=True)                                            # sin personaje, sin token, sin API
