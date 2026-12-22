@@ -146,6 +146,8 @@ eso). v2 hace lo mismo en `vtshow/nucleo/pedidos.py`.
 | `borrar_cancion` | Descarta todas las entradas de ese título (y artista, si se da): no se cocina lo pendiente, no suena lo que esperaba, se corta la que suena y el chat no la revive; una orden nueva del manager sí | Una borrada volvió a sonar sola por su duplicado |
 | Cantar o generar (#177) | `pedir_cancion` responde qué hizo: `camino` es `cantar`, `generar` o `ya_se_genera`, con la frase en `detalle` (sin stream abierto no promete que ya suena) | El manager no tiene que saber de antemano cuál de las dos toca |
 | `tocar_cancion` (#177) | Solo canta una que está «lista»; si no lo está, la rechaza diciendo por qué y no manda nada a la cocina | Para volver a poner una canción hubo que insertar el pedido a mano en la base |
+| «de» en el título (#174) | El chat busca en el catálogo la frase entera y cada corte en «de»/«by»; solo una canción nueva se parte por el primero | «cántame antes de ti» buscaba «antes», de «ti», y volvía a generar la que ya estaba |
+| Vetar (#174) | `borrar_cancion` de una que no está la anota como descartada; para borrar y vetar no cuenta lo que va entre paréntesis en el título | Unas filas borradas a mano dejaron sin veto a la que el manager prohibió, y «waka waka» debe vetar «Waka Waka (Esto es África)» |
 | Sin aprobación | Como se decidió para v2: el pedido va directo a la cocina | El Director pedía clic del manager; v2 es automático |
 
 ## Canto (2026-12-16)
