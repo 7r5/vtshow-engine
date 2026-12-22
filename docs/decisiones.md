@@ -457,8 +457,8 @@ del documento de diseño, con estas cifras:
   hace `execvp`; el kernel la conserva en el `execve` y la hereda a los hijos), así que ni `always` ni `MADV_HUGEPAGE` le dan
   páginas enormes. Si el kernel lo niega, avisa y FFmpeg arranca igual (sin stream sería peor que con escalón). Se eligió evitar
   el escalón y no cambiar la regla `memoria_estable`, que queda como el manager la confirmó (issue 16). `VTSHOW_POD_FFMPEG_THP=1`
-  deja THP para medir el «antes». **Falta confirmarlo:** la medición larga del issue 19 (o una de ~90 min) con esta versión debe
-  dar `thp_bytes` de FFmpeg ≈ 0 y ningún escalón después del minuto 50; con eso se cierra el issue 15.
+  deja THP para medir el «antes». **Confirmado el 22 dic:** la medición de 3 h del issue 19 con esta versión dio `thp_bytes` de FFmpeg 0 y ningún escalón
+  (ver «Resultado de la medición de 3 h con la página real, repetida (2026-12-21/22)»); con eso se cierra el issue 15.
 - **El desfase final fue la peor lectura de la serie** (−48 ms; 6 de 7 pares, con 69 ms de dispersión): pasa, pero
   conviene medir más pares al final en la próxima. **Hecho (issue 17):** la lectura final dura 26 s (~12 pares) y va marcada
   `final` en `desfases.jsonl`; el informe muestra mediana, rango y dispersión. Una lectura final con más de 40 ms de
@@ -529,7 +529,7 @@ montada en Docker Desktop (el show manda `no-cache`: Chromium revalida cada imag
 - ~~Los *scopes* exactos de EventSub para canjes de puntos y mensajes retenidos por AutoMod (hito 5).~~ Verificados el 2026-12-20 contra la documentación oficial de EventSub: ver «Ingesta de Twitch: eventos del #33».
 - Que OpenAI responda como supone el falso (ver «Cerebro con OpenAI»): `vtshow cerebro probar --completo` con la key real.
 - Meta: probado con su key real el 2026-12-17 (200, caché, esquema); falta ver dónde viene el razonamiento en `usage` y el `finish_reason` de un rechazo (ver «Meta (Muse Ember) como segundo proveedor»).
-- **Hito 2:** la primera medición de 2 horas (16 dic) **no aprobó** por mi regla (memoria +13.5 %/h, que en realidad es un escalón único de +133 MB y luego 80 min planos; cocina activa 46 % de las muestras). La de 3 h (17 dic, 11:06 a 14:07 hora de México) **aprobó** con la página de prueba (ver «Resultado de la medición de 3 h»); con la página real del avatar (17 dic, 3 h) también **aprobó, con salvedad** (la página dejó de reportar a ~57 min; ver «Resultado de la medición de 3 h con la página real»): falta repetirla con la página corregida (#65).
+- **Hito 2:** la primera medición de 2 horas (16 dic) **no aprobó** por mi regla (memoria +13.5 %/h, que en realidad es un escalón único de +133 MB y luego 80 min planos; cocina activa 46 % de las muestras). La de 3 h (17 dic, 11:06 a 14:07 hora de México) **aprobó** con la página de prueba (ver «Resultado de la medición de 3 h»); con la página real del avatar (17 dic, 3 h) también **aprobó, con salvedad** (la página dejó de reportar a ~57 min; ver «Resultado de la medición de 3 h con la página real»); **repetida el 21-22 dic con la página corregida: aprobada, sin congelamiento** (ver «Resultado de la medición de 3 h con la página real, repetida (2026-12-21/22)»).
 
 ## Servidor MCP para Muse (2026-12-16)
 
@@ -1065,5 +1065,35 @@ Del 17 al 21 de diciembre `ci` de `main` falló 8 veces sin que nada del código
 |---|---|---|
 | Causa | Con `Cache-Control: no-store` en la respuesta, el Chromium deja abierta una región de memoria compartida (`memfd`) de **2 MiB por cada petición** que hace la página, aunque la respuesta pese 11 bytes. La página reporta su estado cada 250 ms (la escena y el avatar): unos 480 descriptores por minuto sin meseta, y unos 1 000 MB por minuto de memoria compartida reservada (sin tocar, pero mapeada) | Medido el 22 dic en Chromium 158.0.8127.88 (el de Playwright) con Xvfb y los mismos flags del pod, con la página real y arte de mentiras: 124 → 284 `memfd` en 20 s, todos de 2 097 152 bytes. Quitar `fetch` de la página en caliente detuvo la fuga; en una página mínima con un servidor de prueba la causa quedó en esa sola cabecera (HTTP/1.1 sin ella, o con `nosniff`, no la deja; `no-cache` y `max-age=0, must-revalidate` tampoco) |
 | Arreglo | Los dos servidores (escenas y avatar) mandan `Cache-Control: no-cache` en lugar de `no-store`: se revalida siempre (ETag y Last-Modified de `FileResponse`), nunca se sirve una copia vieja, y no se deja el descriptor | Pedía lo mismo que `no-store` para el arte (que cambia en el disco entre una escena y otra) sin la fuga. Con el arreglo, la página real quedó en 4 `memfd` planos durante más de 2 minutos |
-| Qué NO prueba | Que el Chromium del pod (el de la imagen Debian) quede plano durante 3 h: eso lo dice la medición con la sección «Descriptores del renderer de Chromium» del informe | Lo vigila ahora `pod.yml` con el Chromium de la imagen (45 s sin crecer más de 40 descriptores), y el issue #116 sigue abierto hasta que una medición larga lo confirme |
+| Qué NO prueba | Que el Chromium del pod (el de la imagen Debian) quede plano durante 3 h: eso lo dice la medición con la sección «Descriptores del renderer de Chromium» del informe | Lo vigila ahora `pod.yml` con el Chromium de la imagen (45 s sin crecer más de 40 descriptores), y la medición de 3 h del 21-22 dic lo confirmó: descriptores del renderer 74 → 76, +0 por hora (ver «Resultado de la medición de 3 h con la página real, repetida (2026-12-21/22)») |
 | Por qué no basta `ulimits` | El tope de 1 048 576 del PR #115 solo retrasaba el SIGTRAP; la fuga también puede agotar los mapeos de memoria del proceso (`vm.max_map_count`, 65 530 por defecto) mucho antes: ~8 por segundo llenan eso en ~2 h | Es una hipótesis aún sin medir en la PC; si la página se congela antes, es el primer lugar donde mirar |
+
+## Resultado de la medición de 3 h con la página real, repetida (2026-12-21/22): aprobada, sin congelamiento (issues #19 y #15)
+
+Misma corrida de 17 dic con la página real (`--horas 3 --calentamiento-min 60`, retardo de 150 ms, cocina real trabajando, escena EN VIVO quieta), ahora con
+`main` en 33810b4 (trae #119, #125 y #155): pod recreado a las 23:26 hora de México, arte (106 archivos) y escenas (46) coincidiendo con su manifiesto,
+calibración previa −2 ms. De 23:35 a 02:35 hora de México. La hizo Muse en la PC del manager; el código de salida fue 0 y el informe dice
+`VEREDICTO: APROBADO — todas las medidas pasan en una medición completa, con la cocina activa`. Las cifras son las que ella copió del informe en #19 y #15
+(la carpeta `2026-12-21-3h-escenas-noche` se queda en la PC y no se mira desde aquí).
+
+| Prueba | Resultado | Umbral |
+|---|---|---|
+| CPU sostenida (peor ventana de 5 min) | 18.2 % de la máquina (media 15.5 %) | ≤ 25 % |
+| Fotogramas perdidos | 0 duplicados + 2 descartados de 215 303 | < 0.5 % |
+| Desfase audio/video al final | −26 ms (al principio −18; mayor 46) | < 100 ms |
+| Memoria | 878 → 878 MB, máximo 915 (+1.1 MB/h) | ≤ 5 %/h |
+| Página viva (#125) | fresca en 1 075 de 1 075 muestras (0.0 % sin reportar); `edad_ms` mayor 270 | ≤ 2 % sin reportar; `edad_ms` ≤ 10 s en ventanas de 5 min |
+| Condiciones | 3 h completas, 0 reinicios, cocina activa en el 100 % de las ventanas de 10 min (29.0 % de la máquina de promedio) | |
+
+- **Lo que esto cierra.** La condición que dejó #65 («repetir la corrida con la página corregida, con los mismos umbrales») queda cumplida: aprobada y con la página
+  reportando todo el tiempo. El avatar y las escenas dentro del pod quedan aprobados para la escena EN VIVO quieta; las otras escenas (video, canto) siguen en #30.
+- **#15, el escalón de FFmpeg: no apareció.** Páginas enormes de FFmpeg 0 MB al empezar y 0 MB al terminar (la memoria anónima del contenedor en páginas enormes, 4 → 4 MB;
+  `khugepaged` no juntó ninguna), ningún salto de 20 MB o más en 6 min, FFmpeg con 298 MB residentes y +0 MB/h. La memoria del contenedor por tramos de 15 min fue plana
+  (872 → 879 MB). Es coherente con la explicación de THP, pero es una sola corrida con el arreglo: si el escalón reaparece, #15 se reabre.
+- **Descriptores del renderer (#116):** 74 al empezar, 76 al terminar (máximo 76), +0 por hora; al final 35 archivos, 20 sockets, 16 `anon_inode` y 5 `memfd_shm`.
+  La fuga de `no-store` quedó arreglada también en 3 h.
+- **Lo que NO se sabe:** por qué se congeló la página hacia los 30 min en la corrida del 21 dic (13:26 a 16:26, no concluyente), que corrió con un `main` anterior a #155.
+  No se reprodujo en 45 min del 22 dic (con #155), en esta corrida de 3 h, ni en el sandbox. Lo único que cambió entre una y otra son #119, #125 y #155; no se puede
+  afirmar que alguno de ellos fue la causa. Si en vivo vuelve a pasar, el supervisor lo avisa (alarma `pagina_sin_reportar`, sonda no sana) y la medición queda
+  «no concluyente» en vez de aprobada.
+- **Lo medido sigue siendo la escena EN VIVO quieta**: sin nadie hablando ni cantando y sin las otras escenas.

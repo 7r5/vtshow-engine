@@ -7,7 +7,7 @@ cosa: medir en la PC del manager si el video puede vivir en Docker (criterio del
 en la peor ventana de 5 min, 0.007 % de fotogramas perdidos, desfase final −48 ms, memoria estable, cocina activa en el
 100 % de las ventanas de 10 min). Esa página es mínima. **Con la página real del avatar (17 dic, 3 h) también aprobó el criterio, con una salvedad**: la
 página dejó de reportar su estado hacia los 57 min y la corrida no lo vigila (CPU 17.5 %, desfase final −25 ms, memoria +10 MB/h; ver `docs/decisiones.md`
-y el issue #65). Falta repetirla con la página corregida. Lo demás que aquí se probó fue en un sandbox de 4 hilos (ver «Qué se probó y qué no»).
+y el issue #65). **Repetida con la página corregida (21-22 dic, 3 h, issue #19): aprobó y la página reportó fresca en todas las muestras** (CPU 18.2 %, desfase final −26 ms, memoria +1.1 MB/h; ver `docs/decisiones.md`). Lo demás que aquí se probó fue en un sandbox de 4 hilos (ver «Qué se probó y qué no»).
 
 ```text
  ┌──────────────────────────── contenedor `pod` ─────────────────────────────┐        ┌── `mediamtx` ──┐
@@ -98,7 +98,8 @@ tiene en páginas enormes cada programa): `docker compose -f despliegue/pod/comp
 «no se pudieron apagar las páginas enormes» y FFmpeg arranca igual. Para medir el «antes» a propósito, `VTSHOW_POD_FFMPEG_THP=1`
 en el `.env` del pod deja a FFmpeg con THP. **Cómo se confirma:** en la medición larga del issue #19 (o una de ~90 min con
 `vtshow pod medir --minutos 90`) la sección de THP del informe debe dar FFmpeg con casi 0 MB en páginas enormes y sin el escalón de
-~+135 MB después del minuto 50.
+~+135 MB después del minuto 50. **Confirmado en la medición de 3 h del 21-22 dic (#19):** FFmpeg con 0 MB en páginas enormes
+al empezar y al terminar, y ningún salto de 20 MB o más en 6 min (ver `docs/decisiones.md`).
 
 ## El criterio y el veredicto
 
