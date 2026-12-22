@@ -80,6 +80,7 @@ class ConsumoIn(BaseModel):
     http_estado: int | None = Field(None, ge=100, le=599)
     entrada_tokens: int = Field(0, ge=0, le=2_000_000)
     cacheados_tokens: int = Field(0, ge=0, le=2_000_000)
+    escritos_tokens: int = Field(0, ge=0, le=2_000_000)      # entrada que se escribió en la caché del prompt (se cobra más)
     salida_tokens: int = Field(0, ge=0, le=2_000_000)
     detalle: str | None = Field(None, max_length=300)
 
@@ -503,7 +504,8 @@ def crear_app(nucleo: Nucleo, tokens: Tokens, *, programar_cada_s: float | None 
     def registrar_consumo(cuerpo: ConsumoIn, p: NucleoPersonaje = Depends(cerebro_)):
         return consumo.registrar(p, proposito=cuerpo.proposito, modelo=cuerpo.modelo, resultado=cuerpo.resultado,
                                  http_estado=cuerpo.http_estado, entrada=cuerpo.entrada_tokens,
-                                 cacheados=cuerpo.cacheados_tokens, salida=cuerpo.salida_tokens,
+                                 cacheados=cuerpo.cacheados_tokens, escritos=cuerpo.escritos_tokens,
+                                 salida=cuerpo.salida_tokens,
                                  detalle=cuerpo.detalle)
 
     # Muse y panel: comandos ───────────────────────────────────────

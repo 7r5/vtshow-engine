@@ -32,9 +32,13 @@ tema_cada_min: 10               # con tema del manager y chat callado, a lo más
 poll_s: 3                       # cada cuánto mira si hay algo que decir
 
 # Se copia de https://developers.openai.com/api/docs/pricing; el código no adivina precios.
-precios_al: "2026-12-16"
+# 2026-12-22 (#36): gpt-6-luna se volvió a leer en esa página y en la de su modelo; ahí, además, escribir en la caché del
+# prompt se cobra APARTE: `escritura` = 1.25× la entrada con la vida por defecto de 30 min (con la de 12 h serían 2.5×; aquí no
+# se pide). gpt-4o-mini ya no aparece en esa página (se apaga el 2027-01-14): conserva el precio de antes. Los de Meta no se
+# volvieron a leer en esta fecha.
+precios_al: "2026-12-22"
 precios:                        # USD por millón de tokens
-  gpt-6-luna:  {entrada: 0.10, cacheada: 0.01,  salida: 0.50}
+  gpt-6-luna:  {entrada: 0.10, cacheada: 0.01,  escritura: 0.125, salida: 0.50}
   gpt-4o-mini: {entrada: 0.15, cacheada: 0.075, salida: 0.60}
   # Meta, https://dev.meta.ai/docs/pricing-rate-limits (modo Standard: no se usa para entrenar).
   muse-ember-1.1: {entrada: 0.07, cacheada: 0.002, salida: 0.35}

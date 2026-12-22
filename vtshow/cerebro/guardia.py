@@ -131,7 +131,7 @@ class Llamador:
     def _anotar(self, proposito: str, r: Respuesta) -> None:
         detalle = ocultar(r.detalle or "", self.llave) or None
         self.backend.consumo(proposito=proposito, modelo=self.cfg["modelo"], resultado=r.resultado,
-                             http_estado=r.http_estado, entrada=r.entrada, cacheados=r.cacheados, salida=r.salida,
+                             http_estado=r.http_estado, entrada=r.entrada, cacheados=r.cacheados, escritos=r.escritos, salida=r.salida,
                              detalle=detalle)
         cambio = self.circuito.anotar(r)
         if cambio == "abre":

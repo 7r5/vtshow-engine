@@ -127,8 +127,12 @@ class OpenAIFalso:
         huella = hashlib.sha256(fijo.encode()).hexdigest()
         cacheados = (t_fijo // 128) * 128 if huella in self._fijos_vistos and t_fijo >= 1024 else 0
         self._fijos_vistos.add(huella)
+        # Lo que NO se leyó de la caché y cabe en bloques de 128 se ESCRIBE en ella (la API real lo trae aparte en
+        # `cache_write_tokens` y lo cobra a 1.25×: #36). La primera llamada escribe casi todo; las siguientes, la parte variable.
+        escritos = max((t_total // 128) * 128 - cacheados, 0) if t_total >= 1024 else 0
         t_salida = len(salida) // 4 + 12
-        uso = {"input_tokens": t_total, "input_tokens_details": {"cached_tokens": cacheados},
+        uso = {"input_tokens": t_total,
+               "input_tokens_details": {"cached_tokens": cacheados, "cache_write_tokens": escritos},
                "output_tokens": t_salida, "output_tokens_details": {"reasoning_tokens": 12},
                "total_tokens": t_total + t_salida}
         contenido: list[dict] = [{"type": "output_text", "text": salida, "annotations": []}]

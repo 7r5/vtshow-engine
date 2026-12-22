@@ -26,6 +26,7 @@ class Respuesta:
     http_estado: int | None = None
     entrada: int = 0
     cacheados: int = 0
+    escritos: int = 0                  # entrada escrita en la caché del prompt (OpenAI la cobra a 1.25×)
     salida: int = 0
     detalle: str | None = None
     fatal: bool = False                # la key o el modelo no sirven: insistir no arregla nada
@@ -62,11 +63,16 @@ def campos_de_uso(uso: object) -> list[str]:
     """Solo los NOMBRES de los campos de uso que devolvió la API (nunca sus valores): `vtshow cerebro probar` los
     muestra para comparar contra lo que el cliente espera, que es lo que no se pudo verificar sin la key real."""
     nombres: list[str] = []
-    if isinstance(uso, dict):
-        for k, v in uso.items():
-            nombres.append(limpiar(k, 40))
-            if isinstance(v, dict):
-                nombres.extend(f"{limpiar(k, 40)}.{limpiar(h, 40)}" for h in v)
+
+    def recorrer(dato: object, prefijo: str, nivel: int) -> None:
+        if not isinstance(dato, dict) or nivel > 3:
+            return
+        for k, v in dato.items():
+            nombre = f"{prefijo}{limpiar(k, 40)}"
+            nombres.append(nombre)
+            recorrer(v, nombre + ".", nivel + 1)
+
+    recorrer(uso, "", 1)
     return sorted(set(nombres))
 
 
@@ -81,7 +87,8 @@ def conteos_de_uso(uso: object) -> dict[str, int]:
             plano.update(v)
         else:
             plano[k] = v
-    nombres = ("prompt_tokens", "completion_tokens", "total_tokens", "cached_tokens", "reasoning_tokens")
+    nombres = ("prompt_tokens", "completion_tokens", "total_tokens", "cached_tokens", "reasoning_tokens",
+               "input_tokens", "output_tokens", "cache_write_tokens")
     return {k: int(plano[k]) for k in nombres
             if isinstance(plano.get(k), int) and not isinstance(plano[k], bool) and plano[k] >= 0}
 

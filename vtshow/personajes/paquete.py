@@ -278,11 +278,17 @@ class Precio(BaseModel):
     entrada: float = Field(ge=0)          # USD por millón de tokens de entrada
     cacheada: float = Field(ge=0)         # entrada que ya estaba en la caché del prompt
     salida: float = Field(ge=0)           # incluye los tokens de razonamiento
+    # La entrada que se ESCRIBE en la caché del prompt. OpenAI (gpt-6-luna) la cobra a 1.25× la normal con la vida por
+    # defecto de 30 min (#36). Si el yaml no la pone vale 1.25× la entrada: un paquete escrito antes de que existiera este
+    # campo no subestima el gasto, y un proveedor que no reporta escrituras (Meta) no se ve afectado.
+    escritura: float | None = Field(None, ge=0)
 
     @model_validator(mode="after")
     def _cacheada_no_cuesta_mas(self):
         if self.cacheada > self.entrada:
             raise ValueError("la entrada cacheada no puede costar más que la normal")
+        if self.escritura is None:
+            self.escritura = round(self.entrada * 1.25, 10)
         return self
 
 
@@ -402,9 +408,9 @@ class CerebroYaml(BaseModel):
     poll_s: float = Field(3, ge=0.5, le=60)
     perfil: str | None = None                         # cuál de `perfiles` está en uso (null = los campos de arriba)
     perfiles: dict[str, PerfilYaml] = {}
-    precios_al: str = "2026-12-16"
+    precios_al: str = "2026-12-22"
     precios: dict[str, Precio] = {
-        "gpt-6-luna": Precio(entrada=0.10, cacheada=0.01, salida=0.50),
+        "gpt-6-luna": Precio(entrada=0.10, cacheada=0.01, escritura=0.125, salida=0.50),
         "gpt-4o-mini": Precio(entrada=0.15, cacheada=0.075, salida=0.60),
         "muse-ember-1.1": Precio(entrada=0.07, cacheada=0.002, salida=0.35),
         "muse-ember-1.0": Precio(entrada=0.10, cacheada=0.004, salida=0.50),
