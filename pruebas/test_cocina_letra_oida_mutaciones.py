@@ -1,12 +1,15 @@
 """Cada regla de la letra de internet (#59, #60) se rompe a propósito para ver que su prueba lo nota."""
 import dataclasses
+import sys
 
 import pytest
 
 from vtshow.cocina import letra_internet as li
 from vtshow.cocina import letra_oida as lo
 from vtshow.cocina import medir_letra as ml
+from vtshow.cocina import partir as pt
 
+import test_cocina_alineacion as ta
 import test_cocina_letra_internet as ti
 import test_cocina_letra_oida as t
 import test_cocina_medir_letra as tm
@@ -167,3 +170,56 @@ def _con_pc(carpeta, prueba):
     """Arma la carpeta de canciones como la fixture `pc` (que es una fixture: se llama su función original) y corre la prueba."""
     carpeta.mkdir(parents=True, exist_ok=True)
     prueba(tm.pc.__wrapped__(carpeta))
+
+
+# ── los tiempos contra la voz original y las líneas largas (#60) ─────
+
+@pytest.mark.parametrize("constante, valor", [("DURA_MIN_S", 0.0), ("HUECO_LINEA_S", -1e9), ("VOZ_BAJO_LINEA_MIN", -1.0),
+                                              ("DISCREPA_MAX_S", 1e9)])
+def test_sin_cualquiera_de_los_filtros_quedan_lineas_mal_puestas(constante, valor):
+    def parche(mp):
+        mp.setattr(li, constante, valor)
+        if constante == "DURA_MIN_S":
+            mp.setattr(li, "LETRAS_POR_S_MAX", 1e9)
+    detecta(parche, ta.test_lo_amontonado_lo_que_no_tiene_voz_y_lo_lejos_de_donde_se_oyo_se_quita)
+
+
+def test_sin_minimo_de_lineas_colocadas_se_entrega_una_letra_a_medias():
+    def parche(mp):
+        mp.setattr(li, "MIN_LINEAS_PUESTAS", 0)
+        mp.setattr(li, "FRACCION_PUESTAS_MIN", 0.0)
+    detecta(parche, ta.test_si_la_alineacion_no_logra_colocar_la_letra_se_descarta)
+
+
+def test_sin_quitar_la_carpeta_del_trabajador_nuestro_token_tapa_al_de_python(tmp_path, monkeypatch):
+    """Mutación: el trabajador no limpia `sys.path` → `import token` carga `vtshow/cocina/token.py`."""
+    copia = tmp_path / "cocina" / "alinear_trabajador.py"
+    copia.parent.mkdir()
+    fuente = ta.alinear_voz.TRABAJADOR.read_text(encoding="utf-8")
+    (copia.parent / "token.py").write_text("", encoding="utf-8")
+    (tmp_path / "stable_whisper.py").write_text(ta.STABLE_DE_MENTIRAS, encoding="utf-8")
+    (tmp_path / "vocals.wav").write_bytes(b"RIFF")
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    monkeypatch.setattr(ta.alinear_voz, "TRABAJADOR", copia)
+    corre = lambda: ta.alinear_voz.Alineador(sys.executable)(tmp_path / "vocals.wav", ["uno dos"])
+    copia.write_text(fuente, encoding="utf-8")
+    assert corre()
+    copia.write_text(fuente.replace("    del sys.path[0]", "    pass"), encoding="utf-8")
+    with pytest.raises(ta.AlineacionFallida):
+        corre()
+
+
+def test_si_las_palabras_no_se_reparten_por_letras_se_nota():
+    def parche(mp):
+        mp.setattr(ta, "palabras_por_linea", lambda lineas, palabras: [[p] for p in palabras[:len(lineas)]])
+    detecta(parche, ta.test_las_palabras_alineadas_se_reparten_entre_sus_lineas_sin_texto)
+
+
+def test_sin_maximo_las_lineas_largas_no_se_cortan():
+    detecta(lambda mp: mp.setattr(pt, "MAX_PEDAZO", 10 ** 6) or mp.setattr(pt.cortar, "__defaults__", (10 ** 6,)),
+            ta.test_una_larga_se_corta_en_la_coma_en_pedazos_que_caben_y_sin_perder_nada)
+
+
+def test_sin_palabras_que_no_cierran_un_pedazo_termina_en_un_articulo():
+    detecta(lambda mp: mp.setattr(pt, "NO_CIERRAN", frozenset()) or mp.setattr(pt, "ABREN_FRASE", frozenset()),
+            ta.test_entre_dos_cortes_posibles_prefiere_el_que_no_deja_colgando_un_articulo)

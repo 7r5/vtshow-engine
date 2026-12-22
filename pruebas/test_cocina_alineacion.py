@@ -53,7 +53,7 @@ def test_lo_amontonado_lo_que_no_tiene_voz_y_lo_lejos_de_donde_se_oyo_se_quita()
     oidas = [Oida(a, b, t) for a, b, t in verdad]      # aquí Whisper oyó todo, cada línea en su sitio
     mal = {3: (verdad[3][0], 0.05),                    # amontonada: no dura nada
            7: (verdad[6][0] + 0.1, 3.0),               # encima de la anterior
-           12: (verdad[12][0] - 1.4, 1.2),             # donde nadie canta (el hueco entre líneas)
+           0: (12.0, 3.0),                             # donde nadie canta (antes de que empiece la voz)
            **{n: (verdad[n][0] + 20.0, 3.0) for n in range(20, 30)}}      # 20 s después de donde se oyen
     al = alinear(letra, boca, 180_000, oidas, perfecto(verdad, excepto=mal))
     assert [x["texto"] for x in al.lineas] == [t for n, (_, _, t) in enumerate(verdad) if n not in mal]
@@ -187,8 +187,8 @@ def test_una_palabra_mas_larga_que_el_maximo_va_sola():
 
 
 def test_entre_dos_cortes_posibles_prefiere_el_que_no_deja_colgando_un_articulo():
-    pedazos = partir.cortar("moremi salta sobre el tejado rojo de la casa vieja del pueblo")
-    assert all(x.split()[-1] not in partir.NO_CIERRAN for x in pedazos[:-1]), pedazos
+    pedazos = partir.cortar("morelia camina despacio por la montaña azul del norte")
+    assert pedazos == ["morelia camina despacio", "por la montaña azul del norte"], "y no «…despacio por»"
 
 
 def test_cada_pedazo_empieza_cuando_se_canta_su_primera_palabra():
