@@ -1012,3 +1012,10 @@ Del 17 al 21 de diciembre `ci` de `main` falló 8 veces sin que nada del código
 | Alarma | Healthcheck del servicio: edad de la última copia **completa** > 26 h = `unhealthy`; una base que falla no adelanta la edad. No es una alarma del Núcleo | El servicio `respaldo` se vigila igual (#66); una alarma del Núcleo pediría un token y un alcance nuevos para un job de afuera. Si el manager quiere verla en la salud del Núcleo, es el siguiente paso |
 | Cifrado | No se cifra en esta herramienta; el destino lo cifra (volumen cifrado) si no es de confianza | Cifrar con una clave nuestra sin decidir dónde vive esa clave sería peor que no cifrar |
 | Lo que sigue abierto | Elegir destino, correr la primera copia en el NAS, probar la alarma apagando el servicio y restaurar desde la copia con los conteos de filas | Es el «Hecho cuando» del issue: necesita el NAS |
+
+## La guía de instalación y la CLI no se desfasan (issue #134, parte que se puede ver sin la NAS ni la PC) (2026-12-21)
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| Qué se revisa sin máquinas | `pruebas/test_docs_comandos.py` pasa cada línea `vtshow …` de un bloque de código de `docs/*.md` y del README por el analizador de la CLI (sin ejecutar nada) y falla si una opción o un subcomando ya no existe. 63 comandos hoy, todos válidos | Una guía con un comando que ya no existe se descubre el día de instalar; esto lo descubre en el PR |
+| Qué NO valida | Que el comando haga lo que la guía dice en la NAS, la PC o una instalación limpia (túnel, `VTSHOW_MCP_BIND`, pod, cocina real, ingesta real) | Eso es lo que pide #134 y solo se prueba ahí: lo hace Muse con los pasos de la guía, anotando ✓/✗ por paso |
