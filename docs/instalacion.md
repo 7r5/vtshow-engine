@@ -124,6 +124,13 @@ vtshow personaje nuevo <slug> --nombre "<Nombre>"
 vtshow validar <carpeta de personajes>/<slug>
 ```
 
+Ojo: `personaje nuevo` copia la plantilla `_plantilla` **desde la misma carpeta de
+personajes** a la que apunta `VTSHOW_PERSONAJES`. Si la tuya aún no la tiene (un repo de
+personaje recién creado), el comando falla con un `FileNotFoundError`: copia la plantilla una
+vez desde el clon del motor (`personajes/_plantilla`) a tu carpeta, o corre el `nuevo`
+apuntando `--personajes` a la carpeta `personajes/` del motor y mueve el paquete creado a la
+tuya.
+
 Con el paquete válido, el alta crea su base y lo registra:
 
 ```bash
@@ -267,7 +274,11 @@ huellas en ese `tokens.yaml` todos los clientes dan 401.
 **Comprobar:** `docker compose ps` muestra los tres servicios en `healthy`;
 `curl http://127.0.0.1:8781/salud` responde `{"ok": true…}`; y
 `docker compose -f despliegue/compose.yaml exec nucleo vtshow setup` no marca ningún ✗. El
-servicio `respaldo` ya está copiando las bases cada hora desde este momento.
+servicio `respaldo` ya está copiando las bases cada hora desde este momento. (Un NAS que corra un
+código anterior al #66, del 2026-12-18, muestra `respaldo` y el Cerebro como `unhealthy` por el
+healthcheck HTTP de la imagen aunque ambos trabajen: así pasó en el despliegue real del
+2026-12-21. Actualiza el clon y reconstruye, que desde el #66 cada uno tiene su propio
+healthcheck; mientras tanto, comprueba el servicio por su efecto antes de darlo por caído.)
 
 ## Paso 8. Publicar el MCP y conectar a Muse
 
@@ -278,6 +289,13 @@ compose (`CLOUDFLARE_TUNNEL_TOKEN` en `.env` y `--profile tunel`). En los dos ca
 `VTSHOW_MCP_BIND` de `.env` tiene que coincidir con cómo llega ese cloudflared (127.0.0.1 si usa
 la red del host; la IP del NAS si llega por ella): el detalle está en
 [`despliegue-nas.md`](despliegue-nas.md).
+
+El despliegue real usa una tercera vía: **la red privada (Tailscale)**. `VTSHOW_MCP_BIND` es la
+IP del NAS en esa red y Muse se conecta directo a `http://<esa IP>:8781`, sin túnel. Compose
+publica el MCP solo en esa IP. La API (8770) no va a ningún túnel: se publica en la interfaz de
+`VTSHOW_API_BIND`, que por defecto es `0.0.0.0` a propósito (#131); cuando todo llegue por la red
+privada, pon ahí también la IP del NAS en esa red. La cocina y el Conductor usan la API por esa
+misma red.
 
 **Comprobar:** `curl -i https://<host del túnel>/mcp` sin token responde **401** (no 404 ni
 502). Después registra el conector en Muse con `https://<host del túnel>/mcp` y el token de
@@ -458,3 +476,10 @@ cocina del manager — y se tomaron de sus documentos, donde consta su prueba en
 (el despliegue y la restauración, en el NAS el 2026-12-19; la medición del pod, en la PC el
 2026-12-17). De los proveedores (voz y LLM) solo se comprobó la forma de las keys, nunca una
 llamada pagada.
+
+El 2026-12-21/22 (#134) se repitió la instalación local limpia sobre el `main` de ese día: los
+pasos 3 a 6 y el simulado del 13 volvieron a pasar (`setup` terminó sin ningún ✗) y apareció el
+tropiezo del paso 4 con la plantilla, ya anotado ahí. Los pasos del NAS se comprobaron contra el
+despliegue real que corre en el NAS (no contra uno nuevo): el `.env`, los datasets, los secretos
+y el `VTSHOW_MCP_BIND` coinciden con lo que la guía describe, con las diferencias anotadas en los
+pasos 2, 7 y 8; la ingesta del paso 9 aún no está desplegada y no se pudo validar.
