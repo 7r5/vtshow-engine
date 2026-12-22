@@ -51,17 +51,16 @@ hereda el healthcheck del 8770.
 
 Además de los healthchecks de Docker, el manager tiene una instancia de **Uptime Kuma** en el mismo NAS
 (app de TrueNAS, puerto `31050`) con un monitor por componente de vtshow. Lo montó Muse el 2026-12-22
-con el go del manager; la BD de Kuma se respaldó antes de tocarla en
-`/mnt/ddraid/rika/kuma-db-backup-20261222-pre-issue48/`.
+con el go del manager, con un respaldo previo de la BD de Kuma en el NAS.
 
 | Monitor en Kuma | Tipo | Qué mira | Intervalo |
 |---|---|---|---|
-| `vtshow Nucleo` | HTTP | `GET http://192.168.72.55:8770/v1/salud` (la LAN del NAS) | 60 s, 2 reintentos |
-| `vtshow MCP` | HTTP | `GET http://100.84.97.64:8781/salud` (solo escucha en la IP tailnet: `VTSHOW_MCP_BIND`) | 60 s, 2 reintentos |
-| `vtshow Cerebro (rika)` | push | clave `rika/cerebro` | 120 s |
-| `vtshow Ingesta (rika)` | push | clave `rika/ingesta` | 120 s |
-| `vtshow Conductor (rika)` | push | clave `rika/conductor` | 120 s |
-| `vtshow Cocina` | push | claves `anfitrion/cocina` y `rika/cocina` (la misma URL) | 120 s |
+| `vtshow Nucleo` | HTTP | `GET http://<IP-del-NAS>:8770/v1/salud` (la LAN del NAS) | 60 s, 2 reintentos |
+| `vtshow MCP` | HTTP | `GET http://<IP-tailnet-del-NAS>:8781/salud` (solo escucha en la IP tailnet: `VTSHOW_MCP_BIND`) | 60 s, 2 reintentos |
+| `vtshow Cerebro (<slug>)` | push | clave `<slug>/cerebro` | 120 s |
+| `vtshow Ingesta (<slug>)` | push | clave `<slug>/ingesta` | 120 s |
+| `vtshow Conductor (<slug>)` | push | clave `<slug>/conductor` | 120 s |
+| `vtshow Cocina` | push | clave `anfitrion/cocina` | 120 s |
 
 Ojo con las direcciones: el `127.0.0.1` del issue no sirve desde el contenedor de Kuma; se usan la IP de
 la LAN para el Núcleo y la de la tailnet para el MCP, verificadas desde dentro del contenedor de Kuma
@@ -70,17 +69,18 @@ antes de dar los monitores por buenos.
 Los monitores push reciben los latidos que el propio Núcleo reenvía (`vtshow/nucleo/salud.py`,
 `KumaPush`): cada `Salud.latido` busca su URL en `datos/secretos/kuma.yaml`
 (`urls: {"<prefijo>/<componente>": <URL>}`; la URL es **secreta**: nunca va al repo ni a la bitácora).
-El prefijo es el slug del personaje (`rika/cerebro`, `rika/ingesta`, `rika/conductor`), salvo la
-cocina, que late por la Salud del anfitrión (`anfitrion/cocina`); por eso `kuma.yaml` trae también
-`rika/cocina` apuntando a la misma URL. El archivo vive en el dataset de datos
+El prefijo es el slug del personaje (`<slug>/cerebro`, `<slug>/ingesta`, `<slug>/conductor`), salvo la
+cocina, que late por la Salud del anfitrión (`anfitrion/cocina`). En este despliegue `kuma.yaml` trae además
+`<slug>/cocina` con la misma URL, que hoy ningún latido usa. El archivo vive en el dataset de datos
 (`<datos>/secretos/kuma.yaml`, permisos `0600`, dueño uid 1000) y el Núcleo lo lee **al arrancar**:
 tras crearlo o cambiarlo hay que reiniciar el servicio `nucleo`.
 
-La salud push es **por actividad**, igual que la del Núcleo: un componente está vivo si terminó trabajo
-real hace poco. Fuera de stream, el Conductor no sondea, la cocina no cocina y la ingesta (que en v2 aún
-no está desplegada) no late: sus monitores en rojo fuera de actividad son el estado real, no una falsa
-alarma. El Cerebro sí late en vacío («vigilando» en cada ciclo), así que el suyo debe estar en verde
-siempre que el servicio `cerebro-meta` esté arriba.
+La salud push es **por actividad**, igual que la del Núcleo, pero no todos los componentes laten igual. La cocina
+solo late cuando toma, cocina o cierra un trabajo: en rojo sin canciones por hacer es lo normal. El Conductor late
+mientras corre y sondea la fila, haya sesión o no: en rojo significa que no está corriendo o no llega al Núcleo. La
+ingesta de Twitch late mientras su conexión está viva y suscrita (los keepalive de Twitch cuentan), también fuera de
+stream. El Cerebro late en cada ciclo («vigilando»), así que debe estar en verde siempre que el servicio
+`cerebro-meta` esté arriba.
 
 **Qué avisa y a dónde:** Kuma pinta el monitor en rojo en su panel (y en la página de estado `homarr`,
 grupo «Servicios», la misma que alimenta el widget de Homarr del manager) y el Núcleo levanta además su
@@ -95,19 +95,18 @@ Parando cada servicio con `docker compose stop` y volviéndolo a levantar:
 
 | Servicio parado | Monitor en rojo | De vuelta en verde |
 |---|---|---|
-| `mcp` (16:46) | `vtshow MCP` en rojo a los ~2,5 min (`ECONNREFUSED 100.84.97.64:8781`) | sí, al primer chequeo tras `start` |
-| `cerebro-meta` (16:50) | `vtshow Cerebro (rika)` en rojo a los ~2,6 min (sin latido en la ventana) | sí, con el primer «vigilando» tras `start` |
-| `nucleo` (16:55) | `vtshow Nucleo` en rojo a los ~1,2 min (`ECONNREFUSED 192.168.72.55:8770`); los push del Cerebro y el Conductor quedaron «pendientes» porque reenvía el propio Núcleo | sí, todos al volver |
+| `mcp` (16:46) | `vtshow MCP` en rojo a los ~2,5 min (`ECONNREFUSED`) | sí, al primer chequeo tras `start` |
+| `cerebro-meta` (16:50) | `vtshow Cerebro (<slug>)` en rojo a los ~2,6 min (sin latido en la ventana) | sí, con el primer «vigilando» tras `start` |
+| `nucleo` (16:55) | `vtshow Nucleo` en rojo a los ~1,2 min (`ECONNREFUSED`); los push del Cerebro y el Conductor quedaron «pendientes» porque reenvía el propio Núcleo | sí, todos al volver |
 
 Al parar el `nucleo`, su vigía de la fila devolvió la tarea en curso a la fila («conductor dejó de
 latir; la tarea vuelve a la fila», visible en `ver_alarmas`): es la recuperación por lease del
 Conductor, que siguió sondeando y en verde al volver el Núcleo. Las alarmas `sin-latido-*` del propio
 Núcleo solo se levantan cuando el Programador revisa la salud **en vivo** (con sesión activa); sin
 sesión, el aviso de una caída es el monitor en rojo de Kuma — la de `sin-latido-ingesta` que ya existe
-en `ver_alarmas` es de ese mecanismo. La ingesta y la cocina quedaron en rojo al cierre de la prueba
-porque no laten en vacío (la ingesta v2 ni siquiera está desplegada): el monitor de la cocina se
-pondrá en verde solo con su primer trabajo real, por el mismo `KumaPush` ya probado con el Cerebro y
-el Conductor.
+en `ver_alarmas` es de ese mecanismo. Al cierre de la prueba la ingesta y la cocina quedaron en rojo:
+la ingesta v2 todavía no estaba desplegada (se arrancó después, el mismo día) y la cocina no tenía trabajos; su monitor
+se pondrá en verde con el primero, por el mismo `KumaPush` ya probado con el Cerebro y el Conductor.
 
 ## Los personajes viven aparte
 
