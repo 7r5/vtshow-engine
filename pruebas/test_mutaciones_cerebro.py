@@ -76,10 +76,10 @@ MUTACIONES = [
 
     # ── el costo se calcula en el Núcleo y nunca se subestima ──
     Mutacion("costo_sin_redondear_arriba", "una fracción de micro-USD cuenta como entera", "vtshow/nucleo/consumo.py",
-             "return math.ceil(", "return int(",
+             "return math.ceil((entrada - cacheados - escritos) * precio.entrada", "return int((entrada - cacheados - escritos) * precio.entrada",
              (f"{OPENAI}::test_el_costo_nunca_se_subestima",)),
     Mutacion("cache_cobrada_dos_veces", "los tokens cacheados cuestan menos, no más", "vtshow/nucleo/consumo.py",
-             "(entrada - cacheados) * precio.entrada", "entrada * precio.entrada",
+             "(entrada - cacheados - escritos) * precio.entrada", "entrada * precio.entrada",
              (f"{OPENAI}::test_cada_llamada_deja_su_fila_con_el_costo_que_calcula_el_nucleo",
               f"{OPENAI}::test_el_costo_nunca_se_subestima")),
     Mutacion("escritura_de_cache_como_entrada", "escribir en la caché del prompt se cobra a su precio (1.25× la entrada)",
