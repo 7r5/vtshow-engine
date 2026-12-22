@@ -597,8 +597,8 @@ class BocaYaml(_Estricto):
     umbral: float = Field(0.08, gt=0, lt=1)          # abre al llegar a este volumen
     histeresis: float = Field(0.02, ge=0, lt=1)      # cierra por debajo de umbral − histeresis
     suavizado_ms: int = Field(60, ge=0, le=500)      # no cambia más seguido que esto (sin parpadeo)
-    umbral_envolvente: float = Field(0.12, gt=0, lt=1)       # lo mismo, sobre la envolvente de la cocina (255 = 1.0)
-    histeresis_envolvente: float = Field(0.04, ge=0, lt=1)
+    umbral_envolvente: float = Field(0.06, gt=0, lt=1)       # lo mismo, sobre la envolvente de la cocina (255 = 1.0); 0.06 = veredicto a oído del manager (#20, 2026-12-21): el más sensible de los medidos
+    histeresis_envolvente: float = Field(0.02, ge=0, lt=1)   # el par medido de 0.06 en el PR #113 (0.06/0.02)
 
     @model_validator(mode="after")
     def _coherente(self):

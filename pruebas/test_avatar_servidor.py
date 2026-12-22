@@ -58,7 +58,7 @@ def http(app):
 def test_el_avatar_de_pixela_completo_se_levanta_y_la_pagina_recibe_sus_40_estados(http, arte):
     c = http.get("/config.json").json()
     assert c["base"] == "feliz" and len(c["estados"]) == 40 == len(arte.estados)
-    assert c["boca"] == {"umbral": 0.08, "histeresis": 0.02, "suavizado_ms": 60, "umbral_envolvente": 0.12, "histeresis_envolvente": 0.04}
+    assert c["boca"] == {"umbral": 0.08, "histeresis": 0.02, "suavizado_ms": 60, "umbral_envolvente": 0.06, "histeresis_envolvente": 0.02}
     assert c["balanceo_maximo"]["amplitud_px"] == 18 and c["balanceo_maximo"]["rebote_px"] == 8, "lo más que se mueve en una canción"
     capas = http.get("/arte/avatar_capas.json").json()
     assert {e["nombre"] for e in capas["estados"]} == set(arte.estados)
