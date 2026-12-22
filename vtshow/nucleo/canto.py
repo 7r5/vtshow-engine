@@ -142,6 +142,37 @@ def guardar_letra(p: "NucleoPersonaje", cancion_id: int, lineas: list[dict]) -> 
     return len(lineas)
 
 
+def _replanear(p: "NucleoPersonaje", cancion_id: int) -> int:
+    """Las veces que la canción está por cantarse (aún no empieza) toman el plan de ahora; la que suena no se toca."""
+    from ..db import a_json
+    nuevo = plan(p, cancion_id)
+    pasos = p.db.todos("SELECT x.id FROM pasos x JOIN tareas t ON t.id = x.tarea_id WHERE t.cancion_id = ? "
+                       "AND t.estado = 'pendiente' AND x.tipo = 'cantar' AND x.estado = 'pendiente'", (cancion_id,))
+    for paso in pasos:
+        p.db.ejecutar("UPDATE pasos SET parametros = json_set(parametros, '$.plan', json(?)) WHERE id = ?",
+                      (a_json(nuevo), paso["id"]))
+    return len(pasos)
+
+
+def cambiar_letra(p: "NucleoPersonaje", cancion_id: int, lineas: list[dict]) -> dict:
+    """Pone otra letra (o ninguna) a una canción ya lista, sin tocar su audio (`cocina rehacer-letra`)."""
+    from ..errores import Rechazado
+    c = p.db.uno("SELECT estado, duracion_ms FROM canciones WHERE id = ?", (cancion_id,))
+    if c is None:
+        raise InvarianteRota("cancion_inexistente", f"no existe la canción {cancion_id}")
+    if c["estado"] != "lista":
+        raise InvarianteRota("cancion_no_lista", f"la canción {cancion_id} no está lista")
+    previo = 0
+    for linea in lineas:
+        if not previo <= linea["inicio_ms"] < linea["fin_ms"] <= c["duracion_ms"] or not str(linea["texto"]).strip():
+            raise Rechazado("letra_invalida", "la letra va en orden, dentro de la canción y sin líneas vacías")
+        previo = linea["inicio_ms"]
+    with p.db.tx():
+        guardar_letra(p, cancion_id, lineas)
+        replaneadas = _replanear(p, cancion_id)
+    return {"cancion_id": cancion_id, "lineas": len(lineas), "replaneadas": replaneadas}
+
+
 def poner_genero(p: "NucleoPersonaje", cancion_id: int, genero: str, tramos: list[dict] | None = None) -> dict:
     """El manager dice el género (y tramos) de una canción. Las que aún no empiezan se vuelven a planear;
     la que ya suena no se toca."""
@@ -159,13 +190,7 @@ def poner_genero(p: "NucleoPersonaje", cancion_id: int, genero: str, tramos: lis
                       (genero, a_json(limpios) if limpios else None, cancion_id))
         replaneadas = 0
         if p.db.valor("SELECT estado FROM canciones WHERE id = ?", (cancion_id,)) == "lista":
-            nuevo = plan(p, cancion_id)
-            for paso in p.db.todos(
-                    "SELECT x.id FROM pasos x JOIN tareas t ON t.id = x.tarea_id WHERE t.cancion_id = ? "
-                    "AND t.estado = 'pendiente' AND x.tipo = 'cantar' AND x.estado = 'pendiente'", (cancion_id,)):
-                p.db.ejecutar("UPDATE pasos SET parametros = json_set(parametros, '$.plan', json(?)) WHERE id = ?",
-                              (a_json(nuevo), paso["id"]))
-                replaneadas += 1
+            replaneadas = _replanear(p, cancion_id)
     return {"cancion_id": cancion_id, "genero": genero, "rotacion": genero_de(p, genero), "replaneadas": replaneadas}
 
 

@@ -176,7 +176,7 @@ Prefijo `/v1/personajes/{slug}`. Detalle en `vtshow/api/app.py` y en `/docs`
 | Ingesta | `eventos`, `chat` | `eventos`, `audiencia` (espectadores por red), `chat/tomar` (long-poll), `chat/{id}/enviado\|fallido`, `latido` |
 | Cerebro | `cerebro`, `voz_precalentar` | `contexto`, `propuestas` (con `continua`), `respuestas_texto` (mientras canta), `redacciones` (long-poll ≤ 25 s), `redacciones/{id}`, `cerebro/config`, `presupuesto` (¿puedo llamar?), `consumo` (el libro del gasto), `cerebro/alarmas[/resolver]`, y de la voz solo `voz/precalentar` (con tope duro de letras por hora) |
 | Muse | `comandos`, `comunidad`, `observar` | `comandos`, `comandos/{id}/confirmar`, `interacciones`, `personas`, `vinculos`, `fila`, `alarmas`, `gasto` (lo que va del Cerebro, sin texto de nadie) |
-| Cocina | `cocina` | `/v1/cocina/tomar` (trae título, artista y link), `GET /v1/cocina/{id}`, `/v1/cocina/{id}/latido`, `/v1/cocina/{id}/resultado` (mezcla, guía, envolvente de la boca, BPM, género o etiquetas de género, letra en ms, avisos) |
+| Cocina | `cocina` | `/v1/cocina/tomar` (trae título, artista y link), `GET /v1/cocina/{id}`, `/v1/cocina/{id}/latido`, `/v1/cocina/{id}/resultado` (mezcla, guía, envolvente de la boca, BPM, género o etiquetas de género, letra en ms, avisos), `GET /v1/cocina/canciones` y `/v1/cocina/canciones/{personaje}/{id}/letra` (rehacer solo la letra) |
 
 Una escritura que rompe una regla responde `409 {"codigo": "<regla>"}`.
 

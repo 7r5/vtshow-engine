@@ -12,6 +12,7 @@
     vtshow cocina revisar --config cocina-pc.yaml
     vtshow cocina probar --config cocina-pc.yaml --titulo "…" --artista "…" [--link …]
     vtshow cocina medir-letra --config cocina-pc.yaml --lista canciones.tsv [--salida informe.json]
+    vtshow cocina rehacer-letra --config cocina-pc.yaml [--cancion 62] [--ensayo]
     vtshow respaldar --destino /mnt/respaldos/vtshow --cada-min 60
     vtshow restaurar <respaldo.db> <destino.db>
     vtshow simular --horas 2 [--voz local]
@@ -403,6 +404,19 @@ def cmd_cocina_probar(args) -> int:
         return 0
     print(f"✗ la canción quedó «{r['estado']}» (trabajo: {r['trabajo']}, {r['error']})")
     return 1
+
+
+def cmd_cocina_rehacer_letra(args) -> int:
+    """Rehace solo la letra de las canciones ya cocinadas, sin tocar su audio (#60)."""
+    from .cocina import rehacer
+    cfg, cliente, _ = _cocina_pc(args)
+    if cliente is None or not cfg.letra_por_internet:
+        print("✗ " + ("no tengo el token de la cocina (ver `vtshow cocina revisar`)" if cliente is None
+                      else "la letra de internet está apagada en la configuración (`letra_por_internet`)"))
+        return 2
+    informe = rehacer.rehacer(cfg, cliente, _letras(cfg, siempre=True), solo=set(args.cancion or []), ensayo=args.ensayo)
+    print(json.dumps(informe, indent=2, ensure_ascii=False))
+    return 1 if informe["estados"].get("fallo") else 0
 
 
 def cmd_cocina_medir_letra(args) -> int:
@@ -876,6 +890,13 @@ def crear_parser() -> argparse.ArgumentParser:
     s.add_argument("--link", help="un link de YouTube; sin él se busca la versión oficial")
     s.add_argument("--personaje", help="el paquete de personaje a cargar (por defecto el primero)")
     s.set_defaults(f=cmd_cocina_probar)
+    s = coc.add_parser("rehacer-letra", help="rehace solo la letra de las canciones ya cocinadas (no toca el audio)")
+    s.add_argument("--config", required=True)
+    s.add_argument("--token-archivo", help=_AYUDA_TOKEN_COCINA)
+    s.add_argument("--cancion", type=int, action="append", help="solo esta canción (número del catálogo); se puede repetir")
+    s.add_argument("--ensayo", action="store_true", help="dice qué haría, sin cambiar nada")
+    s.set_defaults(f=cmd_cocina_rehacer_letra)
+
     s = coc.add_parser("medir-letra", help="mide la letra de internet con canciones ya cocinadas (solo imprime números)")
     s.add_argument("--config", required=True)
     s.add_argument("--lista", help="archivo con «kid<TAB>título<TAB>artista» por línea; sin él, dice qué kid hay")

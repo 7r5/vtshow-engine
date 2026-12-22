@@ -45,7 +45,7 @@ def test_los_tiempos_salen_de_la_voz_original_y_no_del_lrc():
     assert al.modo == FORZADA and al.aviso == "" and len(al.lineas) == 30
     assert all(abs(x["inicio"] - (a + 0.1)) < 0.01 for x, (a, _, _) in zip(al.lineas, verdad))
     assert all(x["fin"] <= y["inicio"] for x, y in zip(al.lineas, al.lineas[1:]))
-    assert al.lineas[0]["palabras"][0] == [0, pytest.approx(verdad[0][0] + 0.1)]
+    assert al.lineas[0]["palabras"][0][:2] == [0, pytest.approx(verdad[0][0] + 0.1)]
 
 
 def test_lo_amontonado_lo_que_no_tiene_voz_y_lo_lejos_de_donde_se_oyo_se_quita():
@@ -195,10 +195,23 @@ def test_cada_pedazo_empieza_cuando_se_canta_su_primera_palabra():
     texto = "kalu mira tove desde la orilla del agua, y nadie supo nunca lo que dijo"
     marcas, pos = [], 0
     for k, w in enumerate(texto.split()):
-        marcas.append([pos, 10.0 + k + (5.0 if k >= 8 else 0.0)])       # una pausa antes de «y»
+        t = 10.0 + k + (5.0 if k >= 8 else 0.0)                         # una pausa antes de «y»
+        marcas.append([pos, t, t + 0.9])
         pos += len(w) + 1
     r = partir.partir(texto, 10.0, 30.0, marcas)
     assert [(x["inicio"], x["fin"]) for x in r] == [(10.0, 23.0), (23.0, 30.0)]
+
+
+def test_donde_la_voz_hace_una_pausa_es_mejor_cortar_que_en_medio():
+    texto = "morelia camina despacio tulemo sagodi bamira catena norvi delta"
+    marcas, pos, t = [], 0, 10.0
+    for k, w in enumerate(texto.split()):
+        t += 1.5 if k == 3 else 0.0                                     # respira antes de «tulemo»
+        marcas.append([pos, t, t + 0.5])
+        pos, t = pos + len(w) + 1, t + 0.5
+    r = partir.partir(texto, 10.0, 20.0, marcas)
+    assert r[0]["texto"] == "morelia camina despacio" and r[1]["inicio"] == 13.0, r
+    assert partir.cortar(texto)[0] != "morelia camina despacio", "sin la pausa se cortaría por el largo parejo"
 
 
 def test_sin_tiempos_por_palabra_se_reparte_por_letras_y_en_orden():
@@ -206,7 +219,7 @@ def test_sin_tiempos_por_palabra_se_reparte_por_letras_y_en_orden():
     r = partir.partir(texto, 0.0, 16.0)
     assert len(r) == 4 and r[0]["inicio"] == 0.0 and r[-1]["fin"] == 16.0
     assert all(abs((x["fin"] - x["inicio"]) - 4.0) < 0.3 for x in r), r
-    corta = partir.partir(texto, 0.0, 0.5, [[0, 0.0], [8, 9.0]])
+    corta = partir.partir(texto, 0.0, 0.5, [[0, 0.0, 0.1], [8, 9.0, 9.1]])
     assert all(a["inicio"] < a["fin"] == b["inicio"] for a, b in zip(corta, corta[1:]))
 
 

@@ -474,7 +474,7 @@ def _sobre_la_voz_original(texto: list[Entrada], puestas: list[list[Palabra]], n
                            dura_s: float, emparejado: Emparejado | None) -> list[dict]:
     """Las líneas en los tiempos de la alineación forzada, sin las que quedaron mal puestas. La alineación coloca TODO
     el texto aunque sobre: lo que esta versión no canta sale amontonado, sin voz debajo o lejos de donde se oyó.
-    Cada línea lleva además `palabras` ([[posición en el texto, segundos]]) para partirla si es larga."""
+    Cada línea lleva además `palabras` ([[posición en el texto, inicio, fin]]) para partirla si es larga."""
     voz = _segmentos_de_voz(niveles, paso)
     oidas: dict[int, list[float]] = {}                 # línea → dónde dice lo oído que empieza
     for a in emparejado.anclas if emparejado else []:
@@ -493,7 +493,7 @@ def _sobre_la_voz_original(texto: list[Entrada], puestas: list[list[Palabra]], n
             continue
         marcas, pos = [], 0
         for p in palabras:
-            marcas.append([pos, round(p.inicio_s, 3)])
+            marcas.append([pos, round(p.inicio_s, 3), round(p.fin_s, 3)])
             pos += p.largo
         lineas.append({"inicio": round(ini, 3), "fin": fin, "texto": " ".join(entrada.texto.split()), "palabras": marcas})
         previo = ini

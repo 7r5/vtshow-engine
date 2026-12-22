@@ -1,9 +1,9 @@
 """Parte las líneas largas de la letra en pedazos cortos, uno tras otro (decisión del manager, 2026-12-22).
 
-Cada pedazo es una línea normal, con su inicio y su fin: la página no cambia. Se corta en la puntuación o antes de una
-palabra que abre frase («y», «que», «pero»…), sin dejar una palabra sola y en pedazos parejos. Con la hora de cada
-palabra (`palabras`: [[posición en el texto, segundos], …]) cada pedazo empieza cuando se canta; sin ellas, el tiempo
-de la línea se reparte por letras.
+Cada pedazo es una línea normal, con su inicio y su fin: la página no cambia. Se corta en la puntuación, donde la voz
+hace una pausa o antes de una palabra que abre frase («y», «que», «pero»…), sin dejar una palabra sola y en pedazos
+parejos. Con la hora de cada palabra (`palabras`: [[posición en el texto, inicio, fin], …]) cada pedazo empieza cuando
+se canta; sin ellas, el tiempo de la línea se reparte por letras.
 """
 from __future__ import annotations
 
@@ -14,14 +14,16 @@ ABREN_FRASE = frozenset("y e o ni que pero porque cuando como donde si aunque mi
 NO_CIERRAN = frozenset("y e o ni que de del a al en con por para sin el la los las un una mi tu su".split())
 PUNTUACION = ",.;:!?…"
 SEPARACION_S = 0.3          # dos pedazos no empiezan más juntos que esto
+PAUSA_S = 0.6               # un silencio así entre dos palabras es buen sitio para cortar
 
 
 def _suelta(palabra: str) -> str:
     return palabra.strip(PUNTUACION + "¡¿\"'()«»-—").casefold()
 
 
-def cortar(texto: str, max_car: int = MAX_PEDAZO) -> list[str]:
-    """El texto en pedazos de a lo más `max_car` letras (salvo una palabra que sola mida más)."""
+def cortar(texto: str, max_car: int = MAX_PEDAZO, pausas: frozenset = frozenset()) -> list[str]:
+    """El texto en pedazos de a lo más `max_car` letras (salvo una palabra que sola mida más). `pausas`: antes de qué
+    palabras (contadas desde 0) la voz se detiene."""
     ps = texto.split()
     entero = " ".join(ps)
     if len(entero) <= max_car or len(ps) < 2:
@@ -37,7 +39,7 @@ def cortar(texto: str, max_car: int = MAX_PEDAZO) -> list[str]:
             costo = mejor[i][0] + 100 + (largo - meta) ** 2 / 20          # pocos pedazos y parejos
             if j - i == 1:
                 costo += 1000                                               # una palabra sola, solo si no hay de otra
-            if j < len(ps) and not ps[j - 1].endswith(tuple(PUNTUACION)):
+            if j < len(ps) and j not in pausas and not ps[j - 1].endswith(tuple(PUNTUACION)):
                 costo += 30 if _suelta(ps[j]) in ABREN_FRASE else 60
                 if _suelta(ps[j - 1]) in NO_CIERRAN:
                     costo += 40
@@ -53,14 +55,22 @@ def cortar(texto: str, max_car: int = MAX_PEDAZO) -> list[str]:
 
 def partir(texto: str, inicio: float, fin: float, palabras: list | None = None, max_car: int = MAX_PEDAZO) -> list[dict]:
     """[{"inicio", "fin", "texto"}] para una línea: ella misma si cabe."""
-    pedazos = cortar(texto, max_car)
+    marcas = {p: (i, f) for p, i, f in palabras or []}
+    pausas, posicion, anterior = set(), 0, None
+    for n, palabra in enumerate(texto.split()):
+        marca = marcas.get(posicion)
+        if marca and anterior is not None and marca[0] - anterior >= PAUSA_S:
+            pausas.add(n)
+        anterior = marca[1] if marca else None
+        posicion += len(palabra) + 1
+    pedazos = cortar(texto, max_car, frozenset(pausas))
     if len(pedazos) < 2:
         return [{"inicio": inicio, "fin": fin, "texto": texto}]
     entero = " ".join(pedazos)
     inicios, posicion = [inicio], 0
     for k, pedazo in enumerate(pedazos[:-1], 1):
         posicion += len(pedazo) + 1
-        suya = [t for p, t in (palabras or []) if p <= posicion]
+        suya = [i for p, i, _ in (palabras or []) if p <= posicion]
         t = suya[-1] if suya else inicio + (fin - inicio) * posicion / len(entero)
         # en orden y dentro de la línea, con sitio para los que faltan
         resto = len(pedazos) - k

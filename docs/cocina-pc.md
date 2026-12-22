@@ -216,6 +216,12 @@ El aviso de la entrega dice qué pasó: «N líneas, alineadas con la voz origin
 - Prueba real (2026-12-22, dos canciones con letra de referencia): contra la voz original, la alineación puso las líneas
   con un error mediano de 0.1–0.2 s y del 89 al 100 % a menos de 1 s; correr el LRC entero con la envolvente (lo de antes)
   rechazaba las tres canciones probadas. En un cover 22 s más corto que la original colocó 50 de 56 líneas.
+- **Rehacer solo la letra de lo ya cocinado** (no toca el audio): `vtshow cocina rehacer-letra --config cocina-pc.yaml
+  --ensayo` dice qué haría con cada canción lista y sin `--ensayo` lo hace (`--cancion 62` para una sola). Usa lo que la
+  cocina dejó en la PC: la voz original separada, la guía, lo que Whisper oyó y la mezcla (con su SHA-256, para no usar
+  archivos de otra cocinada con el mismo número). La que no tenga voz original se deja como está y se cuenta
+  (`sin_voz_original`); si LRCLIB no contesta, también. Si ninguna letra se puede comprobar, queda sin letra. Necesita el
+  NAS con esta versión (rutas `/v1/cocina/canciones`).
 - **La letra no se guarda en el repo ni en los registros**: va en la base del personaje, como siempre.
 - **Derechos**: LRCLIB no declara una licencia para las letras (las aporta su comunidad). Es una decisión del
   manager usarla; se apaga con `letra_por_internet: false` y todo vuelve a la transcripción de la cocina (que sí se
