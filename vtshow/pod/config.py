@@ -17,6 +17,16 @@ from ..errores import ErrorVtshow
 # Un nombre de host que existe solo dentro de la red de Docker o de la propia máquina.
 HOSTS_LOCALES = {"localhost", "host.docker.internal", "host.containers.internal", "gateway.docker.internal"}
 
+# El rango CGNAT (100.64.0.0/10) es el de Tailscale: la red privada del despliegue. `ipaddress`
+# no lo marca ni privado ni global (es espacio compartido), así que sin esta red la dirección
+# del NAS en la tailnet se rechazaba como «no privada» y el Conductor no podía arrancar (#167).
+_RED_CGNAT = ipaddress.ip_network("100.64.0.0/10")
+
+
+def _ip_es_privada(ip) -> bool:
+    """Privada a estos efectos: esta máquina, la red local o la red privada (incluida la CGNAT)."""
+    return ip.is_loopback or ip.is_private or ip.is_link_local or ip in _RED_CGNAT
+
 
 class ConfigPodInvalida(ErrorVtshow):
     estado_http = 400
@@ -38,7 +48,7 @@ def es_destino_local(url: str) -> bool:
         # «mediamtx»: un nombre sin puntos es un servicio de la red de Docker. Un nombre con
         # puntos (live.twitch.tv, a.contribute.live-video.net) es de internet.
         return "." not in host
-    return ip.is_loopback or ip.is_private or ip.is_link_local
+    return _ip_es_privada(ip)
 
 
 def es_api_privada(url: str) -> bool:
@@ -58,7 +68,7 @@ def es_api_privada(url: str) -> bool:
         ip = ipaddress.ip_address(host)
     except ValueError:
         return "." not in host
-    return ip.is_loopback or ip.is_private or ip.is_link_local
+    return _ip_es_privada(ip)
 
 
 def _entero(entorno, clave: str, defecto: int, minimo: int, maximo: int) -> int:
