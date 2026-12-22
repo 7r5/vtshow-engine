@@ -590,11 +590,15 @@ tarifa, la cota por llamada supone toda la entrada escrita, y el falso devuelve 
 en bloques de 128 se escribe). Los precios de `gpt-6-luna` (0.10 / 0.01 / 0.50, escritura 0.125 USD por millón) se confirmaron en la
 página de precios de OpenAI el 22 dic (`precios_al`); `gpt-4o-mini` ya no aparece en ella y se apaga el 2027-01-14.
 
-**Sigue sin verificar** (necesita la key real en el NAS): la segunda llamada de `vtshow cerebro probar --completo` (cuánto de la
-entrada se lee de la caché y cuánto se escribe de nuevo con el prompt real: `probar` ahora imprime «N leídos de la caché, M escritos en ella»
-y los conteos de uso), la forma de `cache_write_tokens_details` (el cliente no la usa; `probar` imprime sus nombres), cómo responde un
-rechazo del modelo (#37 cubre el de Meta), si el razonamiento va dentro de `output_tokens` (la prueba de OpenAI lo imprime) y si conviene `prompt_cache_options` explícito para escribir solo lo fijo. Hasta ver esos números, el gasto por
-escrituras de la parte variable de cada turno es una estimación hacia arriba, no una medición.
+**Verificado el 2026-12-22** (issue #36, con la key real en el NAS): la corrida completa de `vtshow cerebro probar --completo`
+(perfil `gpt`, dos llamadas reales, las dos con http 200) dio los números que faltaban. La primera llamada: 8 494 tokens de entrada,
+0 leídos de la caché y 8 491 escritos en ella, 82 de salida, costo 0.001103 USD. La segunda: los mismos 8 494 de entrada, con 8 491
+leídos de la caché (99.96 %) y solo 3 sin cachear, 82 de salida, costo 0.000127 USD (unas 8.7 veces menos que la primera). Costo total
+de la corrida: 0.001230 USD. La forma de `cache_write_tokens_details` ya es conocida: trae `ttl_12h_tokens` y `ttl_30m_tokens` (el
+cliente no la usa; `probar` solo imprime sus nombres). El razonamiento vino en 0 (`reasoning_tokens`) y dentro de `output_tokens`, sin
+contarse doble. Con esto, el gasto por escrituras de la parte variable de cada turno ya es una medición, no una estimación hacia
+arriba: la parte variable resultó mínima (3 tokens). **Sigue sin verificar:** cómo responde un rechazo del modelo (#37 cubre el de
+Meta) y si conviene `prompt_cache_options` explícito para escribir solo lo fijo.
 
 ## Meta (Muse Ember) como segundo proveedor del Cerebro (2026-12-16)
 
