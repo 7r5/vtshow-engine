@@ -247,15 +247,36 @@ MUESTREAR = """
 () => {
   window.__muestras = [];
   const P = window.avatarPrueba.pagina, d = P.dom;
-  setInterval(() => {
-    const c = P.canto; if (!c || c.fase !== 'reproduciendo') return;
+  // Se toma la muestra DENTRO de cada cuadro, en el mismo turno de JavaScript que lo dibujó (#126). Con un temporizador
+  // aparte, el cursor se leía del reloj del audio y el resto (línea, cara, boca, pose) del último cuadro: con la máquina
+  // cargada ese cuadro llegaba a ir 100 ms o más atrás del cursor y las pruebas fallaban por milisegundos, no por la
+  // regla que verifican.
+  const dibujar = P.dibujar.bind(P);
+  P.dibujar = (ahora, cursorForzado = null) => {
+    const r = dibujar(ahora, cursorForzado);
+    const c = P.canto; if (!c || c.fase !== 'reproduciendo') return r;
     const pose = P.ultimaPose;
     window.__muestras.push({ cursor: P.cursorMs(), actual: d.base.textContent, lleno: d.lleno.textContent, p: d.actual.style.getPropertyValue('--p'),
       siguiente: d.siguiente.textContent, cara: P.estado.nombre, boca: P.boca.abierta, nivel: c.nivelBoca, rep: P.foto().canto?.boca ?? null, bx: pose.componentes.balanceo.x, by: pose.componentes.balanceo.y,
       rampa: pose.componentes.balanceo.rampa, dx: pose.dx, dy: pose.dy, resp: pose.componentes.respiracion });
-  }, 20);
+    return r;
+  };
 }
 """
+
+
+def cuadro_mas_largo_ms(muestras):
+    """Lo más que se tardó entre dos cuadros dibujados (por el cursor de la canción): la página solo puede cambiar la cara o
+    la boca en un cuadro, así que si un cuadro tarda 130 ms con la máquina cargada el cambio llega 130 ms después de su
+    momento sin que falle ninguna regla. Las cotas de «llegó a tiempo» suman este atraso; con la máquina libre es ~17 ms (#126)."""
+    cursores = [m["cursor"] for m in muestras]
+    return max((b - a for a, b in zip(cursores, cursores[1:])), default=0)
+
+
+def cubre_la_cancion(muestras):
+    """Se vio la canción de punta a punta (por el cursor, no por cuántas muestras salieron: eso depende de la máquina)."""
+    cursores = [m["cursor"] for m in muestras]
+    return len(cursores) > 20 and min(cursores) < 500 and max(cursores) > DURACION_MS - 500
 
 
 def cantar_completa(mundo, p, clave="cancion-1", **plan_extra):
@@ -272,7 +293,7 @@ def test_canta_con_letra_caras_boca_y_balanceo_y_cierra_con_la_cara_feliz(pagina
     f = pagina.foto()
     c = f["canto"]
     assert c["estado"] == "terminado" and c["cursor_ms"] == DURACION_MS and c["guia_al_aire"] is False and c["error"] is None
-    assert len(muestras) > 150, "se muestreó toda la canción"
+    assert cubre_la_cancion(muestras), "se muestreó toda la canción"
 
     # la letra: cada línea en su momento, con su relleno, y la siguiente a la vista
     assert c["evidencia"]["lineas"] == [1, 2, 3]
@@ -291,7 +312,7 @@ def test_canta_con_letra_caras_boca_y_balanceo_y_cierra_con_la_cara_feliz(pagina
     # las caras: cambian en sus tiempos del plan (aquí cada 3 s) y no antes
     assert [x["cara"] for x in c["evidencia"]["caras"]] == ["charro sentida", "charro alegre", "texana ranchera"]
     assert [x["planeada_ms"] for x in c["evidencia"]["caras"]] == [0, 3000, 6000]
-    assert c["evidencia"]["retraso_cara_max_ms"] < 150, "la cara cambió en su momento"
+    assert c["evidencia"]["retraso_cara_max_ms"] < 150 + cuadro_mas_largo_ms(muestras), "la cara cambió en su momento"
     for m in muestras:
         if 150 < m["cursor"] < 2950:
             assert m["cara"] == "charro sentida"
@@ -311,7 +332,7 @@ def test_canta_con_letra_caras_boca_y_balanceo_y_cierra_con_la_cara_feliz(pagina
     cambios = c["evidencia"]["boca"]
     assert [x["abierta"] for x in cambios] == [True, False] * 3, "abrió y cerró una vez por cada tramo de la guía"
     for cambio, esperado in zip(cambios, [t for a, b in abierta for t in (a, b)]):
-        assert abs(cambio["cursor_ms"] - esperado) < 110, (cambio, esperado)
+        assert abs(cambio["cursor_ms"] - esperado) < 110 + cuadro_mas_largo_ms(muestras), (cambio, esperado)
 
     # el balanceo: la fórmula del plan, con el perfil de la cara que está en pantalla
     perfiles = plan()["balanceo"]["perfiles"]
@@ -322,7 +343,7 @@ def test_canta_con_letra_caras_boca_y_balanceo_y_cierra_con_la_cara_feliz(pagina
         per = perfiles[m["cara"]]
         periodo = 500 / per["golpes_por_tiempo"]
         fase = (t - 100) / periodo
-        # el muestreo y la pose son de instantes distintos (≤ 1 cuadro): se compara con esa holgura
+        # el cursor se lee justo después de dibujar el cuadro, pero el reloj del audio sigue corriendo: holgura de 40 ms
         tol = per["amplitud_px"] * 2 * math.pi * 40 / periodo + 0.5
         assert m["bx"] == pytest.approx(per["amplitud_px"] * math.sin(2 * math.pi * fase), abs=tol), f"x a {t:.0f} ms"
         assert m["by"] == pytest.approx(-per["rebote_px"] * abs(math.sin(math.pi * fase)), abs=per["rebote_px"] * math.pi * 40 / periodo + 0.5)
@@ -368,7 +389,7 @@ def test_la_boca_sigue_la_envolvente_de_la_cocina_con_el_reloj_de_la_mezcla_sin_
     cambios = c["evidencia"]["boca"]
     assert [x["abierta"] for x in cambios] == [True, False] * 3
     for cambio, esperado in zip(cambios, [t for a, b in abierta for t in (a, b)]):
-        assert abs(cambio["cursor_ms"] - esperado) < 110, (cambio, esperado)
+        assert abs(cambio["cursor_ms"] - esperado) < 110 + cuadro_mas_largo_ms(muestras), (cambio, esperado)
 
     # la guía ni se pidió: no se bajó, no se decodificó, no se conectó. Solo se tocó la mezcla.
     audios = [u for u in pedidas if "/audio/" in u]
@@ -381,13 +402,15 @@ def test_la_boca_sigue_la_envolvente_de_la_cocina_con_el_reloj_de_la_mezcla_sin_
 def test_sin_envolvente_ni_guia_la_boca_sigue_la_mezcla_sin_adelanto(pagina):
     """Sin guía aparte no hay segunda reproducción que desfasar: el adelanto de la guía (630 ms) no se aplica a la mezcla."""
     p = pagina.abrir(espiar=True)
+    ev(p, MUESTREAR)
     pagina.orden(tipo="cantar", clave="c-mezcla-voz", plan=pagina.plan(mezcla="canciones/mezcla-voz.wav", mezcla_sha256=pagina.hashes["mezcla_voz"],
                                                                        boca_por="mezcla", guia=None, guia_sha256=None, guia_adelanto_ms=630))
     esperar(lambda: (pagina.foto().get("canto") or {}).get("estado") == "terminado", DURACION_MS / 1000 + 8, "no terminó")
+    muestras = ev(p, "window.__muestras")
     cambios = pagina.foto()["canto"]["evidencia"]["boca"]
     assert [x["abierta"] for x in cambios] == [True, False] * 3
     for cambio, esperado in zip(cambios, [t * 1000 for ini, fin, _ in GUIA_RAFAGAS for t in (ini, fin)]):
-        assert abs(cambio["cursor_ms"] - esperado) < 150, (cambio, esperado)
+        assert abs(cambio["cursor_ms"] - esperado) < 150 + cuadro_mas_largo_ms(muestras), (cambio, esperado)
 
 
 def test_una_voz_debil_no_abre_la_boca_y_una_normal_si(pagina):
@@ -403,11 +426,12 @@ def test_una_voz_debil_no_abre_la_boca_y_una_normal_si(pagina):
     assert [x["abierta"] for x in pagina.foto()["canto"]["evidencia"]["boca"]] == [True, False, True, False]
 
 
-def segundos_con_la_boca_abierta(muestras):
-    """`muestras` = [ms, boca abierta, estado de la voz] tomadas con un setInterval de 20 ms. Con la máquina cargada el
-    intervalo se atrasa, así que contar muestras × 20 ms se queda corto: cada muestra con la boca abierta y la voz sonando
-    vale lo que pasó hasta la siguiente."""
-    return sum(b[0] - a[0] for a, b in zip(muestras, muestras[1:]) if a[1] and a[2] == "sonando") / 1000
+def aperturas_de_la_boca_con_la_voz(muestras):
+    """`muestras` = [ms, boca abierta, estado de la voz]. Cuenta las veces que la boca pasa de cerrada a abierta mientras la
+    voz suena, y dice si estaba abierta al final. Es el orden de los eventos, no cuántos segundos duró cada cosa: los segundos
+    dependían de cuántas muestras alcanzaba a tomar la máquina (#126)."""
+    sonando = [m for m in muestras if m[2] == "sonando"]
+    return sum(1 for a, b in zip(sonando, sonando[1:]) if b[1] and not a[1]) + (1 if sonando and sonando[0][1] else 0)
 
 
 def test_la_boca_por_envolvente_vuelve_a_la_boca_de_la_voz_al_terminar(pagina):
@@ -421,8 +445,11 @@ def test_la_boca_por_envolvente_vuelve_a_la_boca_de_la_voz_al_terminar(pagina):
     pagina.orden(tipo="hablar", clave="v-despues", ref="voz/frase.wav", sha256=pagina.hashes["voz"])
     esperar(lambda: (pagina.foto().get("voz") or {}).get("estado") == "sonando", 5)
     esperar(lambda: (pagina.foto().get("voz") or {}).get("estado") == "terminado", 6)
-    seg = segundos_con_la_boca_abierta(ev(p, "window.__boca"))
-    assert 0.7 < seg < 1.4, f"la boca se movió con la voz, no con la canción de antes ({seg:.2f} s abierta)"
+    # la frase tiene UNA ráfaga de voz (la canción de antes tenía tres): la boca se abre una sola vez y termina cerrada
+    muestras = ev(p, "window.__boca")
+    sonando = [m for m in muestras if m[2] == "sonando"]
+    assert aperturas_de_la_boca_con_la_voz(muestras) == 1, "la boca se movió con la voz, no con la canción de antes"
+    assert sonando and sonando[-1][1] is False, "al terminar la voz la boca queda cerrada"
     assert ev(p, "window.avatarPrueba.pagina.boca === window.avatarPrueba.pagina.bocaVoz")
     assert pagina.foto()["pagina"]["errores"] == []
 
@@ -544,12 +571,10 @@ def test_al_hablar_la_boca_sigue_a_la_voz_y_al_terminar_se_cierra(pagina):
     sonando = [m for m in muestras if m[2] == "sonando"]
     abiertas = [m for m in sonando if m[1]]
     assert abiertas, "la boca nunca se abrió mientras hablaba"
-    # la ráfaga dura 1 s de 3: la boca estuvo abierta aproximadamente ese tiempo, no todo el audio
-    seg = segundos_con_la_boca_abierta(muestras)
-    assert 0.7 < seg < 1.4, f"{seg:.2f} s con la boca abierta"
-    assert not [m for m in muestras if m[2] == "terminado" and m[1] and m is muestras[-1]]
-    time.sleep(0.2)
-    assert ev(p, "window.avatarPrueba.pagina.boca.abierta") is False
+    # la frase tiene UNA ráfaga de voz (de 3 s de audio, 1 s de voz): la boca se abre una vez y no se queda abierta todo el audio
+    assert aperturas_de_la_boca_con_la_voz(muestras) == 1, "la boca se abrió con la ráfaga, una sola vez"
+    assert sonando[-1][1] is False, "la voz sigue sonando después de su ráfaga y la boca ya está cerrada"
+    esperar(lambda: ev(p, "window.avatarPrueba.pagina.boca.abierta") is False, 3, "la boca no se cerró al terminar la voz")
     assert ev(p, "window.__arranques")[0]["canales"] == 1
 
 
