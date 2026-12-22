@@ -231,7 +231,7 @@ def test_el_informe_muestra_los_descriptores_del_renderer_y_su_crecimiento(tmp_p
     assert d["pendiente_por_h"] == pytest.approx(15000, abs=200), d
     assert d["por_tipo_fin"]["memfd_shm"] == d["fin"] // 2, d
     md = (tmp_path / "informe.md").read_text()
-    assert "## Descriptores del renderer de Chromium" in md and "mitiga la fuga" in md and "~70 h" in md
+    assert "## Descriptores del renderer de Chromium" in md and "red de seguridad" in md and "#116" in md
     assert v.resultado == APROBADO, v.razones          # informativo: el veredicto no cambia
 
 

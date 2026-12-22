@@ -39,7 +39,7 @@ services:
     depends_on:
       - mediamtx
     shm_size: "1gb"          # Chromium usa /dev/shm; con los 64 MB de Docker se cae al pintar escenas pesadas
-    ulimits:                 # Esto MITIGA una fuga de descriptores y no la corrige: la página del show abre ~250 descriptores/min y el renderer no los suelta. El límite blando de 1024 del Docker CE de WSL solo hacía visible la fuga en minutos (sin descriptores no puede crear memoria compartida, «Too many open files», y Chromium se cae con SIGTRAP, issue #19); con 1048576 el tope se vuelve a agotar en ~70 h de Chromium continuo (1048576 / 250 / 60). La fuga se busca en el issue #116; `vtshow pod medir` registra los descriptores del renderer para que se note en el informe.
+    ulimits:                 # Red de seguridad: la fuga de descriptores de #116 ya está arreglada de raíz (`Cache-Control: no-store` hacía que Chromium dejara abierta una memoria compartida por petición de la página: PR #155) y el CI del pod vigila que el renderer no crezca; esto evita que cualquier otra fuga reviente en minutos con el límite blando de 1024 del Docker CE de WSL («Too many open files», sin descriptores no se puede crear memoria compartida, SIGTRAP, issue #19). `vtshow pod medir` sigue registrando los descriptores del renderer en el informe.
       nofile:
         soft: 1048576
         hard: 1048576
