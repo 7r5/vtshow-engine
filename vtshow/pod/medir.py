@@ -15,6 +15,9 @@ Cada cuánto, qué (todo ajustable):
 Solo guarda datos crudos (JSON por líneas): el veredicto lo calcula `informe`, así los umbrales se pueden
 ajustar después sin volver a medir 2 horas. La CPU de la propia medición (este programa y sus ffprobe/ffmpeg)
 se resta de la del pod, para no medirse a sí misma.
+
+Y mientras mide, el propio runner mantiene `estado.json` en la carpeta (ver `estado.py`, #160): fase,
+transcurrido y último dato, consultable con `vtshow pod estado <carpeta>` sin entrar a la máquina.
 """
 from __future__ import annotations
 
@@ -30,6 +33,7 @@ from typing import Any, Callable, Protocol
 from ..reloj import MINUTO, SEGUNDO, Reloj, RelojReal
 from . import comandos as cmd
 from . import desfase as modulo_desfase
+from . import estado as modulo_estado
 from .config import Config
 
 GRUPOS = (("chrom", "chromium"), ("ffmpeg", "ffmpeg"), ("xvfb", "xvfb"), ("pulseaudio", "pulseaudio"),
@@ -473,7 +477,11 @@ def correr(op: Opciones, fuentes: Fuentes, reloj: Reloj, cfg: Config, *, detener
     """Mide hasta que se cumple la duración (o `detener()`), y deja los datos crudos en la carpeta. Regresa las muestras."""
     carpeta = Path(op.carpeta)
     carpeta.mkdir(parents=True, exist_ok=True)
+    estado_med = modulo_estado.Estado(carpeta, duracion_ms=op.duracion_ms, muestra_ms=op.muestra_ms,
+                                      calentamiento_ms=op.calentamiento_ms)
+    estado_med.preparar(reloj.ahora())          # estado.json existe ANTES de arrancar el reloj (#160)
     inicio = reloj.ahora()
+    estado_med.arrancar(inicio)
     primera = fuentes.cgroup()
     (carpeta / "meta.json").write_text(json.dumps({"inicio_epoch_ms": inicio, **metadatos(cfg, op, (primera or {}).get("version"))},
                                                   indent=2, ensure_ascii=False), "utf-8")
@@ -484,9 +492,11 @@ def correr(op: Opciones, fuentes: Fuentes, reloj: Reloj, cfg: Config, *, detener
     def muestrear():
         nonlocal n_muestras
         n_muestras += 1
-        muestras.escribir({"epoch_ms": reloj.ahora(), "cgroup": fuentes.cgroup(), "propia_us": fuentes.propia_us(),
-                           "procesos": fuentes.procesos(), "thp": fuentes.thp(), "pod": fuentes.estado_pod(),
-                           "mediamtx": fuentes.mediamtx(), "escena": fuentes.escena()})
+        dato = {"epoch_ms": reloj.ahora(), "cgroup": fuentes.cgroup(), "propia_us": fuentes.propia_us(),
+                "procesos": fuentes.procesos(), "thp": fuentes.thp(), "pod": fuentes.estado_pod(),
+                "mediamtx": fuentes.mediamtx(), "escena": fuentes.escena()}
+        muestras.escribir(dato)
+        estado_med.muestra(reloj.ahora(), muestras=n_muestras, escena=dato.get("escena"), pod=dato.get("pod"))
 
     def sondear():
         sondas.escribir({"epoch_ms": reloj.ahora(), **fuentes.sonda()})
@@ -526,9 +536,16 @@ def correr(op: Opciones, fuentes: Fuentes, reloj: Reloj, cfg: Config, *, detener
             reloj.dormir(max(1, min(min(t[3] for t in tareas), fin) - reloj.ahora()))
         # lo último: una muestra, una sonda, una captura y el desfase «al final» que pide el criterio
         muestrear(); sondear(); capturar_ahora(); desfasar(final=True)
+    except Exception as e:
+        try:
+            estado_med.fallar(reloj.ahora(), f"{type(e).__name__}: {e}")
+        except OSError:
+            pass                      # el error original es el que importa; el estado no lo tapa
+        raise
     finally:
         for s in (muestras, sondas, desfases):
             s.cerrar()
+    estado_med.terminar(reloj.ahora())
     return n_muestras
 
 
