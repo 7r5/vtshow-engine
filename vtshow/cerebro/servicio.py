@@ -163,10 +163,13 @@ def probar(*, datos: Path, personajes_dir: Path, slug: str, completo: bool = Fal
         if r.resultado == "bloqueado":
             salida(f"✗ llamada {n}: no se hizo ({r.motivo}); mira `vtshow cerebro` y el presupuesto")
             return 1
-        costo = consumo.costo_microusd(cfg.precio, entrada=r.entrada, cacheados=r.cacheados, salida=r.salida)
+        costo = consumo.costo_microusd(cfg.precio, entrada=r.entrada, cacheados=r.cacheados, escritos=r.escritos,
+                                       salida=r.salida)
         resumen = (f"llamada {n}: {r.resultado}"
                    f"{' http ' + str(r.http_estado) if r.http_estado else ''}; entrada {r.entrada} tokens "
-                   f"({r.cacheados} de caché), salida {r.salida}; costo ${consumo.micro_a_usd(costo):.6f}")
+                   f"({r.cacheados} leídos de la caché"
+                   f"{f', {r.escritos} escritos en ella' if r.escritos else ''}), salida {r.salida}; "
+                   f"costo ${consumo.micro_a_usd(costo):.6f}")
         if r.ok:
             salida(f"✓ {resumen}")
             salida(f"  acción: {r.datos.get('accion')}; texto: {ocultar(str(r.datos.get('texto')), llave)}")
@@ -176,7 +179,8 @@ def probar(*, datos: Path, personajes_dir: Path, slug: str, completo: bool = Fal
                 if conteos:
                     salida("  conteos de la API: " + ", ".join(f"{k} {v}" for k, v in conteos.items()))
                 if "reasoning_tokens" in conteos and "total_tokens" in conteos:
-                    aparte = conteos["total_tokens"] - conteos.get("prompt_tokens", 0) - conteos.get("completion_tokens", 0)
+                    aparte = (conteos["total_tokens"] - conteos.get("prompt_tokens", conteos.get("input_tokens", 0))
+                              - conteos.get("completion_tokens", conteos.get("output_tokens", 0)))
                     salida("  razonamiento: " + ("viene aparte de completion_tokens y se suma a la salida"
                                                  if aparte >= conteos["reasoning_tokens"] > 0
                                                  else "ya viene dentro de completion_tokens (no se cuenta doble)"))

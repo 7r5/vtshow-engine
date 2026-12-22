@@ -310,12 +310,80 @@ def test_cada_llamada_deja_su_fila_con_el_costo_que_calcula_el_nucleo(p, srv, ce
     rows = filas(p)
     assert len(rows) >= 3 and rows[0]["cacheados_tokens"] == 0 and rows[-1]["cacheados_tokens"] > 0, \
         "hace falta ver las dos ramas de la cuenta: sin caché y con caché"
+    assert all(f["escritos_tokens"] > 0 for f in rows), "y la tercera: lo que se escribe en la caché, que se cobra aparte"
     precio = p.paquete.cerebro.precio
     for f in rows:
-        esperado = math.ceil((f["entrada_tokens"] - f["cacheados_tokens"]) * precio.entrada
-                             + f["cacheados_tokens"] * precio.cacheada + f["salida_tokens"] * precio.salida)
+        normal = f["entrada_tokens"] - f["cacheados_tokens"] - f["escritos_tokens"]
+        esperado = math.ceil(normal * precio.entrada + f["cacheados_tokens"] * precio.cacheada
+                             + f["escritos_tokens"] * precio.escritura + f["salida_tokens"] * precio.salida)
         assert f["costo_microusd"] == esperado > 0 and f["modelo"] == "gpt-6-luna"
     assert {f["proposito"] for f in rows} == {"turno", "redaccion"}
+
+
+def test_escribir_en_la_cache_cuesta_mas_que_la_entrada_normal_y_la_cuenta_lo_sabe(p, srv, cere):
+    """#36: la API real (gpt-6-luna) cobra lo que ESCRIBE en la caché del prompt a 1.25× la entrada; contarlo como entrada
+    normal subestimaba el gasto contra los topes. El Núcleo lo suma aparte, con lo que la API reporta en
+    `input_tokens_details.cache_write_tokens`."""
+    hola(p)
+    cere.turno()
+    [f] = filas(p)
+    precio = p.paquete.cerebro.precio
+    assert precio.escritura == pytest.approx(0.125) and f["escritos_tokens"] > 0
+    como_entrada_normal = math.ceil((f["entrada_tokens"] - f["cacheados_tokens"]) * precio.entrada
+                                    + f["cacheados_tokens"] * precio.cacheada + f["salida_tokens"] * precio.salida)
+    assert f["costo_microusd"] > como_entrada_normal
+    de_mas = f["escritos_tokens"] * (precio.escritura - precio.entrada)         # lo que subestimaba contarlas como entrada normal
+    assert abs(f["costo_microusd"] - como_entrada_normal - de_mas) <= 1, "la diferencia es el 25 % de lo escrito (±1 por el redondeo)"
+
+
+def test_el_costo_con_escrituras_de_cache_con_los_numeros_de_la_documentacion_de_openai():
+    """El ejemplo de la guía de caché de OpenAI (2026-12-22): 15 000 de entrada = 12 000 leídos + 3 000 escritos."""
+    from vtshow.personajes.paquete import Precio
+    precio = Precio(entrada=0.10, cacheada=0.01, escritura=0.125, salida=0.50)
+    assert consumo.costo_microusd(precio, entrada=15000, cacheados=12000, escritos=3000, salida=100) == 120 + 375 + 50
+    assert consumo.costo_microusd(precio, entrada=10000, cacheados=2000, escritos=3000, salida=100) == 500 + 20 + 375 + 50
+    with pytest.raises(ValueError):
+        consumo.costo_microusd(precio, entrada=1000, cacheados=600, escritos=500, salida=0)    # juntos pasan de la entrada
+    # el peor caso de una llamada: toda la entrada escrita, a lo que cuesta escribir
+    assert consumo.cota_de_costo(precio, entrada_estimada=1000, salida_maxima=500) == 125 + 250
+    assert consumo.cota_de_costo(precio, entrada_estimada=1000, salida_maxima=500) \
+        >= consumo.costo_microusd(precio, entrada=1000, cacheados=0, escritos=1000, salida=500)
+
+
+def test_un_precio_sin_escritura_vale_1_25_veces_la_entrada_para_no_subestimar():
+    from vtshow.personajes.paquete import Precio
+    assert Precio(entrada=0.10, cacheada=0.01, salida=0.50).escritura == pytest.approx(0.125)
+    assert Precio(entrada=0.10, cacheada=0.01, escritura=0.10, salida=0.50).escritura == 0.10, "lo que diga el yaml manda"
+
+
+def test_el_cliente_lee_los_escritos_con_la_forma_de_la_api_real():
+    """Los nombres son los que devolvió la API real el 17 dic (`input_tokens_details.cache_write_tokens`…); los números son los
+    del ejemplo de la documentación de OpenAI, no de una llamada."""
+    from vtshow.cerebro.cliente_openai import ClienteOpenAI
+    cuerpo = {"status": "completed",
+              "output": [{"type": "message", "content": [{"type": "output_text", "text": "{}"}]}],
+              "usage": {"input_tokens": 15000,
+                        "input_tokens_details": {"cached_tokens": 12000, "cache_write_tokens": 3000,
+                                                 "cache_write_tokens_details": {"30m": 3000}},
+                        "output_tokens": 100, "output_tokens_details": {"reasoning_tokens": 40}, "total_tokens": 15100}}
+    r = ClienteOpenAI.__new__(ClienteOpenAI)._entender(cuerpo, 200)
+    assert (r.entrada, r.cacheados, r.escritos, r.salida) == (15000, 12000, 3000, 100)
+    assert "input_tokens_details.cache_write_tokens_details.30m" in r.extra["campos_de_uso"]
+    assert r.extra["conteos_de_uso"]["cache_write_tokens"] == 3000
+    cuerpo["usage"]["input_tokens_details"].update(cached_tokens=14000, cache_write_tokens=9000)      # de más: nunca más que la entrada
+    r = ClienteOpenAI.__new__(ClienteOpenAI)._entender(cuerpo, 200)
+    assert r.cacheados == 14000 and r.escritos == 1000 and r.cacheados + r.escritos <= r.entrada
+
+
+def test_el_libro_y_la_api_aceptan_escritos_y_rechazan_que_pasen_de_la_entrada(p):
+    fila = dict(proposito="turno", modelo="gpt-6-luna", resultado="ok", entrada=1000, cacheados=200, escritos=300, salida=10)
+    r = consumo.registrar(p, **fila)
+    assert r["costo_microusd"] == math.ceil(500 * 0.10 + 200 * 0.01 + 300 * 0.125 + 10 * 0.50)
+    assert p.db.valor("SELECT escritos_tokens FROM consumo_llm WHERE id = ?", (r["id"],)) == 300
+    with pytest.raises(Rechazado):
+        consumo.registrar(p, **{**fila, "cacheados": 800, "escritos": 300})
+    with pytest.raises(Rechazado):
+        consumo.registrar(p, **{**fila, "escritos": -1})
 
 
 def test_el_costo_nunca_se_subestima():
@@ -323,7 +391,8 @@ def test_el_costo_nunca_se_subestima():
     precio = Precio(entrada=0.10, cacheada=0.01, salida=0.50)
     assert consumo.costo_microusd(precio, entrada=1, cacheados=0, salida=0) == 1, "una fracción cuenta como entera"
     assert consumo.costo_microusd(precio, entrada=1000, cacheados=1000, salida=0) == 10
-    assert consumo.cota_de_costo(precio, entrada_estimada=1000, salida_maxima=500) == 100 + 250
+    assert consumo.cota_de_costo(precio, entrada_estimada=1000, salida_maxima=500) == 125 + 250, \
+        "el peor caso es toda la entrada escrita en la caché, que cuesta 1.25× (#36)"
 
 
 def test_un_intento_que_falla_tambien_queda_en_el_libro(p, srv, cere, reloj):
@@ -454,7 +523,7 @@ def test_el_manager_puede_ver_el_gasto_del_dia_y_en_que_se_fue(p, srv, cere):
     hola(p)
     cere.turno()
     g = consumo.resumen(p)
-    assert g["gastado_hoy_usd"] > 0 and g["precios_al"] == "2026-12-16"
+    assert g["gastado_hoy_usd"] > 0 and g["precios_al"] == "2026-12-22"
     assert g["hoy"][0]["proposito"] == "turno" and g["hoy"][0]["llamadas"] == 1
     assert "Pedrito" not in json.dumps(g)
 

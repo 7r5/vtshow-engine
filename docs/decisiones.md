@@ -569,10 +569,30 @@ que antes.
 | La key | `datos/secretos/openai.yaml` (0600) o `OPENAI_API_KEY_FILE`; nunca variable de entorno plana, nunca en el repo, en logs, en alarmas ni en el libro. El objeto `Llave` no se imprime, copia ni serializa; los logs pasan por un filtro que la tacha | Una key filtrada se paga; el chat y los logs son lo primero que se comparte al pedir ayuda |
 | Pruebas | OpenAI falso que exige el contrato de la API (llave, modelo, esquema estricto, `store: false`, tope de salida) e inyecta fallas; mutaciones (`pytest -m mutacion`: se rompe cada regla y su prueba debe fallar) | Una prueba que nunca ha fallado no demuestra nada |
 
-**Sin verificar contra la API real** (el falso solo comprueba que mi código cumple el contrato como lo entendí):
-nombres exactos de campos de salida y de uso (`cached_tokens`), qué parámetros acepta `gpt-6-luna` (`temperature`
-se manda solo si el YAML la pide), el esquema estricto con nulos y los precios. Los confirma
-`vtshow cerebro probar --completo` con la key real, antes del primer stream.
+**Verificado contra la API real (17 dic, una llamada; 22 dic, precios y caché contra la documentación de OpenAI)** (issue #36):
+la API responde 200 con la key real; los campos de uso son `input_tokens`, `input_tokens_details.cached_tokens`,
+`input_tokens_details.cache_write_tokens` (+ `cache_write_tokens_details`), `output_tokens`,
+`output_tokens_details.reasoning_tokens` y `total_tokens`; `gpt-6-luna` aceptó el esquema estricto con el esfuerzo de
+razonamiento pedido y devolvió una acción válida. El costo que calculó el Núcleo (0.000864 USD con 8 241 de entrada y 79 de
+salida) coincide con la fórmula de entonces.
+
+**La diferencia que apareció (22 dic): escribir en la caché se cobra aparte.** El falso (y el cliente) solo conocían `cached_tokens`.
+La documentación de OpenAI (página de precios, página del modelo y guía de caché) dice que lo que la API **escribe** en la caché del
+prompt se cobra a **1.25×** la entrada normal con la vida por defecto de 30 min (`prompt_cache_options.ttl: "30m"`; con `"12h"`, 2.5×; aquí
+no se pide), que `input_tokens` incluye lo leído (`cached_tokens`, 0.1×) y lo escrito (`cache_write_tokens`), y que cada token
+de entrada se cobra a una sola tarifa (no es un cargo adicional). Hasta entonces el Núcleo contaba lo escrito como entrada normal:
+el gasto contra los topes quedaba corto en un 25 % de lo escrito (en la llamada del 17 dic, el costo anotado fue 0.000864 USD; si todo
+lo escrito se cobró a 1.25×, lo real era mayor). Ahora: `Precio.escritura` (si el yaml no la pone vale 1.25× la entrada, para no
+subestimar con paquetes escritos antes), el libro anota `escritos_tokens` (migración 0011), el costo suma lo escrito a su
+tarifa, la cota por llamada supone toda la entrada escrita, y el falso devuelve `cache_write_tokens` (lo no leído de la caché que cabe
+en bloques de 128 se escribe). Los precios de `gpt-6-luna` (0.10 / 0.01 / 0.50, escritura 0.125 USD por millón) se confirmaron en la
+página de precios de OpenAI el 22 dic (`precios_al`); `gpt-4o-mini` ya no aparece en ella y se apaga el 2027-01-14.
+
+**Sigue sin verificar** (necesita la key real en el NAS): la segunda llamada de `vtshow cerebro probar --completo` (cuánto de la
+entrada se lee de la caché y cuánto se escribe de nuevo con el prompt real: `probar` ahora imprime «N leídos de la caché, M escritos en ella»
+y los conteos de uso), la forma de `cache_write_tokens_details` (el cliente no la usa; `probar` imprime sus nombres), cómo responde un
+rechazo del modelo (#37 cubre el de Meta), si el razonamiento va dentro de `output_tokens` (la prueba de OpenAI lo imprime) y si conviene `prompt_cache_options` explícito para escribir solo lo fijo. Hasta ver esos números, el gasto por
+escrituras de la parte variable de cada turno es una estimación hacia arriba, no una medición.
 
 ## Meta (Muse Ember) como segundo proveedor del Cerebro (2026-12-16)
 

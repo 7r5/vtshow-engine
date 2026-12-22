@@ -12,7 +12,11 @@ Contrato (documentación de OpenAI, revisada el 2026-12-16; se confirma de verda
 
     ← {"status": "completed" | "incomplete", "output": [{"type": "message", "content":
          [{"type": "output_text", "text": "<json>"} | {"type": "refusal", "refusal": "..."}]}],
-       "usage": {"input_tokens", "input_tokens_details": {"cached_tokens"}, "output_tokens"}}
+       "usage": {"input_tokens", "input_tokens_details": {"cached_tokens", "cache_write_tokens"}, "output_tokens"}}
+
+Cache del prompt (documentación de OpenAI, 2026-12-22; la respuesta real del 17 dic trae esos nombres): `input_tokens` INCLUYE los
+leídos de la caché (`cached_tokens`, 0.1× la entrada) y los escritos en ella (`cache_write_tokens`, 1.25× con la vida por
+defecto de 30 min; 2.5× con `prompt_cache_options.ttl: "12h"`, que aquí no se usa). Todo lo demás de la entrada va a precio normal.
 
 El texto de un error de OpenAI NO se copia a ningún lado (el de un 401 trae un pedazo de la key y el de un 400
 puede traer partes del prompt): solo su código corto.
@@ -23,7 +27,7 @@ import json
 
 import httpx
 
-from .respuesta import Respuesta, campos_de_uso, error_de_http, limpiar
+from .respuesta import Respuesta, campos_de_uso, conteos_de_uso, error_de_http, limpiar
 from .secretos import Llave, ocultar
 
 BASE = "https://api.openai.com/v1"
@@ -84,10 +88,16 @@ class ClienteOpenAI:
         if not isinstance(cuerpo, dict):
             return Respuesta("json_invalido", http_estado=estado_http, detalle="respuesta_no_es_objeto")
         uso = cuerpo.get("usage") or {}
+        detalle = uso.get("input_tokens_details") or {}
         base = dict(http_estado=estado_http, entrada=int(uso.get("input_tokens") or 0),
-                    cacheados=int((uso.get("input_tokens_details") or {}).get("cached_tokens") or 0),
-                    salida=int(uso.get("output_tokens") or 0), extra={"campos_de_uso": campos_de_uso(uso)})
+                    cacheados=int(detalle.get("cached_tokens") or 0),
+                    escritos=int(detalle.get("cache_write_tokens") or 0),
+                    salida=int(uso.get("output_tokens") or 0),
+                    extra={"campos_de_uso": campos_de_uso(uso), "conteos_de_uso": conteos_de_uso(uso)})
+        # La entrada ya incluye lo cacheado y lo escrito en la caché (la documentación de OpenAI lo muestra: 15 000 =
+        # 12 000 leídos + 3 000 escritos). Nunca se cobra más que la entrada: si la API trajera de más, lo que sobre se descarta.
         base["cacheados"] = min(base["cacheados"], base["entrada"])
+        base["escritos"] = min(base["escritos"], base["entrada"] - base["cacheados"])
         if cuerpo.get("status") == "incomplete":
             razon = (cuerpo.get("incomplete_details") or {}).get("reason")
             return Respuesta("incompleto", detalle=f"incompleto:{limpiar(razon or '?')}", **base)

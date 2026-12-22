@@ -40,16 +40,20 @@ def micro_a_usd(micro: int) -> float:
     return micro / MICRO
 
 
-def costo_microusd(precio: "Precio", *, entrada: int, cacheados: int, salida: int) -> int:
-    """Lo que cuesta una llamada. `entrada` incluye los cacheados; `salida` incluye el razonamiento."""
-    if cacheados > entrada:
-        raise ValueError("los tokens cacheados son parte de los de entrada")
-    return math.ceil((entrada - cacheados) * precio.entrada + cacheados * precio.cacheada + salida * precio.salida)
+def costo_microusd(precio: "Precio", *, entrada: int, cacheados: int, salida: int, escritos: int = 0) -> int:
+    """Lo que cuesta una llamada. `entrada` incluye los cacheados y los escritos en la caché (OpenAI los cobra más
+    caros que la entrada normal: 1.25×, #36); `salida` incluye el razonamiento."""
+    if cacheados < 0 or escritos < 0 or cacheados + escritos > entrada:
+        raise ValueError("los tokens cacheados y los escritos en la caché son parte de los de entrada")
+    return math.ceil((entrada - cacheados - escritos) * precio.entrada + cacheados * precio.cacheada
+                     + escritos * precio.escritura + salida * precio.salida)
 
 
 def cota_de_costo(precio: "Precio", *, entrada_estimada: int, salida_maxima: int) -> int:
-    """Lo máximo que puede costar una llamada: sin caché y con toda la salida permitida."""
-    return costo_microusd(precio, entrada=entrada_estimada, cacheados=0, salida=salida_maxima)
+    """Lo máximo que puede costar una llamada: sin lectura de caché, con TODA la entrada escrita en la caché (si escribir
+    cuesta más que la entrada normal, ese es el peor caso) y con toda la salida permitida."""
+    peor_entrada = max(precio.entrada, precio.escritura)
+    return math.ceil(entrada_estimada * peor_entrada + salida_maxima * precio.salida)
 
 
 def _inicio_de_dia(p: "NucleoPersonaje", ahora: int) -> int:
@@ -71,7 +75,7 @@ def llamadas_desde(p: "NucleoPersonaje", desde: int) -> int:
 
 
 def registrar(p: "NucleoPersonaje", *, proposito: str, modelo: str, resultado: str, http_estado: int | None = None,
-              entrada: int = 0, cacheados: int = 0, salida: int = 0, detalle: str | None = None) -> dict:
+              entrada: int = 0, cacheados: int = 0, salida: int = 0, escritos: int = 0, detalle: str | None = None) -> dict:
     """Anota una llamada. El costo lo pone el Núcleo, no el cliente."""
     if proposito not in PROPOSITOS:
         raise Rechazado("proposito_invalido", f"«{proposito}» no es un propósito; usa {', '.join(PROPOSITOS)}")
@@ -80,13 +84,14 @@ def registrar(p: "NucleoPersonaje", *, proposito: str, modelo: str, resultado: s
     precio = p.paquete.cerebro.precios.get(modelo)
     if precio is None:
         raise InvarianteRota("modelo_sin_precio", f"«{modelo}» no tiene precio en cerebro.yaml: no se puede llevar el gasto")
-    if min(entrada, cacheados, salida) < 0 or cacheados > entrada:
-        raise Rechazado("tokens_invalidos", "los tokens no pueden ser negativos y los cacheados son parte de la entrada")
-    costo = costo_microusd(precio, entrada=entrada, cacheados=cacheados, salida=salida)
+    if min(entrada, cacheados, salida, escritos) < 0 or cacheados + escritos > entrada:
+        raise Rechazado("tokens_invalidos", "los tokens no pueden ser negativos y los cacheados y los escritos en la caché "
+                                            "son parte de la entrada")
+    costo = costo_microusd(precio, entrada=entrada, cacheados=cacheados, salida=salida, escritos=escritos)
     cur = p.db.ejecutar(
         "INSERT INTO consumo_llm (creado_en, proposito, modelo, resultado, http_estado, entrada_tokens, "
-        " cacheados_tokens, salida_tokens, costo_microusd, detalle) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (p.reloj.ahora(), proposito, modelo, resultado, http_estado, entrada, cacheados, salida, costo,
+        " cacheados_tokens, escritos_tokens, salida_tokens, costo_microusd, detalle) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (p.reloj.ahora(), proposito, modelo, resultado, http_estado, entrada, cacheados, escritos, salida, costo,
          LLAVE.sub("«key»", detalle)[:300] if detalle else None))
     _avisar_si_se_acerca(p)
     return {"id": cur.lastrowid, "costo_microusd": costo}
@@ -148,7 +153,7 @@ def resumen(p: "NucleoPersonaje") -> dict:
     hoy = [dict(f) for f in p.db.todos(
         "SELECT proposito, resultado, COUNT(*) AS llamadas, SUM(costo_microusd) AS costo_microusd, "
         "  SUM(entrada_tokens) AS entrada_tokens, SUM(cacheados_tokens) AS cacheados_tokens, "
-        "  SUM(salida_tokens) AS salida_tokens "
+        "  SUM(escritos_tokens) AS escritos_tokens, SUM(salida_tokens) AS salida_tokens "
         "FROM consumo_llm WHERE creado_en >= ? GROUP BY proposito, resultado ORDER BY proposito, resultado", (desde,))]
     return {**base, "gastado_hoy_usd": micro_a_usd(base["gastado_hoy_microusd"]),
             "gastado_mes_usd": micro_a_usd(base["gastado_mes_microusd"]),

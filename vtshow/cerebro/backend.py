@@ -121,7 +121,8 @@ class BackendHttp:
         return self._llamar("POST", "/consumo", json={
             "proposito": fila["proposito"], "modelo": fila["modelo"], "resultado": fila["resultado"],
             "http_estado": fila.get("http_estado"), "entrada_tokens": fila.get("entrada", 0),
-            "cacheados_tokens": fila.get("cacheados", 0), "salida_tokens": fila.get("salida", 0),
+            "cacheados_tokens": fila.get("cacheados", 0), "escritos_tokens": fila.get("escritos", 0),
+            "salida_tokens": fila.get("salida", 0),
             "detalle": fila.get("detalle")})
 
     def alarma(self, severidad: str, mensaje: str, clave: str | None = None) -> None:
