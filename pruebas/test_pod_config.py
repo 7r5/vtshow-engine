@@ -5,11 +5,12 @@ from vtshow.pod.config import Config, ConfigPodInvalida, es_destino_local
 
 LOCALES = ["rtmp://mediamtx:1935/escena", "rtmp://127.0.0.1:1935/escena", "rtmp://localhost/x",
            "rtmp://192.168.1.50:1935/escena", "rtmp://10.0.0.7/escena", "rtmp://172.18.0.2:1935/escena",
-           "rtmp://host.docker.internal:1935/escena", "rtmp://[::1]:1935/escena"]
+           "rtmp://host.docker.internal:1935/escena", "rtmp://[::1]:1935/escena",
+           "rtmp://100.84.97.64:1935/escena", "rtmp://100.64.0.1/escena", "rtmp://100.127.255.254/escena"]
 REMOTOS = ["rtmp://live.twitch.tv/app/live_123456_secreto", "rtmp://live-mia.twitch.tv/app/x",
            "rtmps://live.twitch.tv:443/app/live_1_x", "rtmp://8.8.8.8/x", "rtmp://a.contribute.live-video.net/app/x",
            "rtmp://a.rtmp.youtube.com/live2/clave", "rtmp://", "http://mediamtx/escena", "mediamtx:1935/escena", "",
-           "rtmp://mediamtx.example.com/escena"]
+           "rtmp://mediamtx.example.com/escena", "rtmp://100.128.0.1/escena", "rtmp://100.63.255.255/escena"]
 
 
 def verificar_destino_local_o_nunca():
