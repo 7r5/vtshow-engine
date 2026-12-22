@@ -417,6 +417,9 @@ class LetrasFalsas:
             raise self.error
         return self.resultado
 
+    def referencia(self, titulo, artista):
+        return None
+
 
 def letras_de_la_guia_cantada(desfase=1.7):
     return letra_de(cantada(), desfase=desfase)

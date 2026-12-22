@@ -314,6 +314,8 @@ paquete la corre como proceso, no la importa). Código: `vtshow/cocina/`; guía 
 | Envolvente inservible | Guía ilegible, en silencio o que no dura lo de la mezcla (±2 s): se entrega igual, sin envolvente, con aviso; el Núcleo vuelve a validar y descarta una que no cuadre | Una mejora de la boca no debe tumbar una canción de 20 minutos de cocina |
 | Servicio externo | MusicBrainz: una petición por segundo, `User-Agent` propio sin contacto inventado (`contacto` opcional), tiempo máximo total, un reintento tras 429/503. Si falla, aviso y la entrega sigue | Un servicio de terceros no puede frenar ni tumbar la cocina; y no se manda ningún dato del proyecto fuera |
 | Fuente | Con link: solo YouTube, un video suelto, no en vivo, 45 s–12 min, normalizado a `watch?v=<id>`. Sin link: búsqueda y subida claramente oficial; si no, `no_encontrada` | «Un link cualquiera no basta». Sin aprobación del manager, un fan podría mandar cualquier URL |
+| Audio antes que video (#173) | Entre las subidas oficiales: primero la que dura como la grabación, luego la que no es video clip, luego la más oficial; si solo sale el video se busca además «… audio» | El 2026-12-22 se cocinó un video musical con intro hablado |
+| Intro que no es la canción (#173) | Tras cocinar, se rechaza solo si la mezcla dura 15 s o más que las grabaciones conocidas Y (la letra se oye tarde o al principio se dice algo que no está en ella); se cocina otra fuente una vez | La duración sola daría falsos rechazos (otra edición, final largo) y cada intento cuesta una cocina entera |
 | Seguridad | Título, artista y link de un fan van como argumento (nunca por un shell), con `--` antes del link; el título del archivo se limpia (rutas, nombres reservados de Windows, control) | Es texto de un fan que acaba en nombres de archivo y en una línea de comandos |
 | Token | Solo en una variable de entorno; el YAML rechaza un campo `token` | Un secreto no vive en un archivo |
 
@@ -595,11 +597,18 @@ tarifa, la cota por llamada supone toda la entrada escrita, y el falso devuelve 
 en bloques de 128 se escribe). Los precios de `gpt-6-luna` (0.10 / 0.01 / 0.50, escritura 0.125 USD por millón) se confirmaron en la
 página de precios de OpenAI el 22 dic (`precios_al`); `gpt-4o-mini` ya no aparece en ella y se apaga el 2027-01-14.
 
-**Sigue sin verificar** (necesita la key real en el NAS): la segunda llamada de `vtshow cerebro probar --completo` (cuánto de la
-entrada se lee de la caché y cuánto se escribe de nuevo con el prompt real: `probar` ahora imprime «N leídos de la caché, M escritos en ella»
-y los conteos de uso), la forma de `cache_write_tokens_details` (el cliente no la usa; `probar` imprime sus nombres), cómo responde un
-rechazo del modelo (#37 cubre el de Meta), si el razonamiento va dentro de `output_tokens` (la prueba de OpenAI lo imprime) y si conviene `prompt_cache_options` explícito para escribir solo lo fijo. Hasta ver esos números, el gasto por
-escrituras de la parte variable de cada turno es una estimación hacia arriba, no una medición.
+**Verificado el 2026-12-22** (issue #36, con la key real en el NAS): la corrida completa de `vtshow cerebro probar --completo`
+(perfil `gpt`, dos llamadas reales, las dos con http 200) dio los números que faltaban. La primera llamada: 8 494 tokens de entrada,
+0 leídos de la caché y 8 491 escritos en ella, 82 de salida, costo 0.001103 USD. La segunda: los mismos 8 494 de entrada, con 8 491
+leídos de la caché (99.96 %), 82 de salida, costo 0.000127 USD (unas 8.7 veces menos que la primera). Costo total de la corrida:
+0.001230 USD. La forma de `cache_write_tokens_details` ya es conocida: trae `ttl_12h_tokens` y `ttl_30m_tokens` (el cliente no la
+usa; `probar` solo imprime sus nombres).
+
+**Sigue sin verificar:** las dos llamadas de `--completo` mandan el mismo mensaje, así que la segunda mide la caché de una repetición
+exacta y no cuánto se escribe de nuevo cuando cambia la parte variable de un turno; ese gasto sigue sin medirse (el libro anota los
+`escritos_tokens` de cada llamada, así que un show de verdad lo dirá). El razonamiento vino en 0 (`reasoning_tokens`), así que la
+corrida no muestra si va dentro de `output_tokens` o aparte. Tampoco se probó cómo responde un rechazo del modelo (#37 cubre el de
+Meta) ni si conviene `prompt_cache_options` explícito para escribir solo lo fijo.
 
 ## Meta (Muse Ember) como segundo proveedor del Cerebro (2026-12-16)
 

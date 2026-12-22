@@ -119,15 +119,8 @@ def _horas_de_las_palabras(oidas: list[Oida]) -> list[tuple[float, str]]:
     return out
 
 
-def contrastar(lineas: list[tuple[float, str]], oidas: list[Oida], desfase_s: float) -> Contraste:
-    """Qué dice lo que Whisper oyó de la letra `lineas` (inicio_s, texto; en el orden del LRC) con el desfase de la voz."""
-    oidas_h = _horas_de_las_palabras(oidas)
-    vacio = Contraste(SIN_DATOS, len(oidas_h), 0.0, 0.0, desfase_s, 0.0, 0.0)
-    if len(oidas_h) < MIN_PALABRAS:
-        return vacio
-    lineas = sorted(((t, palabras(txt)) for t, txt in lineas if palabras(txt)), key=lambda x: x[0])
-    if not lineas:
-        return vacio
+def _medidor(lineas: list[tuple[float, list[str]]], oidas_h: list[tuple[float, str]]):
+    """`coincidencia(desfase)`: qué fracción de las palabras oídas están en la letra donde ese desfase las pone."""
     inicios = [t for t, _ in lineas]
     finales = [min(inicios[k + 1] if k + 1 < len(inicios) else math.inf, inicios[k] + FIN_LINEA_MAX_S)
                for k in range(len(inicios))]
@@ -154,21 +147,60 @@ def contrastar(lineas: list[tuple[float, str]], oidas: list[Oida], desfase_s: fl
                 cuentan += 1
         return cuentan / len(horas)
 
+    return coincidencia
+
+
+def _pico(valores: dict[int, float], k: int) -> float:
+    """Cuánto sobresale el valor de `k` de los desfases que no están a su lado (el ruido), en desviaciones robustas."""
+    ruido = sorted(v for j, v in valores.items() if abs(j - k) * PASO_S > LLANURA_S)
+    if not ruido:
+        return 0.0
+    mediana = ruido[len(ruido) // 2]
+    mad = sorted(abs(v - mediana) for v in ruido)[len(ruido) // 2]
+    return (valores[k] - mediana) / max(1.4826 * mad, PISO_MAD)
+
+
+def _preparar(lineas: list[tuple[float, str]]) -> list[tuple[float, list[str]]]:
+    return sorted(((t, palabras(txt)) for t, txt in lineas if palabras(txt)), key=lambda x: x[0])
+
+
+def mejor_desfase(lineas: list[tuple[float, str]], oidas: list[Oida], desde_s: float, hasta_s: float) -> float | None:
+    """El desfase (entre `desde_s` y `hasta_s`) con el que lo oído cae claramente en la letra; None si no se ve."""
+    oidas_h, lineas_p = _horas_de_las_palabras(oidas), _preparar(lineas)
+    if len(oidas_h) < MIN_PALABRAS or not lineas_p:
+        return None
+    coincidencia = _medidor(lineas_p, oidas_h)
+    valores = {k: coincidencia(k * PASO_S) for k in range(round(desde_s / PASO_S), round(hasta_s / PASO_S) + 1)}
+    # Con la holgura de MARGEN_S, varios desfases vecinos empatan: el bueno es el de en medio.
+    empatados = sorted(j for j, v in valores.items() if v == max(valores.values()))
+    k = empatados[len(empatados) // 2]
+    return k * PASO_S if valores[k] >= COINCIDE_MIN and _pico(valores, k) >= PICO_TEXTO_MIN else None
+
+
+def fraccion_en_la_letra(lineas: list[tuple[float, str]], oidas: list[Oida], antes_de_s: float) -> tuple[int, float]:
+    """De lo oído antes de `antes_de_s`: cuántas palabras son y qué fracción aparece en algún lado de la letra."""
+    vocabulario = {p for _, ps in _preparar(lineas) for p in ps}
+    dichas = [p for h, p in _horas_de_las_palabras(oidas) if h < antes_de_s]
+    estan = sum(1 for p in dichas if any(_parecidas(p, v) for v in vocabulario))
+    return len(dichas), (estan / len(dichas) if dichas else 0.0)
+
+
+def contrastar(lineas: list[tuple[float, str]], oidas: list[Oida], desfase_s: float) -> Contraste:
+    """Qué dice lo que Whisper oyó de la letra `lineas` (inicio_s, texto; en el orden del LRC) con el desfase de la voz."""
+    oidas_h = _horas_de_las_palabras(oidas)
+    vacio = Contraste(SIN_DATOS, len(oidas_h), 0.0, 0.0, desfase_s, 0.0, 0.0)
+    if len(oidas_h) < MIN_PALABRAS:
+        return vacio
+    lineas_p = _preparar(lineas)
+    if not lineas_p:
+        return vacio
+    coincidencia = _medidor(lineas_p, oidas_h)
     pasos = round(ALCANCE_S / PASO_S)
     rejilla = [(desfase_s + k * PASO_S, k) for k in range(-pasos, pasos + 1)]
     valores = {k: coincidencia(d) for d, k in rejilla}
 
-    def pico(k: int) -> float:
-        """Cuánto sobresale el valor de `k` de los desfases que no están a su lado (el ruido), en desviaciones robustas."""
-        ruido = sorted(v for j, v in valores.items() if abs(j - k) * PASO_S > LLANURA_S)
-        if not ruido:
-            return 0.0
-        mediana = ruido[len(ruido) // 2]
-        mad = sorted(abs(v - mediana) for v in ruido)[len(ruido) // 2]
-        return (valores[k] - mediana) / max(1.4826 * mad, PISO_MAD)
-
     k_texto = max(valores, key=lambda k: (valores[k], -abs(k)))
-    c0, p0, c1, p1 = valores[0], pico(0), valores[k_texto], pico(k_texto)
+    c0, p0, c1, p1 = valores[0], _pico(valores, 0), valores[k_texto], _pico(valores, k_texto)
     if c0 >= COINCIDE_MIN and p0 >= PICO_TEXTO_MIN:
         veredicto = CONFIRMA
     elif (abs(k_texto) * PASO_S > LLANURA_S and c1 >= COINCIDE_MIN and p1 >= PICO_TEXTO_MIN
