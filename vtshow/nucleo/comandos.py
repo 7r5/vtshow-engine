@@ -203,9 +203,27 @@ def evitar(p, args, cid):
 
 
 def pedir_cancion(p, args, cid):
-    pid = pedidos.desde_manager(p, titulo=_texto(args, "titulo"), artista=args.get("artista"),
-                                url=args.get("url"), cuando=args.get("cuando", "entre_bloques"), comando_id=cid)
-    return {"pedido_id": pid}
+    return pedidos.pedido_del_manager(p, titulo=_texto(args, "titulo"), artista=args.get("artista"),
+                                      url=args.get("url"), cuando=args.get("cuando", "entre_bloques"), comando_id=cid)
+
+
+POR_QUE_NO_ESTA_LISTA = {"pedida": "todavía se está generando", "en_cocina": "todavía se está generando",
+                         "espera_link": "no la encontré y espero el link", "fallida": "falló al generarse"}
+
+
+def tocar_cancion(p, args, cid):
+    """«Ponla»: solo canta una que ya está lista; si no lo está, lo dice y no manda nada a la cocina."""
+    if args.get("cancion_id") is not None:
+        cancion = p.db.uno("SELECT id, titulo, artista, estado FROM canciones WHERE id = ? AND estado <> 'descartada'",
+                           (_entero(args, "cancion_id"),))
+    else:
+        cancion = next(iter(pedidos.buscar(p, _texto(args, "titulo"), args.get("artista"))), None)   # «lista» primero
+    if cancion is None:
+        raise Rechazado("cancion_desconocida", "esa no está en el repertorio; con pedir_cancion la genero")
+    if cancion["estado"] != "lista":
+        raise Rechazado("cancion_no_lista",
+                        f"«{cancion['titulo']}» no está lista: {POR_QUE_NO_ESTA_LISTA[cancion['estado']]}")
+    return pedidos.cantar_lista(p, dict(cancion), cuando=args.get("cuando", "entre_bloques"), comando_id=cid)
 
 
 def saltar_cancion(p, args, cid):
@@ -425,6 +443,7 @@ CATALOGO: dict[str, Comando] = {c.nombre: c for c in [
     Comando("cortar_y_decir", "medio", "córtala ya y di…", cortar_y_decir),
     Comando("evitar", "bajo", "no vuelvas a decir eso", evitar),
     Comando("pedir_cancion", "bajo", "produce esta canción y mándala", pedir_cancion),
+    Comando("tocar_cancion", "bajo", "pon esa que ya tienes (no la generes)", tocar_cancion),
     Comando("saltar_cancion", "medio", "brinca esa canción", saltar_cancion),
     Comando("borrar_cancion", "medio", "borra esa canción y no la vuelvas a poner", borrar_cancion),
     Comando("destrabar_cocina", "medio", "la cocina se atoró: reintenta o descarta", destrabar_cocina),
@@ -458,6 +477,8 @@ ARGUMENTOS: dict[str, dict[str, str]] = {
                "horas": "opcional: por cuántas horas; sin él es permanente", "motivo": "opcional"},
     "pedir_cancion": {"titulo": "título de la canción", "artista": "opcional", "url": "opcional: link de la canción",
                       "cuando": "ya, entre_bloques (por defecto) o al_cierre"},
+    "tocar_cancion": {"titulo": "título de la canción ya lista", "artista": "opcional",
+                      "cancion_id": "o el id de la canción", "cuando": "ya, entre_bloques (por defecto) o al_cierre"},
     "saltar_cancion": {},
     "borrar_cancion": {"titulo": "título de la canción a borrar", "artista": "opcional: solo la de ese artista"},
     "destrabar_cocina": {"accion": "reintentar o descartar",
