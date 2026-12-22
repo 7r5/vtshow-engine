@@ -256,7 +256,7 @@ MUESTREAR = """
     const r = dibujar(ahora, cursorForzado);
     const c = P.canto; if (!c || c.fase !== 'reproduciendo') return r;
     const pose = P.ultimaPose;
-    window.__muestras.push({ cursor: P.cursorMs(), actual: d.base.textContent, lleno: d.lleno.textContent, p: d.actual.style.getPropertyValue('--p'),
+    window.__muestras.push({ cursor: P.cursorMs(), actual: d.actual.textContent,
       siguiente: d.siguiente.textContent, cara: P.estado.nombre, boca: P.boca.abierta, nivel: c.nivelBoca, rep: P.foto().canto?.boca ?? null, bx: pose.componentes.balanceo.x, by: pose.componentes.balanceo.y,
       rampa: pose.componentes.balanceo.rampa, dx: pose.dx, dy: pose.dy, resp: pose.componentes.respiracion });
     return r;
@@ -295,15 +295,13 @@ def test_canta_con_letra_caras_boca_y_balanceo_y_cierra_con_la_cara_feliz(pagina
     assert c["estado"] == "terminado" and c["cursor_ms"] == DURACION_MS and c["guia_al_aire"] is False and c["error"] is None
     assert cubre_la_cancion(muestras), "se muestreó toda la canción"
 
-    # la letra: cada línea en su momento, con su relleno, y la siguiente a la vista
+    # la letra: cada línea en su momento y la siguiente a la vista
     assert c["evidencia"]["lineas"] == [1, 2, 3]
     for m in muestras:
         t = m["cursor"]
         esperada = next((x["texto"] for x in plan()["letra"] if x["inicio_ms"] + 80 <= t < x["fin_ms"] - 80), None)
         if esperada:
-            assert m["actual"] == esperada == m["lleno"], f"a {t:.0f} ms"
-            x = next(x for x in plan()["letra"] if x["texto"] == esperada)
-            assert float(m["p"]) == pytest.approx((t - x["inicio_ms"]) / (x["fin_ms"] - x["inicio_ms"]), abs=0.08)
+            assert m["actual"] == esperada, f"a {t:.0f} ms"
         elif all(not (x["inicio_ms"] - 80 <= t < x["fin_ms"] + 80) for x in plan()["letra"]):
             assert m["actual"] == "", f"entre líneas no hay línea actual (a {t:.0f} ms)"
     entre = [m for m in muestras if 3200 < m["cursor"] < 3800]
@@ -360,7 +358,7 @@ def test_canta_con_letra_caras_boca_y_balanceo_y_cierra_con_la_cara_feliz(pagina
     esperar(lambda: pagina.foto()["limpio"] and pagina.foto()["canto"] is None, 5, "no quedó limpio")
     f = pagina.foto()
     assert f["avatar"]["estado"] == "feliz" and f["limpio"] is True
-    assert ev(p, "document.querySelector('#letra .actual .base').textContent + document.querySelector('#letra .siguiente').textContent") == ""
+    assert ev(p, "document.querySelector('#letra .actual').textContent + document.querySelector('#letra .siguiente').textContent") == ""
     assert ev(p, "window.avatarPrueba.pose().componentes.balanceo") == {"x": 0, "y": 0, "fase": 0, "rampa": 0}
     assert f["pagina"]["errores"] == []
 

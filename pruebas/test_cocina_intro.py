@@ -152,6 +152,9 @@ class Grabaciones:
     def buscar(self, titulo, artista, duracion_s):
         return None
 
+    def candidatas(self, titulo, artista, duracion_s):
+        return [letra()]
+
     def referencia(self, titulo, artista):
         return Referencia((150.0, 150.0), (letra(),))
 

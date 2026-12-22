@@ -73,6 +73,10 @@ class ConfigPC(BaseModel):
     yt_dlp: str | None = None
     ffprobe: str | None = None
     guia: str                                      # dónde deja la cocina la voz guía; {trabajo} y {kid} se rellenan
+    # Los tiempos de la letra se ponen contra la voz ORIGINAL (la que separa Demucs), no contra la convertida
+    voz_original: str = "{trabajo}/cancion-{kid}/completa/demucs/htdemucs/full/vocals.wav"
+    alineador_python: str | None = None            # Python con stable-ts y faster-whisper; sin él, tiempos aproximados
+    alineador_modelo: str = "small"
     base_id: int = Field(1000, ge=0)
     mutex: str | None = None                       # nombre del mutex de Windows que comparte con el lanzador viejo
     procesos_de_cocina: list[str] = list(PROCESOS_DE_COCINA)
@@ -105,6 +109,9 @@ class ConfigPC(BaseModel):
 
     def ruta_guia(self, kid: int) -> Path:
         return Path(self.guia.format(trabajo=self.trabajo, kid=kid))
+
+    def ruta_voz_original(self, kid: int) -> Path:
+        return Path(self.voz_original.format(trabajo=self.trabajo, kid=kid))
 
 
 # ── candado de la PC ───────────────────────────────────────────────

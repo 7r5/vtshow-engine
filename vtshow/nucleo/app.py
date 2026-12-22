@@ -94,6 +94,15 @@ class Nucleo:
             fila = None  # el paquete del personaje no cargó: la cocina lo reporta como falla, no se pierde
         return {**t, "cancion": dict(fila) if fila else None}
 
+    def cocina_canciones(self) -> list[dict]:
+        """Las canciones listas de todos los personajes: lo que la PC necesita para rehacerles la letra."""
+        return [{"personaje": slug, **dict(f)} for slug, p in sorted(self.personajes.items()) for f in p.db.todos(
+            "SELECT id AS cancion_id, titulo, artista, archivo_ref, sha256, duracion_ms FROM canciones "
+            "WHERE estado = 'lista' ORDER BY id")]
+
+    def cocina_letra(self, slug: str, cancion_id: int, lineas: list[dict]) -> dict:
+        return canto.cambiar_letra(self.personaje(slug), cancion_id, lineas)
+
     @staticmethod
     def _genero_averiguado(p: NucleoPersonaje, cancion_id: int, candidatos: list[dict]
                            ) -> tuple[str | None, list[str], str | None]:

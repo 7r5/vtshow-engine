@@ -110,7 +110,6 @@ MOTOR = [
     ("próximo cambio en el pasado", "e.desde_ms > ms) ?? null", "e.desde_ms >= 0) ?? null"),
     ("la letra aguanta una línea de más", "l.inicio_ms <= ms && ms < l.fin_ms", "l.inicio_ms <= ms && ms <= l.fin_ms"),
     ("la letra aparece antes", "l.inicio_ms <= ms && ms < l.fin_ms", "l.inicio_ms - 1 <= ms && ms < l.fin_ms"),
-    ("el progreso de la letra sin dividir por su duración", "(ms - actual.inicio_ms) / (actual.fin_ms - actual.inicio_ms)", "(ms - actual.inicio_ms) / 1000"),
     ("la letra siguiente es la misma", "letra.find((l) => l.n > actual.n) ?? null", "actual"),
     # ── el plan ──
     ("plan acepta rutas con ..", "(?!.*\\.\\.)", ""),

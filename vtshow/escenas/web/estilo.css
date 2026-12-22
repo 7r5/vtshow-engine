@@ -15,17 +15,15 @@ iframe.capa { background: transparent; color-scheme: normal; }
 
 #letra {
   position: absolute; left: 0; top: 0; transform-origin: 0 0; box-sizing: border-box; display: flex; flex-direction: column;
-  align-items: center; justify-content: center; gap: 6px; text-align: center; background: rgba(0, 0, 0, .65);
+  align-items: center; justify-content: center; gap: 6px; padding: 0 18px; text-align: center; background: rgba(0, 0, 0, .65);
   font-family: "Segoe UI", "Trebuchet MS", system-ui, sans-serif; font-weight: 700; line-height: 1.15; color: #fff;
-  --lleno: #ffd84a;
 }
 #letra[hidden] { display: none; }
-#letra .actual { position: relative; display: inline-block; max-width: 100%; }
-#letra .base, #letra .lleno { white-space: pre-wrap; }
-/* El relleno del karaoke: la misma línea encima, recortada hasta donde lleva cantada (--p de 0 a 1). */
-#letra .lleno { position: absolute; left: 0; top: 0; right: 0; color: var(--lleno); clip-path: inset(0 calc((1 - var(--p, 0)) * 100%) 0 0); }
-#letra .siguiente { font-size: .65em; color: rgba(255, 255, 255, .72); }
-#letra .siguiente:empty { display: none; }
+/* La línea que se canta: entera y de un solo color. Si no cabe en la caja, `ajustarLetra` le baja el tamaño. */
+#letra .actual { max-width: 100%; color: #ffd84a; overflow-wrap: anywhere; text-wrap: balance; }
+/* La que sigue ocupa un solo renglón: si es larga se corta con «…» y se ve entera cuando le toca. */
+#letra .siguiente { align-self: stretch; flex: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: .65em; color: rgba(255, 255, 255, .72); }
+#letra .actual:empty, #letra .siguiente:empty { display: none; }
 
 /* La marca para medir el desfase de audio y video (solo con ?medir=1). */
 #destello { position: absolute; left: 0; top: 0; width: 64px; height: 64px; background: #000; z-index: 100001; }

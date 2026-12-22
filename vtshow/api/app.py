@@ -195,6 +195,11 @@ class BocaEnvolvente(BaseModel):
     niveles: str = Field(min_length=4, max_length=100_000, pattern=r"^[A-Za-z0-9+/]+={0,2}$")
 
 
+class CocinaLetra(BaseModel):
+    """La letra nueva de una canción ya lista; vacía = sin letra en pantalla."""
+    letra: list[LineaLetra] = Field(max_length=400)
+
+
 class GeneroCandidato(BaseModel):
     """Una etiqueta de género que la cocina encontró por internet para la canción (o, si no, para el artista)."""
     nombre: str = Field(min_length=1, max_length=40)
@@ -590,6 +595,14 @@ def crear_app(nucleo: Nucleo, tokens: Tokens, *, programar_cada_s: float | None 
     @app.post("/v1/cocina/tomar")
     def cocina_tomar(cuerpo: Dueno, cred: Credencial = Depends(anfitrion_con("cocina"))):
         return nucleo.cocina_tomar(cuerpo.dueno)
+
+    @app.get("/v1/cocina/canciones")          # antes que `{trabajo_id}`: si no, «canciones» se leería como un número
+    def cocina_canciones(cred: Credencial = Depends(anfitrion_con("cocina"))):
+        return [c for c in nucleo.cocina_canciones() if cred.puede("cocina", c["personaje"])]
+
+    @app.post("/v1/cocina/canciones/{slug}/{cancion_id}/letra")
+    def cocina_letra(cancion_id: int, cuerpo: CocinaLetra, p: NucleoPersonaje = Depends(personaje_con("cocina"))):
+        return nucleo.cocina_letra(p.slug, cancion_id, [x.model_dump() for x in cuerpo.letra])
 
     @app.get("/v1/cocina/{trabajo_id}")
     def cocina_ver(trabajo_id: int, cred: Credencial = Depends(anfitrion_con("cocina"))):

@@ -7,8 +7,8 @@ import httpx
 import pytest
 
 from vtshow.cocina import letra_internet as li
-from vtshow.cocina.letra_internet import (Encontrada, Entrada, LetraNoDisponible, LetraRechazada, LetrasLRCLIB, alinear,
-                                          parsear_lrc)
+from vtshow.cocina.letra_internet import (Encontrada, Entrada, LetraNoDisponible, LetraRechazada, LetrasLRCLIB,
+                                          alinear, parsear_lrc, MAX_CANDIDATAS, elegir, sin_coletillas)
 from vtshow.nucleo import boca as boca_mod
 
 from cocina_comun import adaptador, pedir
@@ -417,6 +417,10 @@ class LetrasFalsas:
             raise self.error
         return self.resultado
 
+    def candidatas(self, titulo, artista, duracion_s):
+        hallada = self.buscar(titulo, artista, duracion_s)
+        return [] if hallada is None else [hallada]
+
     def referencia(self, titulo, artista):
         return None
 
@@ -449,40 +453,42 @@ def test_la_letra_de_internet_alineada_reemplaza_a_la_que_transcribio_la_cocina(
     assert "primer verso" not in str(ls), "la transcripción de la cocina ya no está"
 
 
-def test_si_la_letra_de_internet_no_encaja_se_queda_la_de_la_cocina_y_se_dice(nucleo, p, raiz, cliente, monkeypatch):
+def test_si_la_letra_de_internet_no_se_puede_comprobar_la_cancion_sale_sin_letra(nucleo, p, raiz, cliente, monkeypatch):
     cid = pedir(p)
     ajena = Encontrada(parsear_lrc(lrc([(100 + 1.1 * k, verso(k)) for k in range(30)])), 180.0)
     entregar(raiz, cliente, nucleo, monkeypatch, LetrasFalsas(ajena))
-    assert [x["texto"] for x in lineas_de(p, cid)][:1] == ["primer verso"], "la de la cocina (3 líneas) sigue"
-    assert any("letra de internet descartada" in a and "no encaja con la voz" in a for a in alarmas(p))
+    assert cancion(p, cid)["estado"] == "lista" and lineas_de(p, cid) == [], "ni la ajena ni la transcripción"
+    avisos = alarmas(p)
+    assert any("letra de internet descartada" in a and "no encaja con la voz" in a for a in avisos), avisos
+    assert any("sin letra en pantalla" in a for a in avisos), avisos
 
 
 @pytest.mark.parametrize("letras, esperado", [
-    (LetrasFalsas(None), None),                                                    # no hay en internet: sin aviso extra
+    (LetrasFalsas(None), None),                                                    # no hay en internet
     (LetrasFalsas(error=LetraNoDisponible("LRCLIB respondió 500")), "letra de internet: LRCLIB respondió 500"),
     (LetrasFalsas(error=RuntimeError("boom")), "letra de internet: falló la búsqueda (RuntimeError)"),
 ])
-def test_si_internet_no_da_letra_la_entrega_sigue_con_la_de_la_cocina(nucleo, p, raiz, cliente, monkeypatch, letras, esperado):
+def test_si_internet_no_da_letra_la_entrega_sigue_sin_letra_y_se_dice(nucleo, p, raiz, cliente, monkeypatch, letras, esperado):
     cid = pedir(p)
     entregar(raiz, cliente, nucleo, monkeypatch, letras)
-    assert cancion(p, cid)["estado"] == "lista" and lineas_de(p, cid)[0]["texto"] == "primer verso"
+    assert cancion(p, cid)["estado"] == "lista" and lineas_de(p, cid) == []
     avisos = " | ".join(alarmas(p))
-    assert (esperado in avisos) if esperado else ("letra de internet" not in avisos)
+    assert "sin letra en pantalla" in avisos and (esperado is None or esperado in avisos), avisos
 
 
 def test_sin_envolvente_no_se_busca_porque_no_hay_con_que_validar(nucleo, p, raiz, cliente, monkeypatch):
     cid = pedir(p)
     letras = LetrasFalsas(letras_de_la_guia_cantada())
     entregar(raiz, cliente, nucleo, monkeypatch, letras, modo="sin-guia")
-    assert letras.pedidos == [] and lineas_de(p, cid)[0]["texto"] == "primer verso"
+    assert letras.pedidos == [] and lineas_de(p, cid) == []
     assert any("letra de internet sin buscar" in a and "sin envolvente" in a for a in alarmas(p))
 
 
-def test_sin_artista_no_se_busca_y_apagada_en_la_configuracion_tampoco(nucleo, p, raiz, cliente, monkeypatch):
+def test_sin_artista_se_busca_por_el_titulo_y_sin_servicio_queda_la_de_la_cocina(nucleo, p, raiz, cliente, monkeypatch):
     letras = LetrasFalsas(letras_de_la_guia_cantada())
     cid = pedir(p, artista=None)
     entregar(raiz, cliente, nucleo, monkeypatch, letras)
-    assert letras.pedidos == [] and cancion(p, cid)["estado"] == "lista"
+    assert [(t, a) for t, a, _ in letras.pedidos] == [("Amor eterno", None)] and cancion(p, cid)["estado"] == "lista"
     cid2 = pedir(p, titulo="Otra", artista="Alguien")
     entregar(raiz, cliente, nucleo, monkeypatch, None)
     assert cancion(p, cid2)["estado"] == "lista" and lineas_de(p, cid2)[0]["texto"] == "primer verso"
@@ -516,3 +522,60 @@ def test_apagar_la_letra_de_internet_vale_desde_la_siguiente_cancion_sin_reinici
     entregar(raiz, cliente, nucleo, monkeypatch, letras, letras_activas=lambda: encendido["si"])
     assert len(letras.pedidos) == 1 and lineas_de(p, cid2)[0]["texto"] == verso(0)
     assert lineas_de(p, cid1)[0]["texto"] == "primer verso", "la que ya se entregó no cambia"
+
+
+# ── las candidatas: esta edición, otra duración, un cover ────────────
+
+def otra_sinc(paso):
+    return lrc([(20 + paso * k, verso(k)) for k in range(30)])
+
+
+def test_sin_coletillas_quita_lo_que_va_entre_parentesis_o_corchetes():
+    assert sin_coletillas("Amor eterno (En vivo) [Remaster]") == "Amor eterno"
+    assert sin_coletillas("José José (cover IA)") == "José José"
+    assert sin_coletillas("(Sin título)") == "(Sin título)" and sin_coletillas(None) == ""
+
+
+def test_con_la_exacta_de_esta_edicion_la_primera_candidata_no_pide_nada_mas():
+    s = Servicio(get=registro())
+    g, _ = lr(s)
+    primera = next(iter(g.candidatas("Amor eterno (En vivo)", "Rocío Dúrcal (oficial)", 180.0)))
+    assert primera.misma_edicion and [q.url.path for q in s.pedidos] == ["/api/get"]
+    assert s.pedidos[0].url.params["track_name"] == "Amor eterno" and s.pedidos[0].url.params["artist_name"] == "Rocío Dúrcal"
+
+
+def test_las_candidatas_van_de_esta_edicion_a_otra_duracion_y_al_final_otro_artista_sin_repetirse():
+    misma = registro(dura=180.0, sinc=otra_sinc(5.0))
+    larga = registro(dura=250.0, sinc=otra_sinc(5.2))
+    cover = registro(artista="Otra voz", dura=181.0, sinc=otra_sinc(5.4))
+    ajena = registro(titulo="Otra canción", dura=180.0, sinc=otra_sinc(5.6))
+    s = Servicio(get=misma, buscar=[larga, misma, cover, ajena])
+    g, _ = lr(s)
+    r = list(g.candidatas("Amor eterno", "Rocío Dúrcal", 180.0))
+    assert [(x.misma_edicion, x.artista, x.duracion_s) for x in r] == \
+        [(True, "Rocío Dúrcal", 180.0), (False, "Rocío Dúrcal", 250.0), (False, "Otra voz", 181.0)]
+    assert [dict(q.url.params).get("artist_name") for q in s.pedidos] == ["Rocío Dúrcal", "Rocío Dúrcal", None]
+
+
+def test_sin_artista_las_candidatas_salen_de_buscar_el_titulo():
+    s = Servicio(buscar=[registro(artista="Quien sea")])
+    g, _ = lr(s)
+    r = list(g.candidatas("Amor eterno", "", 180.0))
+    assert [x.misma_edicion for x in r] == [False] and [q.url.path for q in s.pedidos] == ["/api/search"]
+
+
+def test_de_cada_busqueda_se_prueban_pocas():
+    s = Servicio(buscar=[registro(dura=200.0 + k, sinc=otra_sinc(5 + k / 100)) for k in range(12)])
+    g, _ = lr(s)
+    assert len(list(g.candidatas("Amor eterno", "", 180.0))) == MAX_CANDIDATAS
+
+
+def test_se_elige_la_primera_candidata_que_se_puede_comprobar():
+    ajena = Encontrada(parsear_lrc(lrc([(100 + 1.1 * k, verso(k)) for k in range(30)])), 180.0, artista="ajena")
+    buena = letras_de_la_guia_cantada()
+    boca = envolvente(cantada())
+    hallada, alineada = elegir([ajena, buena], boca, 180_000)
+    assert hallada is buena and abs(alineada.desfase_s - 1.7) <= 0.1
+    assert elegir([], boca, 180_000) is None
+    with pytest.raises(LetraRechazada):
+        elegir([ajena], boca, 180_000)

@@ -61,8 +61,8 @@ API (NAS)  ──tomar──▶  adaptador  ──▶  cocina_completa.py  (yt-d
    - voz guía: copiada a `canciones\cancion-<n>-guia.wav`, con su SHA-256 verificado;
    - **boca**: la voz guía se mide **una vez** (nivel cada 20 ms, 0–255) y esa envolvente viaja con la canción
      (ver «La boca y el reloj» abajo);
-   - letra: de **segundos a milisegundos**, ordenada y recortada a la duración de la canción (máx. 400 líneas de
-     200 caracteres);
+   - letra: las líneas largas en pedazos, de **segundos a milisegundos**, ordenada y recortada a la duración de la
+     canción (máx. 400 líneas de 200 caracteres);
    - BPM (40–250), duración, y el **género** (ver «El género» abajo). La octava del BPM se revisa contra la
      envolvente de la voz antes de entregarlo: si la envolvente apoya la otra octava se corrige con aviso
      solo cuando el medido está fuera de 70–140 BPM y la corrección cae dentro de ese rango, y si nada lo
@@ -170,39 +170,65 @@ retoma al volver a arrancar.
 
 ## La letra
 
-**De dónde sale.** Primero se busca en internet, en [LRCLIB](https://lrclib.net) (gratis, sin llave): se manda el
-título, el artista y la duración de la canción, y solo se acepta una letra **con tiempos** cuya grabación coincide
-(título, artista y duración ±3 s, mínimo 16 líneas que abarquen 20 s). Esa letra se **alinea con la voz de esta
-canción**: se busca el desfase global (±15 s) con el que los comienzos de línea caen sobre los comienzos de voz de
-la envolvente que ya mide la cocina, y se acepta solo si el encaje es claro (puntaje ≥ 0.40, pico ≥ 6 sobre el
-ruido y las dos mitades de la canción encajan por separado). Si no encaja (otra edición, otra velocidad, otra
-canción), **no se usa**. Si no hay letra utilizable, o internet falla, se cae a la transcripción de la cocina
-(Whisper) con sus avisos, como antes. Cualquiera de los dos caminos deja un aviso que llega al manager.
+**El texto que se ve es el de internet; si no se puede comprobar, la canción sale sin letra** (decisión del manager,
+2026-12-22). La transcripción de la cocina (Whisper) ya no se muestra: se equivoca demasiado. Solo sirve para comprobar
+que la letra de internet sea de esa canción. Todo es automático, sin revisión a mano.
 
-- **Segunda señal: lo que Whisper sí oyó (#59).** Además de la envolvente, la letra se contrasta con lo que la cocina
-  transcribió (`cancion-<kid>-letra.json`: mal, pero con tiempos). Cada palabra oída (de 3+ letras, sin acentos ni
-  mayúsculas, casi igual vale) cuenta si está en una línea de la letra a ±3 s de su hora, ya con el desfase de la voz; esa
-  fracción se compara con la de los demás desfases (el mismo ruido, corrido de lugar, a ±15 s), porque las palabras comunes
-  («que», «para») coinciden con cualquier letra y la coincidencia sola no prueba nada. Veredictos: `confirma` (≥ 35 % y el
-  pico sobresale ≥ 4 desviaciones), `contradice` (otro desfase, a más de 4 s, coincide ≥ 15 puntos más y con pico),
-  `no_confirma` o `sin_datos` (Whisper oyó menos de 30 palabras). **Hoy solo puede descartar**: una letra que la voz
-  acepta pero el texto oído contradice se rechaza («lo que Whisper oyó no coincide…»); con poco oído, o sin él, vale solo
-  la voz, como antes; y nunca rescata una letra que la voz rechaza. El aviso de la entrega dice lo que opinó el texto.
-  Los umbrales son **provisionales**: se fijan con canciones reales (siguiente punto). Ver `vtshow/cocina/letra_oida.py`.
-- **Medirla con canciones reales (#59, #60).** `vtshow cocina medir-letra --config cocina-pc.yaml` dice qué canciones
-  tienen guía y transcripción en `canciones\`; con `--lista canciones.tsv` (una línea por canción: `kid`, título y artista,
-  separados por tabulador; sale de los archivos y de la fila de la canción) baja cada letra de LRCLIB (0.5 s entre
-  peticiones, a la memoria, sin guardarla), y cuenta cuántas pasan con cada criterio (`hoy`, `con_texto`, `borde`,
-  `ampliado`) y cuántas de las letras de **las demás** canciones pasarían con la voz de cada una (las ajenas: ninguna
-  debería). **Solo imprime números** por `kid` (nada de títulos, artistas ni palabras de letras); `--salida informe.json`
-  guarda lo mismo. Va oculto como todo en la PC y no toca la cocina ni el NAS.
-- Prueba real (2026-12-17, «Amor eterno», 6:49): LRCLIB tiene 34 líneas hasta 5:51; alineó con la voz de la
-  guía (desfase −0.02 s, puntaje 0.73, pico 10.4) y con la voz de Demucs (0.0 s, 0.63, 15.3); líneas de 8.5 s como
-  máximo; contra lo que Whisper sí oyó, coincide el 100 % de las líneas (corriendo los tiempos 7 u 11 s baja al
-  ~25 %). La transcripción de la cocina de antes llegaba solo a 3:45, en 6 bloques de hasta 47 s.
+1. **Se buscan candidatas** en [LRCLIB](https://lrclib.net) (gratis, sin llave): primero la de la misma grabación
+   (título, artista y duración ±3 s), luego la misma canción en otra duración y al final el mismo título de cualquier
+   artista, que es como se encuentra la original de un cover. Solo letras **con tiempos** (mínimo 16 líneas que abarquen
+   20 s). Lo que el título o el artista traen entre paréntesis («(cover IA)», «(En vivo)») no se busca.
+2. **Se comprueba** cada candidata, en ese orden, contra lo que Whisper oyó en la voz original (`letra_oida.py`): las
+   palabras oídas que están en la letra, en el mismo orden y junto a otra, sin mirar las horas. Con al menos 20 así y el
+   30 % de lo oído, **es** esa letra; si se oyeron 30 palabras o más y menos del 10 % está en ella, **es otra** y se
+   descarta aunque la voz encaje. La de la misma grabación también vale si sus líneas encajan con la envolvente de la voz
+   (puntaje ≥ 0.40, pico ≥ 6 y las dos mitades por separado) y lo oído no la desmiente.
+3. **Los tiempos** se ponen por alineación forzada contra la **voz original** separada de la canción (no contra la voz
+   convertida): [stable-ts](https://github.com/jianfch/stable-ts) con el modelo `small` de Whisper dice cuándo se canta
+   cada palabra. Lo que quedó mal puesto se quita: amontonado (líneas que esta versión no canta), sin voz debajo o a más
+   de 10 s de donde se oyó. Si queda menos de la mitad de la letra (o menos de 8 líneas), se prueba la siguiente
+   candidata.
+4. **Las líneas largas salen en pedazos** de a lo más 44 letras, uno tras otro, cortados en la puntuación o entre frases
+   y sin dejar una palabra sola (`partir.py`). Cada pedazo entra cuando se canta su primera palabra. Ninguno pasa como un
+   destello: el que duraría menos de un segundo se queda un poco más, entra un poco antes o se junta con su vecino.
+
+El aviso de la entrega dice qué pasó: «N líneas, alineadas con la voz original», «es de otra versión (…): revísala», o
+«sin letra en pantalla: ninguna de internet se pudo comprobar».
+
+- **El alineador se instala aparte**, para que el adaptador no cargue torch (todo libre y local; en CPU, con prioridad
+  baja, tarda menos de un minuto por canción):
+
+  ```
+  py -3.13 -m venv <carpeta de la cocina>\alineador
+  <carpeta de la cocina>\alineador\Scripts\python -m pip install stable-ts-whisperless==2.19.1 faster-whisper==1.2.1 "av<19"
+  ```
+
+  y en `cocina-pc.yaml`: `alineador_python: <carpeta de la cocina>\alineador\Scripts\python.exe`. No necesita `ffmpeg`
+  en el PATH: el audio lo lee PyAV, que viene con faster-whisper
+  (con `av<19`: esa versión de faster-whisper no sirve con PyAV 19). La voz original se toma
+  de `voz_original` (por defecto, donde la deja Demucs dentro de la carpeta de trabajo). El modelo se baja solo la primera
+  vez si no está ya en la PC. `vtshow cocina revisar` comprueba que ese Python importe las bibliotecas y lea un audio. **Sin**
+  `alineador_python`, o si la alineación falla, la letra comprobada se muestra con tiempos aproximados (los del LRC
+  corridos con la voz, o los de lo que Whisper oyó) y el aviso lo dice.
+- **Medirla con canciones reales.** `vtshow cocina medir-letra --config cocina-pc.yaml` dice qué canciones tienen guía y
+  transcripción en `canciones\`; con `--lista canciones.tsv` (una línea por canción: `kid`, título y artista, separados por
+  tabulador) baja las candidatas de LRCLIB (a la memoria, sin guardarlas), dice en cuántas canciones se usaría una letra y
+  de dónde salieron sus tiempos, y cruza cada canción con la letra de **las demás** (las ajenas: ninguna debería pasar).
+  **Solo imprime números** por `kid`; `--salida informe.json` guarda lo mismo. Va oculto como todo en la PC y no toca la
+  cocina ni el NAS.
+- Prueba real (2026-12-22, dos canciones con letra de referencia): contra la voz original, la alineación puso las líneas
+  con un error mediano de 0.1–0.2 s y del 89 al 100 % a menos de 1 s; correr el LRC entero con la envolvente (lo de antes)
+  rechazaba las tres canciones probadas. En un cover 22 s más corto que la original colocó 50 de 56 líneas.
+- **Rehacer solo la letra de lo ya cocinado** (no toca el audio): `vtshow cocina rehacer-letra --config cocina-pc.yaml
+  --ensayo` dice qué haría con cada canción lista y sin `--ensayo` lo hace (`--cancion 62` para una sola). Usa lo que la
+  cocina dejó en la PC: la voz original separada, la guía, lo que Whisper oyó y la mezcla (con su SHA-256, para no usar
+  archivos de otra cocinada con el mismo número). La que no tenga voz original se deja como está y se cuenta
+  (`sin_voz_original`); si LRCLIB no contesta, también. Si ninguna letra se puede comprobar, queda sin letra. Necesita el
+  NAS con esta versión (rutas `/v1/cocina/canciones`).
 - **La letra no se guarda en el repo ni en los registros**: va en la base del personaje, como siempre.
 - **Derechos**: LRCLIB no declara una licencia para las letras (las aporta su comunidad). Es una decisión del
-  manager usarla; se apaga con `letra_por_internet: false` y todo vuelve a la transcripción de la cocina.
+  manager usarla; se apaga con `letra_por_internet: false` y todo vuelve a la transcripción de la cocina (que sí se
+  muestra, con sus avisos).
 - **Apagarla o encenderla sin reiniciar**: el adaptador vuelve a leer la línea `letra_por_internet` de
   `cocina-pc.yaml` antes de cada canción. Quien edite el archivo (tú, o Muse por SSH) cambia lo que pasa desde la
   **siguiente** canción que se cocine; las ya entregadas conservan su letra. Un archivo a medio escribir, roto o
@@ -217,7 +243,7 @@ adaptador **dice** cuando la letra existe pero no sirve para un karaoke: si term
 («termina en 3:44 y la canción dura 6:49», más que el mayor de 60 s y 25 %) o si trae líneas de más de 15 s («el
 karaoke saldrá en bloques»). Se entrega igual; el aviso llega al manager. Con la cocina de hoy (Whisper `small`, un
 segmento por frase y VAD) una canción de 6:49 salió en 6 bloques de hasta 47 s que acaban en 3:44: el detector de
-voz (Silero) casi no reconoce el canto. Por eso la letra de internet va primero; mejorar la transcripción de
+voz (Silero) casi no reconoce el canto. Por eso se muestra la letra de internet; mejorar la transcripción de
 respaldo (regiones por energía de la voz, líneas de ≤7 s) queda como mejora aparte, y después de ~4:15 la
 transcripción de esa canción no era fiable (`small` y `medium` casi no coinciden).
 

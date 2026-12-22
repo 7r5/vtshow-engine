@@ -6,17 +6,13 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: transparent;
   position: fixed; left: 50%; bottom: 4.5vh; transform: translateX(-50%);
   width: 92vw; text-align: center; font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
   font-weight: 800; line-height: 1.15; pointer-events: none;
-  --lleno: #ffd84a; --vacio: #ffffff;
 }
-#letra .actual { position: relative; display: inline-block; font-size: clamp(22px, 5.2vh, 64px); min-height: 1.15em; }
-#letra .base, #letra .lleno {
-  white-space: pre-wrap;
+/* La línea que se canta: entera y de un solo color. */
+#letra .actual {
+  font-size: clamp(22px, 5.2vh, 64px); color: #ffd84a; overflow-wrap: anywhere; text-wrap: balance;
   text-shadow: 0 0 6px rgba(0, 0, 0, .9), 2px 2px 0 #000, -2px 2px 0 #000, 2px -2px 0 #000, -2px -2px 0 #000;
 }
-#letra .base { color: var(--vacio); }
-/* El relleno del karaoke: la misma línea encima, recortada hasta donde lleva cantada (--p de 0 a 1). */
-#letra .lleno { position: absolute; left: 0; top: 0; color: var(--lleno); clip-path: inset(0 calc((1 - var(--p, 0)) * 100%) 0 0); }
-#letra .siguiente { margin-top: .35em; font-size: clamp(16px, 3.4vh, 40px); color: rgba(255, 255, 255, .72); text-shadow: 0 0 6px #000, 1px 1px 0 #000; }
+#letra .siguiente { margin-top: .35em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: clamp(16px, 3.4vh, 40px); color: rgba(255, 255, 255, .72); text-shadow: 0 0 6px #000, 1px 1px 0 #000; }
 #letra .actual:empty, #letra .siguiente:empty { display: none; }
 
 #depurar {

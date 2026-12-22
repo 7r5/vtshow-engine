@@ -7,8 +7,10 @@ from collections import Counter
 import pytest
 
 from vtshow.cocina import letra_oida as lo
-from vtshow.cocina.letra_internet import Encontrada, LetraRechazada, alinear, evaluar, parsear_lrc
+from vtshow.cocina.letra_internet import (TEXTO, VOZ, Encontrada, LetraRechazada, alinear, evaluar,
+                                          parsear_lrc)
 from vtshow.cocina.letra_oida import Oida, contrastar, oidas_de, palabras
+from vtshow.cocina.partir import cortar
 
 from cocina_comun import pedir
 from test_cocina_adaptador import alarmas, cancion, cliente, raiz  # noqa: F401  (fixtures)
@@ -245,14 +247,49 @@ def test_si_la_segunda_senal_falla_vale_la_voz_sola_y_se_deja_en_el_log(monkeypa
     assert "segunda señal" in caplog.text and "boom" in caplog.text
 
 
-def test_si_el_texto_oido_desmiente_el_desfase_de_la_voz_la_letra_se_descarta_aunque_la_voz_la_aceptara():
-    """La voz acepta con +2.2 s (puntaje y pico de sobra), pero lo que Whisper oyó cae 8 s más allá: otra edición."""
+
+def test_si_el_texto_oido_desmiente_el_desfase_de_la_voz_los_tiempos_salen_de_lo_oido():
+    """La voz acepta con +2.2 s (puntaje y pico de sobra), pero lo que Whisper oyó cae 8 s más allá: manda lo oído."""
     letra, boca, verdad, voc = cancion_con_voz()
     desplazadas = [Oida(o.inicio_s + 8.0, o.fin_s + 8.0, o.texto) for o in lo_que_oyo_whisper(verdad, 9, voc, acierto=0.6)]
     sin = alinear(letra, boca, 180_000)                             # sin el oído: se acepta, como siempre
-    assert abs(sin.desfase_s - 2.2) <= 0.1 and sin.contraste is None
-    with pytest.raises(LetraRechazada, match=r"lo que Whisper oyó no coincide con esta letra con el desfase \+2\.\d s"):
-        alinear(letra, boca, 180_000, desplazadas)
+    assert abs(sin.desfase_s - 2.2) <= 0.1 and sin.contraste is None and sin.modo == VOZ
+    al = alinear(letra, boca, 180_000, desplazadas)
+    assert al.modo == TEXTO and al.contraste.veredicto == lo.CONTRADICE and abs(al.desfase_s - 10.2) <= 1.5, al.desfase_s
+
+
+def test_aunque_la_voz_encaje_una_letra_de_otra_cancion_no_pasa():
+    letra, boca, _, _ = cancion_con_voz()
+    voc = vocabulario(77)
+    otra = [(a, b, frase(random.Random(k), voc)) for k, (a, b) in enumerate(cantada())]     # se canta otra cosa
+    oidas = lo_que_oyo_whisper(otra, 9, voc, acierto=0.6)
+    assert alinear(letra, boca, 180_000).modo == VOZ, "la voz sola la aceptaría"
+    with pytest.raises(LetraRechazada, match="lo que Whisper oyó es otra cosa"):
+        alinear(letra, boca, 180_000, oidas)
+
+
+def test_lo_oido_dentro_de_la_letra_dice_que_es_ella_y_lo_de_otra_cancion_que_es_otra():
+    voc, voc_ajena = vocabulario(8), vocabulario(508)
+    verdad, ajena = letra_inventada(8, voc), letra_inventada(508, voc_ajena)
+    oidas = lo_que_oyo_whisper(verdad, 9, voc, acierto=0.45)
+    corrida = [(t + 40.0, texto) for t, texto in como_lrc(verdad)]          # sin mirar las horas: vale para un cover
+    suya, otra = lo.emparejar(corrida, oidas), lo.emparejar(como_lrc(ajena), oidas)
+    assert suya.es_esta_letra and not suya.es_otra_letra and suya.cobertura >= lo.COBERTURA_MIN
+    assert otra.es_otra_letra and not otra.es_esta_letra and otra.cobertura < lo.COBERTURA_AJENA
+
+
+def test_una_palabra_suelta_que_coincide_no_cuenta():
+    voc, ajeno = vocabulario(8), vocabulario(508)
+    verdad, azar = letra_inventada(8, voc), random.Random(8)
+    oidas = [Oida(a, b, " ".join([texto.split()[0]] + [azar.choice(ajeno) for _ in range(5)])) for a, b, texto in verdad]
+    e = lo.emparejar(como_lrc(verdad), oidas)
+    assert e.palabras >= 100 and e.cobertura < lo.COBERTURA_AJENA, e
+
+
+def test_con_poco_oido_no_se_dice_que_sea_otra_letra():
+    voc = vocabulario(8)
+    e = lo.emparejar(como_lrc(letra_inventada(8, voc)), [Oida(20.0, 23.0, "tres palabras sueltas")])
+    assert not e.es_otra_letra and not e.es_esta_letra
 
 
 def test_con_poco_oido_o_sin_oido_vale_solo_la_voz_como_antes():
@@ -264,22 +301,23 @@ def test_con_poco_oido_o_sin_oido_vale_solo_la_voz_como_antes():
     assert alinear(letra, boca, 180_000, poco).contraste.veredicto == lo.SIN_DATOS
 
 
-def test_lo_que_oyo_whisper_no_rescata_una_letra_que_la_voz_rechaza_en_59():
-    """#59 solo puede descartar más, nunca aceptar más: una letra que la voz rechaza se rechaza aunque el texto la confirme."""
+
+def test_si_la_voz_la_rechaza_pero_lo_oido_esta_en_ella_se_usa_con_los_tiempos_de_lo_oido():
     voc = vocabulario(3)
     azar = random.Random(3)
     raf = cantada()
     verdad = [(a, b, frase(azar, voc)) for a, b in raf]
-    azar2 = random.Random(11)
-    al_azar = sorted(azar2.uniform(0, 170) for _ in range(30))
-    letra = Encontrada(parsear_lrc(lrc([(t, texto) for t, (_, _, texto) in zip(al_azar, verdad)])), 180.0)
+    # otra versión: dentro de cada estrofa los tiempos cuadran, pero de una estrofa a otra el desfase cambia
+    otra = [(a - (12.0, 3.5, -7.5)[k // 10], texto) for k, (a, _, texto) in enumerate(verdad)]
+    letra = Encontrada(parsear_lrc(lrc(otra)), 180.0)
     boca = envolvente(raf, sucio=0.15)
-    d0 = evaluar(letra, boca, 180_000).desfase_s                                          # donde la voz la pondría
-    oidas = [Oida(t + d0, t + d0 + 3.0, texto) for t, (_, _, texto) in zip(al_azar, verdad)]   # y el texto lo confirma
+    oidas = [Oida(a, b, texto) for a, b, texto in verdad]                       # se oye donde de verdad se canta
+    assert evaluar(letra, boca, 180_000).rechazo, "sin lo oído, los tiempos del LRC no se creen"
     ev = evaluar(letra, boca, 180_000, oidas)
-    assert ev.contraste.veredicto == lo.CONFIRMA and ev.rechazo_voz and ev.rechazo == ev.rechazo_voz, ev
-    with pytest.raises(LetraRechazada, match="no encaja con la voz"):
-        alinear(letra, boca, 180_000, oidas)
+    assert ev.rechazo_voz and ev.rechazo is None and ev.modo == TEXTO, ev
+    al = alinear(letra, boca, 180_000, oidas)
+    cerca = [min(abs(x["inicio"] - a) for a, _, t in verdad if t == x["texto"]) for x in al.lineas]
+    assert len(al.lineas) >= 25 and sum(c <= 1.5 for c in cerca) >= 0.85 * len(cerca), (len(al.lineas), cerca)
 
 
 def test_evaluar_nunca_levanta_y_dice_todos_los_numeros():
@@ -305,20 +343,24 @@ def test_en_la_entrega_lo_que_whisper_oyo_confirma_la_letra_de_internet_y_se_avi
     lo_oido_en_archivo(tmp_path, monkeypatch, lo_que_oyo_whisper(verdad, 9, voc, acierto=0.6))
     cid = pedir(p, titulo="Amor eterno", artista="Alguien")
     entregar(raiz, cliente, nucleo, monkeypatch, LetrasFalsas(letra))
-    assert cancion(p, cid)["estado"] == "lista" and len(lineas_de(p, cid)) == 30
+    assert cancion(p, cid)["estado"] == "lista"
+    assert [x["texto"] for x in lineas_de(p, cid)] == [c for _, _, t in verdad for c in cortar(t)], "las 30, en pedazos"
     avisos = alarmas(p)
     assert any("30 líneas alineadas con la voz (desfase +1.70 s); lo que Whisper oyó la confirma (coincide " in a for a in avisos), avisos
 
 
-def test_en_la_entrega_si_lo_que_whisper_oyo_desmiente_la_letra_se_queda_la_de_la_cocina_y_se_dice(nucleo, p, raiz, cliente, monkeypatch, tmp_path):
+
+def test_en_la_entrega_si_lo_oido_cae_en_otro_sitio_la_letra_de_internet_se_pone_donde_se_oye(nucleo, p, raiz, cliente,
+                                                                                         monkeypatch, tmp_path):
     letra, _, verdad, voc = cancion_con_voz(desfase=1.7)
     oido = [Oida(o.inicio_s + 8.0, o.fin_s + 8.0, o.texto) for o in lo_que_oyo_whisper(verdad, 9, voc, acierto=0.6)]
     lo_oido_en_archivo(tmp_path, monkeypatch, oido)
     cid = pedir(p, titulo="Amor eterno", artista="Alguien")
     entregar(raiz, cliente, nucleo, monkeypatch, LetrasFalsas(letra))
     ls = lineas_de(p, cid)
-    assert cancion(p, cid)["estado"] == "lista" and ls[0]["texto"] == oido[0].texto.strip(), "la de la cocina, tal cual la oyó"
-    assert any("letra de internet descartada: lo que Whisper oyó no coincide" in a for a in alarmas(p)), alarmas(p)
+    assert cancion(p, cid)["estado"] == "lista" and {x["texto"] for x in ls} <= {c for _, _, t in verdad for c in cortar(t)}
+    assert abs(ls[0]["inicio_ms"] - (verdad[0][0] + 8.0) * 1000) <= 1600, ls[0]
+    assert any("con los tiempos puestos según lo que Whisper oyó" in a for a in alarmas(p)), alarmas(p)
 
 
 def test_en_la_entrega_con_poco_oido_el_aviso_no_habla_del_texto(nucleo, p, raiz, cliente, monkeypatch):

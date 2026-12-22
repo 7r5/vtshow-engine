@@ -60,7 +60,7 @@ elif modo != "sin-guia":                    # un WAV de verdad: tonos donde «ca
                                    silencio=modo == "guia-silenciosa",
                                    rafagas=cocina_datos.RAFAGAS_CANTADAS_S if cantada else cocina_datos.RAFAGAS_S)
 if modo == "letra-enorme":
-    lineas = [{"inicio": i * 0.3, "fin": i * 0.3 + 0.25, "texto": f"verso {i}"} for i in range(500)]
+    lineas = [{"inicio": i * 0.3, "fin": i * 0.3 + 0.25, "texto": f"verso número {i} de la prueba"} for i in range(500)]  # de a dos no caben
 elif os.environ.get("COCINA_FALSA_OIDO"):
     lineas = json.loads(Path(os.environ["COCINA_FALSA_OIDO"]).read_text(encoding="utf-8"))
     if isinstance(lineas, dict):

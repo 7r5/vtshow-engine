@@ -17,6 +17,8 @@ class ClienteCocina(Protocol):
     def ver(self, trabajo_id: int) -> dict: ...
     def latido(self, trabajo_id: int, dueno: str, fase: str | None = None) -> dict: ...
     def resultado(self, trabajo_id: int, dueno: str, **datos) -> dict: ...
+    def canciones(self) -> list[dict]: ...
+    def letra(self, personaje: str, cancion_id: int, lineas: list[dict]) -> dict: ...
 
 
 _ERRORES = {401: NoAutenticado, 403: SinPermiso, 404: NoEncontrado, 409: InvarianteRota, 422: Rechazado}
@@ -55,6 +57,12 @@ class ClienteHttp:
     def resultado(self, trabajo_id, dueno, **datos):
         return self._post(f"/v1/cocina/{trabajo_id}/resultado", {"dueno": dueno, **datos})
 
+    def canciones(self):
+        return self._post("/v1/cocina/canciones", None)
+
+    def letra(self, personaje, cancion_id, lineas):
+        return self._post(f"/v1/cocina/canciones/{personaje}/{cancion_id}/letra", {"letra": lineas})
+
     def yo(self) -> dict:
         r = self.http.get("/v1/yo")
         r.raise_for_status()
@@ -79,3 +87,9 @@ class ClienteLocal:
 
     def resultado(self, trabajo_id, dueno, **datos):
         return self.n.cocina_resultado(trabajo_id, dueno, **datos)
+
+    def canciones(self):
+        return self.n.cocina_canciones()
+
+    def letra(self, personaje, cancion_id, lineas):
+        return self.n.cocina_letra(personaje, cancion_id, lineas)

@@ -55,6 +55,9 @@ de 3 s no cuenta). El canto se lo pasa al avatar.
 - Órdenes: `escena`, `medio`, `detener_medio`, `efecto`, `musica`, `volumen`, `detener_musica`, `chat`, `evento`.
   Una escena o un sonido que no existen se rechazan (409).
 - El avatar va incrustado en la misma página: cada escena le dice dónde ponerse y ella pinta la letra del karaoke.
+- La línea que se canta sale entera y de un solo color, y cambia cuando toca la siguiente: **no** se va rellenando
+  con el tiempo (decisión del manager, 2026-12-22). Si no cabe en su caja se encoge (hasta el 40 % de `tam`); la
+  que sigue ocupa un solo renglón y, si es larga, se corta con «…».
 - El chat y las páginas `persistente: true` siguen vivas entre escenas (como una fuente de OBS que no se apaga).
 - Igual que el avatar: van en 127.0.0.1, sin tokens; no se exponen fuera de la máquina.
 
