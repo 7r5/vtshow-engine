@@ -100,6 +100,50 @@ services:
     mem_limit: 128m
     cpus: 0.25
 
+  # La copia en la NUBE (#127, destino: Google Drive), CIFRADA de nuestro lado. Apagada: solo corre con
+  # `docker compose --profile copia-nube up -d`, después de configurarla UNA vez (ver docs/despliegue-nas.md, «La copia
+  # en la nube»): `vtshow nube-configurar` la corre el manager, en persona, y escribe rclone.conf con el permiso de Google
+  # y las claves de cifrado en VTSHOW_NUBE_CONFIG_HOST (0700, dueño uid 1000, fuera del repo; las claves se guardan
+  # además FUERA del NAS). Sube lo que deja `copia-fuera` (por eso VTSHOW_COPIA_FUERA_HOST es una carpeta de paso, ya no
+  # tiene que estar fuera del pool), comprueba lo subido con `rclone cryptcheck` y conserva 14 días. Su salud es la edad
+  # de la última copia VERIFICADA en la nube (tope de 26 h): si la subida falla o no cuadra, queda unhealthy.
+  copia-nube:
+    build:
+      context: ..
+      dockerfile: despliegue/Dockerfile.nube
+    image: vtshow-nucleo-nube:2.0.0a1
+    profiles: ["copia-nube"]
+    restart: unless-stopped
+    depends_on:
+      copia-fuera:
+        condition: service_healthy
+        required: false                  # configurarla (`run --no-deps`) no necesita encender copia-fuera; para el servicio, ambos perfiles
+    command: ["vtshow", "subir-copias", "--copia", "/copia", "--estado", "/estado", "--remoto", "nube:", "--cada-min", "60", "--conservar-dias", "14"]
+    environment:
+      TZ: America/Mexico_City
+      RCLONE_CONFIG: /config/rclone.conf
+    healthcheck:
+      test: ["CMD", "vtshow", "subir-copias", "--revisar", "--estado", "/estado", "--copia", "/copia", "--maximo-h", "26"]
+      interval: 10m
+      timeout: 30s
+      start_period: 2h
+      retries: 1
+    volumes:
+      - type: bind
+        source: ${VTSHOW_COPIA_FUERA_HOST:-/mnt/copia-fuera-sin-configurar}
+        target: /copia
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${VTSHOW_NUBE_CONFIG_HOST:-/mnt/nube-sin-configurar}
+        target: /config
+        bind:
+          create_host_path: false        # una ruta mal escrita no crea la carpeta de las claves en cualquier lado
+      - nube-estado:/estado
+    mem_limit: 256m
+    cpus: 0.5
+
   # El puente del manager (Muse) por MCP: una capa delgada sobre la API con
   # los mismos tokens. Publica su puerto solo en la interfaz que elija
   # VTSHOW_MCP_BIND (por defecto 127.0.0.1) y siempre exige token.
@@ -263,3 +307,6 @@ services:
     cpus: 0.5
 
   # Hito 2: el pod de stream va en la PC, no aquí.
+
+volumes:
+  nube-estado:

@@ -1,0 +1,3 @@
+# versión fija de rclone y su SHA-256 por arquitectura (los de «SHA256SUMS» de esa versión en github.com/rclone/rclone/releases):
+# <versión> <sha256 linux-amd64.zip> <sha256 linux-arm64.zip>. Lo leen despliegue/Dockerfile.nube y el CI.
+1.68.2 0e6fa18051e67fc600d803a2dcb10ddedb092247fc6eee61be97f64ec080a13c c6e9d4cf9c88b279f6ad80cd5675daebc068e404890fa7e191412c1bc7a4ac5f
