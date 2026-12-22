@@ -1,0 +1,20 @@
+# vtshow · la copia de los respaldos en la nube (#127): la imagen del Núcleo + rclone.
+# Construir DESPUÉS de la del Núcleo (esta parte de ella):
+#   docker compose -f despliegue/compose.yaml build nucleo
+#   docker compose -f despliegue/compose.yaml --profile copia-nube build copia-nube
+# rclone va fijado a una versión y comprobado contra su SHA-256: los dos están en despliegue/rclone.version.
+ARG BASE_NUCLEO=vtshow-nucleo:2.0.0a1
+FROM ${BASE_NUCLEO}
+
+USER root
+COPY despliegue/instalar_rclone.py despliegue/rclone.version /tmp/
+RUN python /tmp/instalar_rclone.py $(grep -v '^#' /tmp/rclone.version) \
+ && rm /tmp/instalar_rclone.py /tmp/rclone.version \
+ && rclone version \
+ && mkdir /estado /config && chown 1000:1000 /estado /config
+
+# El estado de la subida (copia-nube.json) vive en un volumen propio: la carpeta de paso se monta de solo lectura.
+USER vtshow
+ENV RCLONE_CONFIG=/config/rclone.conf
+HEALTHCHECK NONE
+CMD ["vtshow", "subir-copias", "--copia", "/copia", "--estado", "/estado"]
