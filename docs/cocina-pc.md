@@ -163,6 +163,23 @@ ruido y las dos mitades de la canción encajan por separado). Si no encaja (otra
 canción), **no se usa**. Si no hay letra utilizable, o internet falla, se cae a la transcripción de la cocina
 (Whisper) con sus avisos, como antes. Cualquiera de los dos caminos deja un aviso que llega al manager.
 
+- **Segunda señal: lo que Whisper sí oyó (#59).** Además de la envolvente, la letra se contrasta con lo que la cocina
+  transcribió (`cancion-<kid>-letra.json`: mal, pero con tiempos). Cada palabra oída (de 3+ letras, sin acentos ni
+  mayúsculas, casi igual vale) cuenta si está en una línea de la letra a ±3 s de su hora, ya con el desfase de la voz; esa
+  fracción se compara con la de los demás desfases (el mismo ruido, corrido de lugar, a ±15 s), porque las palabras comunes
+  («que», «para») coinciden con cualquier letra y la coincidencia sola no prueba nada. Veredictos: `confirma` (≥ 35 % y el
+  pico sobresale ≥ 4 desviaciones), `contradice` (otro desfase, a más de 4 s, coincide ≥ 15 puntos más y con pico),
+  `no_confirma` o `sin_datos` (Whisper oyó menos de 30 palabras). **Hoy solo puede descartar**: una letra que la voz
+  acepta pero el texto oído contradice se rechaza («lo que Whisper oyó no coincide…»); con poco oído, o sin él, vale solo
+  la voz, como antes; y nunca rescata una letra que la voz rechaza. El aviso de la entrega dice lo que opinó el texto.
+  Los umbrales son **provisionales**: se fijan con canciones reales (siguiente punto). Ver `vtshow/cocina/letra_oida.py`.
+- **Medirla con canciones reales (#59, #60).** `vtshow cocina medir-letra --config cocina-pc.yaml` dice qué canciones
+  tienen guía y transcripción en `canciones\`; con `--lista canciones.tsv` (una línea por canción: `kid`, título y artista,
+  separados por tabulador; sale de los archivos y de la fila de la canción) baja cada letra de LRCLIB (0.5 s entre
+  peticiones, a la memoria, sin guardarla), y cuenta cuántas pasan con cada criterio (`hoy`, `con_texto`, `borde`,
+  `ampliado`) y cuántas de las letras de **las demás** canciones pasarían con la voz de cada una (las ajenas: ninguna
+  debería). **Solo imprime números** por `kid` (nada de títulos, artistas ni palabras de letras); `--salida informe.json`
+  guarda lo mismo. Va oculto como todo en la PC y no toca la cocina ni el NAS.
 - Prueba real (2026-12-17, «Amor eterno», 6:49): LRCLIB tiene 34 líneas hasta 5:51; alineó con la voz de la
   guía (desfase −0.02 s, puntaje 0.73, pico 10.4) y con la voz de Demucs (0.0 s, 0.63, 15.3); líneas de 8.5 s como
   máximo; contra lo que Whisper sí oyó, coincide el 100 % de las líneas (corriendo los tiempos 7 u 11 s baja al

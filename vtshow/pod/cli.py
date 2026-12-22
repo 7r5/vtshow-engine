@@ -5,6 +5,7 @@
     vtshow pod cortar                 corta la salida del pod en marcha, ahí mismo: sin Núcleo, sin Conductor, sin red
     vtshow pod medir --horas 2        mide el pod en marcha: CPU, memoria, fotogramas, sondas, capturas, desfase
     vtshow pod informe <carpeta>      evalúa lo medido contra los umbrales y escribe el informe
+    vtshow pod estado <carpeta>       el estado vivo de una medición: fase, minuto, fin estimado, vivo o congelado
     vtshow pod anfitrion              (en la PC, fuera de Docker) registra la CPU para probar que la cocina corría
 """
 from __future__ import annotations
@@ -127,6 +128,46 @@ def cmd_informe(args) -> int:
     return _mostrar(r, v, args.carpeta)
 
 
+def cmd_estado(args) -> int:
+    """El estado vivo de una medición (#160): una sola lectura del `estado.json` que el propio
+    runner mantiene. Responde fase, minuto, fin estimado y si el runner sigue vivo o se quedó
+    congelado, sin entrar a la máquina ni leer los datos crudos."""
+    from datetime import datetime
+    from pathlib import Path
+    from ..reloj import RelojReal
+    from . import estado as modulo_estado
+    datos = modulo_estado.leer(Path(args.carpeta))
+    if datos is None:
+        print(f"sin estado: {args.carpeta} no trae estado.json (medición vieja o carpeta equivocada)")
+        return 2
+    r = modulo_estado.resumen(datos, RelojReal().ahora())
+    print(f"fase: {r['fase']} · minuto {r['minuto']} de {(r['duracion_s'] or 0) // 60}")
+    if r["fin_estimado_epoch_ms"]:
+        print(f"fin estimado: {datetime.fromtimestamp(r['fin_estimado_epoch_ms'] / 1000).strftime('%H:%M:%S')}")
+    if r["antiguedad_s"] is not None:
+        print(f"última actualización del runner: hace {r['antiguedad_s']} s")
+    u = r["ultimo_dato"] or {}
+    partes = []
+    if "muestras" in u:
+        partes.append(f"{u['muestras']} muestras")
+    if u.get("pagina_edad_ms") is not None:
+        partes.append(f"página con edad {u['pagina_edad_ms']} ms")
+    if u.get("pod_estado"):
+        partes.append(f"pod {u['pod_estado']}")
+    if partes:
+        print("último dato: " + " · ".join(partes))
+    if r["veredicto"]:
+        print(f"veredicto: {r['veredicto'].replace('_', ' ').upper()}")
+    if r["error"]:
+        print(f"error: {r['error']}")
+    if r["congelado"]:
+        print("CONGELADO: el runner no actualiza su estado; la medición no está avanzando")
+        return 1
+    if r["fase"] in modulo_estado.EN_CURSO:
+        print("vivo: el runner sigue actualizando su estado")
+    return 0
+
+
 def cmd_anfitrion(args) -> int:
     import signal
     from pathlib import Path
@@ -183,6 +224,10 @@ def registrar(sub) -> None:
     s.add_argument("carpeta")
     _umbral_args(s)
     s.set_defaults(f=cmd_informe)
+
+    s = pod.add_parser("estado", help="el estado vivo de una medición: fase, minuto, fin estimado y si el runner vive o se congeló")
+    s.add_argument("carpeta")
+    s.set_defaults(f=cmd_estado)
 
     s = pod.add_parser("anfitrion", help="(en la PC, fuera de Docker) registra la CPU para probar que la cocina corría")
     s.add_argument("--salida", default="anfitrion.csv")
