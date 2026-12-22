@@ -804,9 +804,8 @@ de 48 de 104 líneas sonadas. Los topes se quedan como candado de gasto (en el s
    la presentación): eso es lo que quita el arranque en frío. (Antes se mandaba al empezar el paso
    `cantar` mismo, y así no adelantaba nada: la descarga era la misma espera, solo que contada como
    parte del paso.) La espera del arranque queda en la de escena (3 s) salvo que se pida
-   otra con `espera_canto_ms`; el servicio del pod la pone en 5 s (`--espera-canto-ms`), el valor con el
-   que la prueba del avatar ya lo medía, porque su mezcla llega por la red y no de un disco local. El
-   ajuste fino con la red real (pod ↔ NAS) se mide en #31.
+   otra con `espera_canto_ms`; el servicio del pod la pone en 3 s (`--espera-canto-ms`), medido con la
+   red real (pod ↔ NAS) en #133.
 6. **La API solo por la red privada.** `VTSHOW_API_URL` se valida al configurar el pod: esquema http/https,
    host local, IP privada o nombre de servicio sin puntos, y **sin credenciales en la URL**. El túnel de
    Cloudflare sigue publicando solo el MCP; el pod no publica ningún puerto nuevo.
@@ -1048,7 +1047,7 @@ Del 17 al 21 de diciembre `ci` de `main` falló 8 veces sin que nada del código
 | Qué NO se mide | El instante en que la página «confirma precargar»: la página no lo expone y el Conductor la sondea cada 250 ms | Se anota lo que el Conductor sí ve; `desde_precarga_ms` acota la bajada de la mezcla sin tocar la página |
 | El anotado no tumba el show | Si no se puede escribir, se avisa una vez y la canción sigue | Es una medición, no parte del show |
 | Veredicto | `vtshow conductor-esperas ARCHIVO`: mínimo, mediana, p95 (rango más cercano) y máximo; el p95 por encima del **60 %** de la espera, o cualquier `agotada`, dice «corta»; por debajo del **20 %**, «holgada» | El 60 % es el del issue; el 20 % es mi criterio para «sobra mucho» y se puede mover con una prueba |
-| Valor actual | **Sigue en 5 s, sin medir con la red real**: la medición (10 canciones con el pod de la PC y el Núcleo del NAS) es de Muse, con los pasos de `docs/pod-pc.md` | Cerrar el issue sin esos números sería repetir lo que dejó abierto #85 |
+| Valor actual | **3 s** (antes 5 s). Medido el 2026-12-22 con el pod de la PC y el Núcleo del NAS, 10 canciones distintas: arranque mín. 510, mediana 510, p95 y máx. 521 ms; con las repeticiones del día (14 arranques) mediana 512, p95 y máx. 763 ms; ninguna agotada. Presentación→canto: 7,1 a 14,5 s | Con 3 s el p95 es el 25 % de la espera: unas 4 veces de margen (con 5 s era el 15 %, «holgada» según el propio resumen). Todas las medidas llevaban presentación antes de cantar; si un arranque pasa de 3 s, el Conductor lo corta y reintenta, con la mezcla ya bajada |
 
 ## La copia de los respaldos fuera del pool (issue #127) (2026-12-21)
 

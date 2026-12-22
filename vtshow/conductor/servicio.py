@@ -126,7 +126,7 @@ class ReproductorPod:
 
 def armar(api: str, slug: str, token: str, carpeta_audio: Path | str, *, reloj: Reloj | None = None,
           url_avatar: str = "http://127.0.0.1:8772", url_escenas: str = "http://127.0.0.1:8773",
-          transporte: httpx.BaseTransport | None = None, espera_canto_ms: int = 5000,
+          transporte: httpx.BaseTransport | None = None, espera_canto_ms: int = 3000,
           registro_esperas: Path | str | None = None) -> Conductor:
     """El Conductor del pod, pieza por pieza. `transporte` es solo para las pruebas (un Núcleo de mentira)."""
     reloj = reloj or RelojReal()
@@ -155,7 +155,7 @@ def armar(api: str, slug: str, token: str, carpeta_audio: Path | str, *, reloj: 
 
 def servir(*, api: str, slug: str, carpeta_audio: Path | str, token_archivo: str | None = None,
            entorno: Mapping[str, str] | None = None, url_avatar: str = "http://127.0.0.1:8772",
-           url_escenas: str = "http://127.0.0.1:8773", espera_canto_ms: int = 5000,
+           url_escenas: str = "http://127.0.0.1:8773", espera_canto_ms: int = 3000,
            registro_esperas: Path | str | None = None) -> int:
     entorno = os.environ if entorno is None else entorno
     try:
