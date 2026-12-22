@@ -146,6 +146,8 @@ eso). v2 hace lo mismo en `vtshow/nucleo/pedidos.py`.
 | `borrar_cancion` | Descarta todas las entradas de ese título (y artista, si se da): no se cocina lo pendiente, no suena lo que esperaba, se corta la que suena y el chat no la revive; una orden nueva del manager sí | Una borrada volvió a sonar sola por su duplicado |
 | Cantar o generar (#177) | `pedir_cancion` responde qué hizo: `camino` es `cantar`, `generar` o `ya_se_genera`, con la frase en `detalle` (sin stream abierto no promete que ya suena) | El manager no tiene que saber de antemano cuál de las dos toca |
 | `tocar_cancion` (#177) | Solo canta una que está «lista»; si no lo está, la rechaza diciendo por qué y no manda nada a la cocina | Para volver a poner una canción hubo que insertar el pedido a mano en la base |
+| «de» en el título (#174) | El chat busca en el catálogo la frase entera y cada corte en «de»/«by»; solo una canción nueva se parte por el primero | «cántame antes de ti» buscaba «antes», de «ti», y volvía a generar la que ya estaba |
+| Vetar (#174) | `borrar_cancion` de una que no está la anota como descartada; para borrar y vetar no cuenta lo que va entre paréntesis en el título | Unas filas borradas a mano dejaron sin veto a la que el manager prohibió, y «waka waka» debe vetar «Waka Waka (Esto es África)» |
 | Sin aprobación | Como se decidió para v2: el pedido va directo a la cocina | El Director pedía clic del manager; v2 es automático |
 
 ## Canto (2026-12-16)
@@ -272,6 +274,12 @@ estaba por arrancar en la misma máquina y esta foto no la necesitaba.
   carpeta no existe todavía en la PC ni hay `.env` del pod con escenas: nace con la primera entrega real
   de la cocina del sistema nuevo o al armar el pod del primer stream. En el NAS, el `datos/personajes/`
   del Núcleo v2 solo trae la base: tampoco hay `canciones/` aún.
+
+## La memoria de la página al cantar (issue #183) (2026-12-22)
+
+La medición de 30 min en CANTO no aprobó por memoria (+143.9 MB/h de Chromium). La causa: la página guardaba, sin soltarla nunca, la mezcla decodificada de **cada** canción cargada; son unos 69 MB por cada 3 minutos de estéreo.
+Ahora al cargar una canción suelta las anteriores, menos la que está sonando. Medido en el sandbox con 8 canciones de 3 min (con el personaje de ejemplo, renderer de Chromium): antes 226 → 781 MB, sin parar; después 223 → 307 MB con la primera y +7 MB por cada una de las siguientes.
+Lo que no se sabe: si esos +7 MB por canción se estabilizan, y si la re-medición en la PC cumple ≤ 5 %/h con el arte real.
 
 ## Cocina: una a la vez, y una atorada no se reintenta sola (2026-12-16)
 

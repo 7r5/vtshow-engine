@@ -7,7 +7,7 @@ cosa: medir en la PC del manager si el video puede vivir en Docker (criterio del
 en la peor ventana de 5 min, 0.007 % de fotogramas perdidos, desfase final −48 ms, memoria estable, cocina activa en el
 100 % de las ventanas de 10 min). Esa página es mínima. **Con la página real del avatar (17 dic, 3 h) también aprobó el criterio, con una salvedad**: la
 página dejó de reportar su estado hacia los 57 min y la corrida no lo vigila (CPU 17.5 %, desfase final −25 ms, memoria +10 MB/h; ver `docs/decisiones.md`
-y el issue #65). **Repetida con la página corregida (21-22 dic, 3 h, issue #19): aprobó y la página reportó fresca en todas las muestras** (CPU 18.2 %, desfase final −26 ms, memoria +1.1 MB/h; ver `docs/decisiones.md`). Lo demás que aquí se probó fue en un sandbox de 4 hilos (ver «Qué se probó y qué no»).
+y el issue #65). **Repetida con la página corregida (21-22 dic, 3 h, issue #19): aprobó y la página reportó fresca en todas las muestras** (CPU 18.2 %, desfase final −26 ms, memoria +1.1 MB/h; ver `docs/decisiones.md`). **Con las escenas pesadas del personaje real (issue #30, 22 dic): cambios de escena de ~2.1–2.3 s, 30 min en la escena de video con todas las medidas en verde y 30 min en la de canto con todo en verde salvo la memoria (+143.9 MB/h, sobre todo de Chromium), cuyo arreglo vive en el issue #183** (ver «Las escenas y el avatar de un personaje dentro del pod»). Lo demás que aquí se probó fue en un sandbox de 4 hilos (ver «Qué se probó y qué no»).
 
 ```text
  ┌──────────────────────────── contenedor `pod` ─────────────────────────────┐        ┌── `mediamtx` ──┐
@@ -173,12 +173,14 @@ Los dos `-f` van en **cada** comando (`up`, `ps`, `exec`, `down`). Con el compos
   una mezcla alterada en el disco no suena porque su SHA ya no es el del plan.
   Corre en `pruebas/test_pod_escenas_e2e.py` y, con la imagen construida y Docker, en `.github/workflows/pod.yml`.
 
-**Qué NO se ha probado (todo esto es de la PC del manager, con el arte de verdad):** la CPU, la memoria y los fotogramas con la
-página real (la medición de 2 h fue con la página de prueba; esta lleva video, avatar y música y no se sabe cuánto más cuesta: hay que repetirla con esta); leer el arte desde una
-carpeta de Windows montada en Docker Desktop (el show manda `Cache-Control: no-cache` (no `no-store`: ver #116), así que Chromium revalida cada imagen y cada
-música al cambiar de escena); que el Chromium de la imagen reproduzca los medios del arte real (el CI comprueba webm, mp3 y mp4 con H.264 y
-AAC); y la letra del karaoke con la tipografía de verdad del personaje (`fuente_letra` de `escenario.yaml`, #29: el mecanismo
-está probado en Chromium con una fuente generada por la prueba; falta verla dentro del pod con el arte real). Tampoco está nada que mande órdenes al show
+**Qué se probó con el arte real (issue #30, 2026-12-22, PC del manager, carpetas `/medicion/2026-12-22-reaccion` y `/medicion/2026-12-22-canto30`):**
+
+- **Cambios de escena** con `escenas ir` (el comando espera a que la página confirme): EN VIVO → REACCION **2,283 ms**, EN VIVO → CANTO **2,143 ms** y CANTO → EN VIVO **2,193 ms**. Casi todo ese tiempo es lanzar el comando (`docker compose exec` y arrancar `vtshow`), no el cambio: en una corrida anterior del mismo día, EN VIVO → EN VIVO, que no cambia nada, tardó 2,026 ms contra 2,039–2,092 ms de los cambios reales. No hace falta precarga ni copiar el arte a un volumen por el cambio en sí. La escena de reacción de este personaje se llama «REACCION», sin acento, en su `escenas.yaml` (con acento la página responde 409 `escena_desconocida`).
+- **30 min en la escena de video (REACCION):** CPU sostenida **9.27 %** de la máquina (peor ventana de 5 min: 9.3 %; umbral 25 %), fotogramas perdidos **0.002 %** (1 de 49,997), desfase **−20.5 ms**, memoria **estable** (−2.7 MB/h; 1713 → 1713 MB), sin reinicios, perfil 1280×720 · 30.3 fps. El informe sale «no concluyente» solo en lo formal (30 min < 2 h del criterio largo y sin el registro de cocina de la PC), como el propio issue #30 anticipa; las medidas de la escena son las de arriba.
+- **30 min en la escena de canto (CANTO), con canciones reales cantando:** informe **NO APROBADO** por una sola medida: la memoria creció **+143.9 MB/h (+7.3 %/h; umbral ≤ 5 %/h)**, 1972 → 2015 MB (máx 2131 MB), y el que crece es **Chromium (+165 MB/h)**. El crecimiento se concentró en la primera mitad (+48.9 %/h) y en la segunda fue −8.1 %/h, patrón de caché/calentamiento más que de fuga franca, pero con el umbral actual no aprueba. Todo lo demás en verde: CPU sostenida 16.74 %, fotogramas perdidos 0.002 %, desfase −25 ms, sin reinicios. El manager decidió no aceptar el riesgo: el arreglo (distinguir calentamiento de fuga y corregir) vive en el **issue #183**, no en el #30.
+
+**Qué NO se ha probado (todo esto es de la PC del manager, con el arte de verdad):** una medición larga (≥ 2 h) de las escenas pesadas — las del #30 fueron de 30 min por escena —; que todos los medios del arte real se reproduzcan sin error (`pod medir` no lo comprueba); y la letra del karaoke con la tipografía de verdad del personaje (`fuente_letra` de `escenario.yaml`, #29: el mecanismo
+está probado en Chromium con una fuente generada por la prueba; las capturas de las mediciones del #30 quedan en sus carpetas, pendientes del juicio del manager). Tampoco está nada que mande órdenes al show
 desde fuera: las canciones ya entran al pod por su carpeta, pero quien las manda a cantar es el Conductor (ver la sección siguiente).
 
 ## Salida a Twitch y YouTube (issues #96 y #100)
