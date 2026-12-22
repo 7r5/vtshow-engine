@@ -142,6 +142,12 @@ jobs:
           docker cp "$($COMPOSE ps -q pod):/tmp/en-vivo.jpg" despliegue/pod/medicion/escenas-en-vivo.jpg
           python despliegue/pod/ci_escenas.py estado despliegue/pod/medicion/escenas-estado.json
           python despliegue/pod/ci_escenas.py captura despliegue/pod/medicion/escenas-en-vivo.jpg
+      - name: El renderer de Chromium no deja descriptores abiertos mientras el show corre (#116)
+        run: |
+          # Con `Cache-Control: no-store` cada petición de la página dejaba una memoria compartida de 2 MiB abierta (~8 por
+          # segundo con los dos reportes de 250 ms). Aquí se cuenta, con el Chromium de la imagen y el pod ya transmitiendo,
+          # el MISMO renderer a los 0 y a los 45 s: con la fuga son ~360 de más; el tope es 40.
+          $COMPOSE exec -T pod python - --segundos 45 --limite 40 < despliegue/pod/ci_descriptores.py
       - name: Medición corta con la página del show (3 min, no es la del hito) que mide todo con el perfil pedido
         run: |
           set +e
