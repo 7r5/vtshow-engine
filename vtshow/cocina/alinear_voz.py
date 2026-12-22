@@ -6,6 +6,8 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import tempfile
+import wave
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -34,19 +36,33 @@ class Alineador:
     idioma: str = "es"
     espera_s: float = 600.0
 
-    def __call__(self, audio: Path, lineas: list[str]) -> list[list[Palabra]]:
-        if not Path(audio).is_file():
-            raise AlineacionFallida("no está la voz original separada")
-        pedido = json.dumps({"audio": str(audio), "lineas": lineas, "modelo": self.modelo, "idioma": self.idioma})
+    def _pedir(self, pedido: dict, espera: str) -> dict:
         try:
-            r = subprocess.run([self.python, str(TRABAJADOR)], input=pedido.encode("utf-8"), capture_output=True,
+            r = subprocess.run([self.python, str(TRABAJADOR)], input=json.dumps(pedido).encode("utf-8"), capture_output=True,
                                timeout=self.espera_s, env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"},
                                **sin_ventana(PRIORIDAD_BAJA))
         except (OSError, subprocess.SubprocessError) as e:
             raise AlineacionFallida(f"no pude correr el alineador ({type(e).__name__})") from None
         res = ultimo_json(r.stdout.decode("utf-8", "replace"))
-        if "lineas" not in res:
+        if espera not in res:
             raise AlineacionFallida(f"el alineador falló ({str(res.get('error') or f'salida {r.returncode}')[:60]})")
+        return res
+
+    def probar(self) -> None:
+        """Que ese Python importe las bibliotecas y LEA un audio (un segundo de silencio), sin bajar el modelo."""
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            ruta = Path(tmp) / "silencio.wav"
+            with wave.open(str(ruta), "wb") as w:
+                w.setnchannels(2)
+                w.setsampwidth(2)
+                w.setframerate(44100)
+                w.writeframes(bytes(4 * 44100))
+            self._pedir({"probar": str(ruta)}, "muestras")
+
+    def __call__(self, audio: Path, lineas: list[str]) -> list[list[Palabra]]:
+        if not Path(audio).is_file():
+            raise AlineacionFallida("no está la voz original separada")
+        res = self._pedir({"audio": str(audio), "lineas": lineas, "modelo": self.modelo, "idioma": self.idioma}, "lineas")
         try:
             puestas = [[Palabra(float(i), float(f), int(n)) for i, f, n in palabras] for palabras in res["lineas"]]
         except (TypeError, ValueError):

@@ -87,9 +87,37 @@ def _corta(x: dict) -> bool:
     return x["fin"] - x["inicio"] < MIN_EN_PANTALLA_S - 0.001
 
 
+def _juntar(salida: list, k: int, max_car: int) -> int | None:
+    """Junta la `k` con la siguiente (o con la anterior) si van pegadas y caben. Dónde quedó, o None."""
+    for j in (k, k - 1):
+        if not 0 <= j < len(salida) - 1:
+            continue
+        a, b = salida[j], salida[j + 1]
+        texto = f"{a['texto']} {b['texto']}"
+        if len(texto) <= max_car and b["inicio"] - a["fin"] < PAUSA_S:
+            salida[j:j + 2] = [{"inicio": a["inicio"], "fin": max(a["fin"], b["fin"]), "texto": texto}]
+            return j
+    return None
+
+
+def _pedir_prestado(salida: list, k: int) -> None:
+    """Lo que le falta a la `k` para su segundo sale de una vecina que tenga de sobra: mejor de la anterior, que ya se
+    leyó, que atrasar la que viene."""
+    x = salida[k]
+    desde = round(x["fin"] - MIN_EN_PANTALLA_S, 3)
+    if k and desde - salida[k - 1]["inicio"] >= MIN_EN_PANTALLA_S - 0.001:
+        salida[k - 1]["fin"] = min(salida[k - 1]["fin"], desde)
+        x["inicio"] = min(x["inicio"], desde)
+        return
+    hasta = round(x["inicio"] + MIN_EN_PANTALLA_S, 3)
+    if k + 1 < len(salida) and salida[k + 1]["fin"] - hasta >= MIN_EN_PANTALLA_S - 0.001:
+        salida[k + 1]["inicio"] = max(salida[k + 1]["inicio"], hasta)
+        x["fin"] = max(x["fin"], hasta)
+
+
 def legibles(lineas: list[dict], max_car: int = MAX_PEDAZO) -> list[dict]:
-    """Las que durarían un destello: se quedan hasta que entra la siguiente, se adelantan en el silencio de antes o, si
-    van pegadas a sus vecinas y juntas caben, se juntan con una."""
+    """Las que durarían un destello: se quedan hasta que entra la siguiente o se adelantan en el silencio de antes; si van
+    pegadas, se juntan con una vecina (si juntas caben) o le piden el tiempo que les falta."""
     salida = [dict(x) for x in lineas]
     k = 0
     while k < len(salida):
@@ -100,15 +128,11 @@ def legibles(lineas: list[dict], max_car: int = MAX_PEDAZO) -> list[dict]:
             x["fin"] = round(max(x["fin"], min(despues, x["inicio"] + MIN_EN_PANTALLA_S)), 3)
             x["inicio"] = round(min(x["inicio"], max(antes, x["fin"] - MIN_EN_PANTALLA_S)), 3)
             if _corta(x):
-                for j in (k, k - 1):                                    # con la siguiente; si no, con la anterior
-                    if not 0 <= j < len(salida) - 1:
-                        continue
-                    a, b = salida[j], salida[j + 1]
-                    texto = f"{a['texto']} {b['texto']}"
-                    if len(texto) <= max_car and b["inicio"] - a["fin"] < PAUSA_S:
-                        salida[j:j + 2] = [{"inicio": a["inicio"], "fin": max(a["fin"], b["fin"]), "texto": texto}]
-                        k = j - 1                                       # la junta se vuelve a mirar
-                        break
+                junta = _juntar(salida, k, max_car)
+                if junta is not None:
+                    k = junta                                           # la junta se vuelve a mirar
+                    continue
+                _pedir_prestado(salida, k)
         k += 1
     return salida
 

@@ -12,8 +12,9 @@ from vtshow.cocina.alinear_trabajador import palabras_por_linea
 from vtshow.cocina.alinear_voz import AlineacionFallida, Alineador, Palabra
 from vtshow.cocina.letra_internet import FORZADA, VOZ, LetraRechazada, alinear
 from vtshow.cocina.letra_oida import Oida
+from vtshow.cocina.revision import revisar
 
-from cocina_comun import adaptador, pedir
+from cocina_comun import adaptador, config, pedir
 from test_cocina_adaptador import alarmas, cancion, cliente, raiz  # noqa: F401  (fixtures)
 from test_cocina_letra_internet import LetrasFalsas, lineas_de
 from test_cocina_letra_oida import cancion_con_voz, lo_oido_en_archivo, lo_que_oyo_whisper
@@ -130,6 +131,7 @@ def bibliotecas_de_mentiras(carpeta) -> None:
     (carpeta / "faster_whisper" / "__init__.py").write_text("", encoding="utf-8")
     (carpeta / "faster_whisper" / "audio.py").write_text(
         "import os\n\ndef decode_audio(ruta, sampling_rate):\n    assert sampling_rate == 16000\n"
+        "    if os.environ.get('PYAV_DE_OTRA_VERSION'):\n        raise TypeError('open() got an unexpected keyword')\n"
         "    return f'muestras de {os.path.basename(ruta)}'\n", encoding="utf-8")
 
 
@@ -247,9 +249,15 @@ def lineas(*datos):
     ([(1.0, 4.0, "uno"), (4.0, 4.3, "dos"), (4.3, 7.0, "tres")], [(1.0, 4.0, "uno"), (4.0, 7.0, "dos tres")]),
     # con la siguiente no cabe: con la anterior
     ([(1.0, 4.0, "uno"), (4.0, 4.3, "dos"), (4.3, 7.0, "t" * 44)], [(1.0, 4.3, "uno dos"), (4.3, 7.0, "t" * 44)]),
-    # no cabe con ninguna: se queda como está
+    # no cabe con ninguna: le pide lo que le falta a la anterior, que ya se leyó
     ([(1.0, 4.0, "u" * 44), (4.0, 4.3, "dos"), (4.3, 7.0, "t" * 44)],
-     [(1.0, 4.0, "u" * 44), (4.0, 4.3, "dos"), (4.3, 7.0, "t" * 44)]),
+     [(1.0, 3.3, "u" * 44), (3.3, 4.3, "dos"), (4.3, 7.0, "t" * 44)]),
+    # la anterior no tiene de sobra: entra un poco más tarde la que viene
+    ([(1.0, 2.0, "u" * 44), (2.0, 2.3, "dos"), (2.3, 7.0, "t" * 44)],
+     [(1.0, 2.0, "u" * 44), (2.0, 3.0, "dos"), (3.0, 7.0, "t" * 44)]),
+    # nadie tiene de sobra: se queda como está
+    ([(1.0, 2.0, "u" * 44), (2.0, 2.3, "dos"), (2.3, 3.3, "t" * 44)],
+     [(1.0, 2.0, "u" * 44), (2.0, 2.3, "dos"), (2.3, 3.3, "t" * 44)]),
     # la última se queda su segundo
     ([(9.0, 9.3, "fin")], [(9.0, 10.0, "fin")]),
 ])
@@ -261,6 +269,25 @@ def test_los_pedazos_de_una_larga_duran_al_menos_un_segundo_aunque_las_marcas_ve
     texto = " ".join(["palabra"] * 15)
     r = partir.partir(texto, 0.0, 9.0, [[p, 0.0, 0.1] for p in range(0, len(texto), 8)])
     assert len(r) == 3 and all(x["fin"] - x["inicio"] >= 1.0 for x in r), r
+
+
+def test_la_comprobacion_lee_un_audio_de_verdad_no_solo_importa(stable, monkeypatch):
+    Alineador(sys.executable).probar()                              # sin modelo: el de mentiras «roto» no estorba
+    Alineador(sys.executable, modelo="roto").probar()
+    monkeypatch.setenv("PYAV_DE_OTRA_VERSION", "1")
+    with pytest.raises(AlineacionFallida, match=r"el alineador falló \(TypeError\)"):
+        Alineador(sys.executable).probar()
+
+
+def test_cocina_revisar_dice_si_el_alineador_lee_audio(stable, raiz, monkeypatch):
+    cfg = config(raiz, alineador_python=sys.executable)
+
+    def linea():
+        return next((ok, t) for ok, t in revisar(cfg, None, None) if "alineador" in t)
+    assert linea() == (True, f"alineador de la letra listo (importa y lee audio): {sys.executable}")
+    monkeypatch.setenv("PYAV_DE_OTRA_VERSION", "1")
+    ok, texto = linea()
+    assert not ok and "no sirve" in texto and "TypeError" in texto and "docs/cocina-pc.md" in texto
 
 
 def test_en_pedazos_respeta_la_forma_de_la_cocina_y_deja_pasar_lo_raro():

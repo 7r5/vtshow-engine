@@ -200,13 +200,14 @@ El aviso de la entrega dice qué pasó: «N líneas, alineadas con la voz origin
 
   ```
   py -3.13 -m venv <carpeta de la cocina>\alineador
-  <carpeta de la cocina>\alineador\Scripts\python -m pip install stable-ts-whisperless==2.19.1 faster-whisper
+  <carpeta de la cocina>\alineador\Scripts\python -m pip install stable-ts-whisperless==2.19.1 faster-whisper==1.2.1 "av<19"
   ```
 
   y en `cocina-pc.yaml`: `alineador_python: <carpeta de la cocina>\alineador\Scripts\python.exe`. No necesita `ffmpeg`
-  en el PATH: el audio lo lee PyAV, que viene con faster-whisper. La voz original se toma
+  en el PATH: el audio lo lee PyAV, que viene con faster-whisper
+  (con `av<19`: esa versión de faster-whisper no sirve con PyAV 19). La voz original se toma
   de `voz_original` (por defecto, donde la deja Demucs dentro de la carpeta de trabajo). El modelo se baja solo la primera
-  vez si no está ya en la PC. `vtshow cocina revisar` dice si ese Python puede importar las bibliotecas. **Sin**
+  vez si no está ya en la PC. `vtshow cocina revisar` comprueba que ese Python importe las bibliotecas y lea un audio. **Sin**
   `alineador_python`, o si la alineación falla, la letra comprobada se muestra con tiempos aproximados (los del LRC
   corridos con la voz, o los de lo que Whisper oyó) y el aviso lo dice.
 - **Medirla con canciones reales.** `vtshow cocina medir-letra --config cocina-pc.yaml` dice qué canciones tienen guía y

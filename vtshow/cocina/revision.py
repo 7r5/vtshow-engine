@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import fuente, genero, letra_internet
+from . import alinear_voz, fuente, genero, letra_internet
 from . import token as token_de_la_cocina
 from .cliente import ClienteHttp, ErrorRed
 from .pc import Candado, ConfigPC, sondear
@@ -178,13 +178,10 @@ def revisar(cfg: ConfigPC, cliente: ClienteHttp | None, metadatos: fuente.Metada
         r.extend(desafios.comprobar(cfg.python, cfg.yt_dlp))
     if cfg.letra_por_internet and cfg.alineador_python:
         try:
-            sal = subprocess.run([cfg.alineador_python, "-c", "import stable_whisper, faster_whisper"],
-                                 capture_output=True, text=True, timeout=120, **sin_ventana())
-            ok(sal.returncode == 0, f"alineador de la letra listo: {cfg.alineador_python}",
-               f"el python del alineador no puede importar stable_whisper y faster_whisper ({cfg.alineador_python}): "
-               f"{(sal.stderr or '').strip().splitlines()[-1][:120] if (sal.stderr or '').strip() else sal.returncode}")
-        except (OSError, subprocess.SubprocessError) as e:
-            ok(False, "", f"no puedo correr el python del alineador ({cfg.alineador_python}): {e}")
+            alinear_voz.Alineador(cfg.alineador_python, espera_s=120).probar()
+            ok(True, f"alineador de la letra listo (importa y lee audio): {cfg.alineador_python}", "")
+        except alinear_voz.AlineacionFallida as e:
+            ok(False, "", f"el alineador de la letra no sirve ({cfg.alineador_python}): {e}; ver docs/cocina-pc.md")
     elif cfg.letra_por_internet:
         r.append((True, "ojo: sin `alineador_python` la letra de internet va con tiempos aproximados (docs/cocina-pc.md)"))
     c = Candado(cfg.estado / "cocina.lock", cfg.mutex)
