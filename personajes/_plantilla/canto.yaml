@@ -5,7 +5,7 @@ rotacion:
   sin_sombrero: [feliz]
 alias_genero: {}
 balanceo:
-  por_defecto: {amplitud_px: 12, rebote_px: 4, golpes_por_tiempo: 1}
+  por_defecto: {amplitud_px: 12, rebote_px: 4, golpes_por_tiempo: 0.5}
 boca_adelanto_ms: 0
 guia_adelanto_ms: 0
 fin_sostenido_ms: 2000

@@ -40,17 +40,20 @@ alias_genero:
   nu metal: metal
 
 # Balanceo al ritmo (BPM de la canción, fase desde el primer tiempo fuerte).
-# Valores de partida: se calibran en el hito 3 contra el modelo actual.
+# Frecuencia CONFIRMADA por el manager (#56, 2026-12-21): los valores portados del canto en vivo hacían el
+# vaivén al doble de frecuencia; al ver el pulso de tres canciones decidió que el balanceo va a la mitad.
+# La referencia es 0.5 vaivenes por tiempo (un vaivén completo cada dos golpes, como ya traían «cantando
+# dulce» y «cantando sentida», que no cambian): todo lo que iba a 1 baja a 0.5 y lo que iba a 2 baja a 1.
 balanceo:
-  por_defecto: {amplitud_px: 12, rebote_px: 4, golpes_por_tiempo: 1}
+  por_defecto: {amplitud_px: 12, rebote_px: 4, golpes_por_tiempo: 0.5}
   cantando dulce: {amplitud_px: 8, rebote_px: 2, golpes_por_tiempo: 0.5}
   cantando sentida: {amplitud_px: 10, rebote_px: 3, golpes_por_tiempo: 0.5}
-  cantando con energia: {amplitud_px: 16, rebote_px: 6, golpes_por_tiempo: 1}
-  charro grito: {amplitud_px: 16, rebote_px: 6, golpes_por_tiempo: 1}
-  cumbia wepa: {amplitud_px: 18, rebote_px: 6, golpes_por_tiempo: 1}
-  cumbia sabrosa: {amplitud_px: 16, rebote_px: 5, golpes_por_tiempo: 1}
-  metalera grito: {amplitud_px: 18, rebote_px: 8, golpes_por_tiempo: 2}
-  rockera cuernos: {amplitud_px: 16, rebote_px: 7, golpes_por_tiempo: 2}
+  cantando con energia: {amplitud_px: 16, rebote_px: 6, golpes_por_tiempo: 0.5}
+  charro grito: {amplitud_px: 16, rebote_px: 6, golpes_por_tiempo: 0.5}
+  cumbia wepa: {amplitud_px: 18, rebote_px: 6, golpes_por_tiempo: 0.5}
+  cumbia sabrosa: {amplitud_px: 16, rebote_px: 5, golpes_por_tiempo: 0.5}
+  metalera grito: {amplitud_px: 18, rebote_px: 8, golpes_por_tiempo: 1}
+  rockera cuernos: {amplitud_px: 16, rebote_px: 7, golpes_por_tiempo: 1}
 
 # La boca sigue la ENVOLVENTE de la voz convertida y nivelada (la «guía seca»), medida una vez al cocinar y leída
 # con el cursor de la propia mezcla: un solo reloj, así que no hay latencia aparte que compensar. Antes la guía se

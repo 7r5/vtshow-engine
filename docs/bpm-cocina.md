@@ -84,10 +84,15 @@ confirmación en los casos dudosos.
 
 ## Lo que falta (oído del manager)
 
-- Tapear el pulso de «Amor eterno»: ¿86–88 o 172?
-- Tapear el pulso de «Corazón partío»: ¿76–80 o 152–160?
+- ~~Tapear el pulso de «Amor eterno»: ¿86–88 o 172?~~ **Decidido (2026-12-21): el lento, ~87–88.** El 172 queda descartado.
+- ~~Tapear el pulso de «Corazón partío»: ¿76–80 o 152–160?~~ **Decidido (2026-12-21): el lento, ~76–80.** El doble queda descartado.
 - De propina, confirmar «Waka Waka» a oído: lo publicado dice 127 y la
-  cocina dijo 63.
+  cocina dijo 63. *(Sin veredicto registrado.)*
+
+Además, con los clips de comparación el manager decidió que el balanceo va
+dividido entre 2 (un vaivén completo cada dos golpes, `golpes_por_tiempo`
+0.5 de referencia): aplicado en `canto.yaml` (ver el pendiente 8 de
+`docs/decisiones.md`).
 
 Con esos dos veredictos, la tabla queda cerrada; recién entonces se cierra
 el #56 (por eso este PR va con «Refs #56» y no «Closes #56») y el #57 puede
