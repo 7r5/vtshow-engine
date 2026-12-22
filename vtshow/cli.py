@@ -29,6 +29,7 @@
     vtshow ingesta youtube --api http://nucleo:8770 --personaje <slug>
     vtshow cerebro llave [--proveedor meta]
     vtshow cerebro probar --personaje <slug> [--completo] [--perfil <nombre> | --todos]
+    vtshow cerebro probar --personaje <slug> --pregunta "<texto>" [--pregunta "<texto>" …]
     vtshow voz estado | decir "<texto>" | probar
     vtshow boca calibrar --guia <voz-guia.wav> --mezcla <cancion.mp3>
     vtshow pod servir | salud | medir | informe | anfitrion
@@ -743,7 +744,7 @@ def cmd_cerebro(args) -> int:
             return servicio.probar_todos(datos=_datos(args), personajes_dir=_personajes(args), slug=args.personaje,
                                          completo=args.completo)
         return servicio.probar(datos=_datos(args), personajes_dir=_personajes(args), slug=args.personaje,
-                               completo=args.completo, perfil=args.perfil)
+                               completo=args.completo, perfil=args.perfil, preguntas=args.pregunta or ())
     return servicio.servir(datos=_datos(args), api=args.api, slug=args.personaje, token_archivo=args.token_archivo)
 
 
@@ -977,6 +978,9 @@ def crear_parser() -> argparse.ArgumentParser:
     cer.add_argument("--completo", action="store_true", help="con `probar`: dos llamadas con la Biblia, para ver la caché")
     cer.add_argument("--perfil", help="con `probar`: prueba ese perfil de cerebro.yaml (p. ej. ember) sin cambiar el que está en uso")
     cer.add_argument("--todos", action="store_true", help="con `probar`: cada perfil de cerebro.yaml, uno tras otro; el que no tenga key se salta")
+    cer.add_argument("--pregunta", action="append", metavar="TEXTO",
+                     help="con `probar`: una llamada por cada pregunta (se repite), con la memoria de streams como en un turno "
+                          "de verdad; dice cuántos recuerdos recibió, nunca cuáles. No va con --completo ni --todos")
     cer.add_argument("--proveedor", choices=["openai", "meta"], default="openai", help="con `llave`: de cuál proveedor es la key")
     cer.set_defaults(f=cmd_cerebro)
 
@@ -1013,6 +1017,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "cerebro" and args.perfil and args.todos:
         print("--perfil y --todos no van juntos")
         return 2
+    if args.cmd == "cerebro" and args.pregunta:
+        if args.sub != "probar" or args.todos or args.completo:
+            print("--pregunta es de `cerebro probar` y no va con --todos ni --completo")
+            return 2
+        if any(not q.strip() for q in args.pregunta):
+            print("una --pregunta está vacía")
+            return 2
     if args.cmd == "simular" and not args.slug:
         candidatos = sorted(d.name for d in _personajes(args).iterdir() if d.is_dir() and not d.name.startswith("_"))
         if not candidatos:

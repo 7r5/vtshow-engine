@@ -17,12 +17,12 @@ import signal
 import sys
 import threading
 from pathlib import Path
-from typing import Callable, Mapping
+from typing import Callable, Mapping, Sequence
 
 import httpx
 
 from ..errores import ErrorVtshow
-from ..nucleo import cerebro as nucleo_cerebro, consumo
+from ..nucleo import cerebro as nucleo_cerebro, consumo, memoria
 from ..personajes.paquete import cargar_cerebro
 from ..reloj import Reloj, RelojReal
 from .backend import BackendHttp, BackendLocal
@@ -116,10 +116,30 @@ def guardar(datos: Path, entrada=None, salida: Callable[[str], None] = print, pr
     return 0
 
 
+def _variable_de_pregunta(p, ctx: dict, texto: str, n: int, de: int, salida: Callable[[str], None]) -> str:
+    """El mensaje `user` de una pregunta de prueba, con los recuerdos que el Núcleo le daría en un turno de verdad."""
+    # El nombre no es «Prueba»: la memoria también busca por quien escribe, y «prueba» sale en cualquier fragmento
+    # que cuente una prueba técnica. Así solo cuenta lo que la pregunta pide, como pasa con un nombre cualquiera.
+    mensajes = [{"id": 1, "persona_id": 1, "nombre": "Pregunta de prueba", "red": "twitch", "texto": texto,
+                 "indicaciones": [], "ocurrio_en": 0}]
+    recuerdos = memoria.recuerdos_para(p, mensajes)
+    salida(f"pregunta {n} de {de} ({len(texto)} caracteres): "
+           f"{'huele a recuerdo' if memoria._huele_a_recuerdo(p, texto) else 'NO huele a recuerdo (no consulta la memoria)'}; "
+           f"recuerdos que recibe: {len(recuerdos)} de {memoria.total(p)} fragmentos"
+           + (f" (fechas {', '.join(sorted({r['fecha'] for r in recuerdos if r['fecha']}))})" if recuerdos else ""))
+    ctx = {**ctx, "mensajes": mensajes, "recuerdos": recuerdos}
+    return parte_variable_turno(ctx, Trabajo("mensajes", mensaje_ids=(1,)))
+
+
 def probar(*, datos: Path, personajes_dir: Path, slug: str, completo: bool = False, reloj: Reloj | None = None,
            cliente=None, salida: Callable[[str], None] = print, entorno: Mapping[str, str] | None = None,
-           perfil: str | None = None) -> int:
+           perfil: str | None = None, preguntas: Sequence[str] = ()) -> int:
     """Una llamada de verdad (o dos, con --completo). Pasa por el presupuesto y deja su fila en el libro.
+
+    Con `preguntas`, una llamada por pregunta, como si alguien la escribiera en el chat: el Núcleo busca en la memoria
+    de streams lo que le toca y se lo da al Cerebro igual que en un turno de verdad. Del texto de la pregunta y de lo
+    recordado solo se dice cuánto (nunca el contenido): quien prueba lee la respuesta del Cerebro y juzga si usó el
+    fragmento correcto o inventó. `--completo` no aplica aquí.
 
     Con `perfil` prueba ese perfil de cerebro.yaml sin cambiar el que está en uso: así se comparan los dos LLM
     sin tocar nada. Códigos: 0 bien, 1 la llamada falló o no se hizo, 2 no hay key o el perfil no existe."""
@@ -154,11 +174,13 @@ def probar(*, datos: Path, personajes_dir: Path, slug: str, completo: bool = Fal
     ctx["mensajes"] = [{"id": 1, "persona_id": 1, "nombre": "Prueba", "red": "twitch",
                         "texto": "hola, ¿cómo estás hoy?", "indicaciones": [], "ocurrio_en": 0}]
     fijo = parte_fija(ctx)
-    variable = parte_variable_turno(ctx, Trabajo("mensajes", mensaje_ids=(1,)))
     esquema = esquema_turno(ctx["emociones"], [e["clave"] for e in ctx["chat"]["enlaces"]])
-    llamadas = 2 if completo else 1
+    if preguntas:
+        variables = [_variable_de_pregunta(p, ctx, texto, n, len(preguntas), salida) for n, texto in enumerate(preguntas, 1)]
+    else:
+        variables = [parte_variable_turno(ctx, Trabajo("mensajes", mensaje_ids=(1,)))] * (2 if completo else 1)
     codigo = 0
-    for n in range(1, llamadas + 1):
+    for n, variable in enumerate(variables, 1):
         r = llamador.llamar(proposito="prueba", fijo=fijo, variable=variable, nombre_esquema=NOMBRE_TURNO, esquema=esquema)
         if r.resultado == "bloqueado":
             salida(f"✗ llamada {n}: no se hizo ({r.motivo}); mira `vtshow cerebro` y el presupuesto")
@@ -188,7 +210,7 @@ def probar(*, datos: Path, personajes_dir: Path, slug: str, completo: bool = Fal
             salida(f"✗ {resumen}; {ocultar(r.detalle or '', llave)}")
             codigo = 1
             break
-    if completo and codigo == 0:
+    if completo and not preguntas and codigo == 0:
         salida("  (la segunda llamada debería traer casi toda la entrada en caché: eso es lo que baja el costo)")
     gasto = consumo.resumen(p)
     salida(f"  gastado hoy ${gasto['gastado_hoy_usd']:.4f} de ${p.paquete.cerebro.presupuesto.diario_usd:.2f}")
