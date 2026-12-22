@@ -7,6 +7,10 @@ principio. Por eso NO se cree el LRC tal cual: se **alinea con la voz de esta ca
 la cocina) buscando el desfase que mejor encaja las líneas con los momentos en que se canta, y se descarta si no
 encaja bien o si el desfase no es el mismo al principio y al final (otra versión, otra edición).
 
+Una segunda señal, independiente de la envolvente, confirma o desmiente el desfase: lo que Whisper sí oyó de esta
+canción, con sus tiempos (`letra_oida.py`, #59). Si el texto oído coincide claramente mejor con OTRO desfase, la letra
+se descarta aunque la envolvente la aceptara; si Whisper oyó poco o nada, vale solo la envolvente, como siempre.
+
 Qué sale de aquí: `{"lineas": [{"inicio", "fin", "texto"}]}` en segundos, el mismo formato que la cocina, para pasar
 por `letra.a_milisegundos`. La letra no se guarda en ningún archivo: va a la base del personaje, como la que
 transcribía la cocina. Derechos: LRCLIB no declara una licencia para las letras (son de sus autores y de quien las
@@ -17,17 +21,21 @@ artista y la duración de la canción, nunca nada del proyecto.
 from __future__ import annotations
 
 import bisect
+import logging
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Protocol
 
 import httpx
 
 from .. import __version__
 from ..nucleo import boca as boca_mod
+from . import letra_oida
 from .genero import mismo_artista, mismo_titulo
+from .letra_oida import Contraste, Oida
 
+log = logging.getLogger("vtshow.cocina")
 URL = "https://lrclib.net/api"
 TOLERANCIA_DURACION_S = 3.0     # la grabación de LRCLIB y la mezcla duran lo mismo (±): si no, es otra versión
 MIN_LINEAS = 16                 # con menos líneas no hay con qué distinguir un encaje real de una casualidad
@@ -72,6 +80,23 @@ class Alineada:
     puntaje: float
     pico: float                 # cuántas desviaciones robustas sobresale de los demás desfases
     lineas: list[dict]          # [{"inicio", "fin", "texto"}] en segundos
+    contraste: Contraste | None = None   # lo que dijo la segunda señal (lo que Whisper sí oyó); None si no se le dio nada
+
+
+@dataclass(frozen=True)
+class Evaluacion:
+    """TODOS los números de una alineación, se acepte o no (`alinear` decide con ellos; la medición en la PC los cuenta).
+    `rechazo` es el motivo con que la rechazan hoy la envolvente y, si Whisper oyó, el texto; None = se acepta.
+    `rechazo_voz` es el de la envolvente sola (None = la envolvente sola la aceptaría)."""
+    desfase_s: float
+    puntaje: float
+    pico: float
+    mitades: tuple[float, float]        # puntaje de cada mitad de la canción, buscando a ±DERIVA_MAX_S del desfase
+    contraste: Contraste | None
+    rechazo_voz: str | None
+    rechazo: str | None
+    niveles: bytes | None = field(default=None, repr=False)
+    paso_s: float = field(default=0.02, repr=False)
 
 
 class Letras(Protocol):
@@ -239,33 +264,59 @@ def _mejor(inicios_voz, lineas, centro: float = 0.0, radio: float = MAX_DESFASE_
     return centro + k * paso, mejor, (mejor - mediana) / max(1.4826 * mad, 0.01)
 
 
-def alinear(letra: Encontrada, boca: dict, duracion_ms: int) -> Alineada:
-    """Encaja la letra con la voz de ESTA canción o levanta LetraRechazada con el porqué.
+def evaluar(letra: Encontrada, boca: dict, duracion_ms: int, oidas: list[Oida] | None = None) -> Evaluacion:
+    """Mide cómo encaja la letra con la voz de ESTA canción (y con lo que Whisper oyó, si se da) y dice qué decide
+    cada señal. Nunca levanta LetraRechazada: el motivo va en `rechazo`."""
+    def sin_numeros(motivo: str) -> Evaluacion:
+        return Evaluacion(0.0, 0.0, 0.0, (0.0, 0.0), None, motivo, motivo)
 
-    Se busca el desfase con que más comienzos de línea del LRC coinciden con comienzos de voz. Para creerlo hace falta que
-    sobresalga de los demás desfases (un pico claro) y que valga igual en la primera y en la segunda mitad de la canción
-    (si el LRC es de otra edición o de otra velocidad, uno de los dos se desfasa)."""
     try:
         niveles = boca_mod.validar(boca, duracion_ms)
     except boca_mod.BocaInvalida as e:
-        raise LetraRechazada(f"la envolvente de la voz no sirve para validarla: {e}") from e
+        return sin_numeros(f"la envolvente de la voz no sirve para validarla: {e}")
     paso = boca["paso_ms"] / 1000.0
     inicios_voz = _inicios_de_voz(niveles, paso)
     lineas = [e.inicio_s for e in letra.entradas if e.texto]
     if len(lineas) < MIN_LINEAS:
-        raise LetraRechazada("la letra tiene muy pocas líneas")
+        return sin_numeros("la letra tiene muy pocas líneas")
     if len(inicios_voz) < MIN_LINEAS:
-        raise LetraRechazada("la voz casi no tiene comienzos claros con los cuales comparar")
+        return sin_numeros("la voz casi no tiene comienzos claros con los cuales comparar")
     desfase, puntaje, pico = _mejor(inicios_voz, lineas)
-    if puntaje < PUNTAJE_MIN or pico < PICO_MIN:
-        raise LetraRechazada(f"no encaja con la voz (puntaje {puntaje:.2f}, pico {pico:.1f})")
     mitad = len(lineas) // 2
-    d1, p1, _ = _mejor(inicios_voz, lineas[:mitad], desfase, DERIVA_MAX_S)
-    d2, p2, _ = _mejor(inicios_voz, lineas[mitad:], desfase, DERIVA_MAX_S)
-    if min(p1, p2) < PUNTAJE_MITAD_MIN:
-        raise LetraRechazada(f"no es la misma edición: con el desfase {desfase:+.1f} s la primera mitad encaja "
-                             f"{p1:.2f} y la segunda {p2:.2f}")
-    return Alineada(desfase, puntaje, pico, _lineas(letra.entradas, niveles, paso, desfase, duracion_ms / 1000.0))
+    _, p1, _ = _mejor(inicios_voz, lineas[:mitad], desfase, DERIVA_MAX_S)
+    _, p2, _ = _mejor(inicios_voz, lineas[mitad:], desfase, DERIVA_MAX_S)
+    contraste = None
+    if oidas:
+        try:
+            contraste = letra_oida.contrastar([(e.inicio_s, e.texto) for e in letra.entradas if e.texto], oidas, desfase)
+        except Exception:               # la segunda señal es una ayuda: si falla, vale la voz sola, como antes de ella
+            log.exception("la segunda señal de la letra (lo que Whisper oyó) falló; se usa solo la voz")
+    voz = None
+    if puntaje < PUNTAJE_MIN or pico < PICO_MIN:
+        voz = f"no encaja con la voz (puntaje {puntaje:.2f}, pico {pico:.1f})"
+    elif min(p1, p2) < PUNTAJE_MITAD_MIN:
+        voz = (f"no es la misma edición: con el desfase {desfase:+.1f} s la primera mitad encaja "
+               f"{p1:.2f} y la segunda {p2:.2f}")
+    texto = None
+    if voz is None and contraste is not None and contraste.veredicto == letra_oida.CONTRADICE:
+        texto = (f"lo que Whisper oyó no coincide con esta letra con el desfase {desfase:+.1f} s (coincide "
+                 f"{contraste.coincidencia:.0%}) y sí con {contraste.desfase_texto_s:+.1f} s ({contraste.coincidencia_texto:.0%})")
+    return Evaluacion(desfase, puntaje, pico, (p1, p2), contraste, voz, voz or texto, niveles, paso)
+
+
+def alinear(letra: Encontrada, boca: dict, duracion_ms: int, oidas: list[Oida] | None = None) -> Alineada:
+    """Encaja la letra con la voz de ESTA canción o levanta LetraRechazada con el porqué.
+
+    Se busca el desfase con que más comienzos de línea del LRC coinciden con comienzos de voz. Para creerlo hace falta que
+    sobresalga de los demás desfases (un pico claro) y que valga igual en la primera y en la segunda mitad de la canción
+    (si el LRC es de otra edición o de otra velocidad, uno de los dos se desfasa). Si se dan las palabras que Whisper sí
+    oyó (`oidas`), además no se acepta una letra que el texto oído desmiente (coincide claramente mejor con otro
+    desfase): ver `letra_oida.py`."""
+    ev = evaluar(letra, boca, duracion_ms, oidas)
+    if ev.rechazo is not None:
+        raise LetraRechazada(ev.rechazo)
+    return Alineada(ev.desfase_s, ev.puntaje, ev.pico, _lineas(letra.entradas, ev.niveles, ev.paso_s, ev.desfase_s,
+                                                              duracion_ms / 1000.0), ev.contraste)
 
 
 def _segmentos_de_voz(niveles: bytes, paso: float) -> list[tuple[float, float]]:
