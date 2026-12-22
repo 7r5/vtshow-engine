@@ -1,5 +1,5 @@
-"""`vtshow cocina medir-letra` (#59, #60): con canciones ya cocinadas, cuenta qué criterios aceptarían la letra verdadera y
-cuántas ajenas dejarían pasar. Solo imprime números: nunca títulos, artistas ni palabras de una letra."""
+"""`vtshow cocina medir-letra` (#60): con canciones ya cocinadas, cuenta en cuántas se usaría la letra de internet y
+cuántas ajenas dejaría pasar. Solo imprime números: nunca títulos, artistas ni palabras de una letra."""
 import json
 import random
 import re
@@ -26,11 +26,11 @@ class LetrasPorTitulo:
     def __init__(self, respuestas):
         self.respuestas = respuestas
 
-    def buscar(self, titulo, artista, duracion_s):
+    def candidatas(self, titulo, artista, duracion_s):
         r = self.respuestas[titulo]
         if isinstance(r, Exception):
             raise r
-        return r
+        return [] if r is None else r if isinstance(r, list) else [r]
 
 
 @pytest.fixture()
@@ -69,12 +69,14 @@ def test_cuenta_las_verdaderas_y_ninguna_ajena_pasa_y_no_sale_ningun_texto(pc):
     informe = ml.medir(cfg, lista(1001, 1002, 1003), LetrasPorTitulo(letras))
     v, a = informe["verdaderas"], informe["ajenas"]
     assert informe["estados"] == {"medida": 3}
-    assert (v["medidas"], v["hoy"], v["con_texto"], v["ampliado"]) == (3, 3, 3, 3), informe["canciones"]
+    assert (v["medidas"], v["aceptadas"], v["por_voz"], v["por_texto"]) == (3, 3, 3, 0), informe["canciones"]
     assert v["veredictos_del_texto"] == {"confirma": 3}, "con lo que Whisper oyó, las tres se confirman"
-    assert a["pares"] == 6 and (a["hoy"], a["con_texto"], a["ampliado"], a["confirma"]) == (0, 0, 0, 0), a
-    assert 0 <= a["mayor_coincidencia"] < 0.35 and a["mayor_pico"] < 4.0, "lo más cerca que estuvo una ajena de confirmarse"
+    assert a["pares"] == 6 and a["aceptadas"] == 0, a
+    assert 0 <= a["mayor_cobertura"] < 0.10 and a["mayor_coincidencia"] < 0.35, "lo más cerca que estuvo una ajena"
     fila = informe["canciones"][1]
-    assert fila["kid"] == 1002 and abs(fila["desfase_s"] - 1.2) <= 0.1 and fila["criterios"]["hoy"] is True
+    assert fila["kid"] == 1002 and abs(fila["desfase_s"] - 1.2) <= 0.1 and fila["modo"] == "voz"
+    assert (fila["candidatas"], fila["elegida"], fila["aceptada"], fila["lineas"]) == (1, 1, True, 28)
+    assert fila["oido_en_la_letra"]["cobertura"] >= 0.3
     assert fugas(json.dumps(informe, ensure_ascii=False), palabras_de_letras) == [], "el informe es solo números"
     una = next(w for w in sorted(palabras_de_letras) if w not in t.COMUNES)
     assert fugas(f"Primera inventada {una}", palabras_de_letras) == [una, "Primera inventada"], "la revisión de fugas sí ve una fuga"
@@ -105,16 +107,25 @@ def test_la_misma_cancion_cocinada_dos_veces_no_cuenta_como_ajena(pc):
     cancs = lista(1001, 1002, 1003) + [ml.Cancion(1009, "Primera inventada", "Grupo Uno")]
     informe = ml.medir(cfg, cancs, LetrasPorTitulo(letras))
     assert informe["ajenas"]["pares"] == 4 * 3 - 2, "los pares 1001↔1009 (los dos sentidos) no son ajenos"
-    assert informe["ajenas"]["hoy"] == 0 and informe["verdaderas"]["hoy"] == 4
+    assert informe["ajenas"]["aceptadas"] == 0 and informe["verdaderas"]["aceptadas"] == 4
 
 
-def test_sin_lo_que_whisper_oyo_valen_solo_la_voz_y_el_criterio_ampliado_no_agrega_nada(pc):
+def test_sin_lo_que_whisper_oyo_vale_solo_la_voz(pc):
     cfg, letras, _ = pc
     (cfg.canciones / "cancion-1001-letra.json").unlink()
     informe = ml.medir(cfg, lista(1001, 1002), LetrasPorTitulo(letras))
     fila = informe["canciones"][0]
-    assert fila["oidas"] == 0 and "texto" not in fila and fila["criterios"]["hoy"] and fila["criterios"]["con_texto"]
+    assert fila["oidas"] == 0 and "texto" not in fila and fila["aceptada"] and fila["modo"] == "voz"
     assert informe["verdaderas"]["veredictos_del_texto"] == {"confirma": 1}
+
+
+def test_prueba_las_candidatas_en_orden_como_al_cocinar(pc):
+    cfg, letras, _ = pc
+    varias = {**letras, "Primera inventada": [letras["Segunda inventada"], letras["Primera inventada"]],
+              "Segunda inventada": [letras["Tercera inventada"]]}
+    una, otra = ml.medir(cfg, lista(1001, 1002), LetrasPorTitulo(varias))["canciones"]
+    assert (una["candidatas"], una["elegida"], una["aceptada"]) == (2, 2, True)
+    assert (otra["candidatas"], otra["elegida"], otra["aceptada"], otra["lineas"]) == (1, 0, False, 0)
 
 
 def test_la_lista_se_lee_con_tabuladores_y_se_queja_con_la_linea_que_falla(tmp_path):
@@ -151,7 +162,7 @@ def test_el_comando_imprime_solo_numeros_y_guarda_el_informe(pc, tmp_path, monke
     assert main(["cocina", "medir-letra", "--config", str(ruta), "--lista", str(entrada), "--salida", str(salida)]) == 0
     impreso = capsys.readouterr().out
     assert json.loads(impreso) == json.loads(salida.read_text(encoding="utf-8"))
-    assert json.loads(impreso)["verdaderas"]["hoy"] == 3
+    assert json.loads(impreso)["verdaderas"]["aceptadas"] == 3
     assert fugas(impreso, palabras_de_letras) == [] and fugas(salida.read_text(encoding="utf-8"), palabras_de_letras) == []
     entrada.write_text("esto no es una lista\n", encoding="utf-8")
     assert main(["cocina", "medir-letra", "--config", str(ruta), "--lista", str(entrada)]) == 2

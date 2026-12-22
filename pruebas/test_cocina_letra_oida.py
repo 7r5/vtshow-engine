@@ -257,6 +257,40 @@ def test_si_el_texto_oido_desmiente_el_desfase_de_la_voz_los_tiempos_salen_de_lo
     assert al.modo == TEXTO and al.contraste.veredicto == lo.CONTRADICE and abs(al.desfase_s - 10.2) <= 1.5, al.desfase_s
 
 
+def test_aunque_la_voz_encaje_una_letra_de_otra_cancion_no_pasa():
+    letra, boca, _, _ = cancion_con_voz()
+    voc = vocabulario(77)
+    otra = [(a, b, frase(random.Random(k), voc)) for k, (a, b) in enumerate(cantada())]     # se canta otra cosa
+    oidas = lo_que_oyo_whisper(otra, 9, voc, acierto=0.6)
+    assert alinear(letra, boca, 180_000).modo == VOZ, "la voz sola la aceptaría"
+    with pytest.raises(LetraRechazada, match="lo que Whisper oyó es otra cosa"):
+        alinear(letra, boca, 180_000, oidas)
+
+
+def test_lo_oido_dentro_de_la_letra_dice_que_es_ella_y_lo_de_otra_cancion_que_es_otra():
+    voc, voc_ajena = vocabulario(8), vocabulario(508)
+    verdad, ajena = letra_inventada(8, voc), letra_inventada(508, voc_ajena)
+    oidas = lo_que_oyo_whisper(verdad, 9, voc, acierto=0.45)
+    corrida = [(t + 40.0, texto) for t, texto in como_lrc(verdad)]          # sin mirar las horas: vale para un cover
+    suya, otra = lo.emparejar(corrida, oidas), lo.emparejar(como_lrc(ajena), oidas)
+    assert suya.es_esta_letra and not suya.es_otra_letra and suya.cobertura >= lo.COBERTURA_MIN
+    assert otra.es_otra_letra and not otra.es_esta_letra and otra.cobertura < lo.COBERTURA_AJENA
+
+
+def test_una_palabra_suelta_que_coincide_no_cuenta():
+    voc, ajeno = vocabulario(8), vocabulario(508)
+    verdad, azar = letra_inventada(8, voc), random.Random(8)
+    oidas = [Oida(a, b, " ".join([texto.split()[0]] + [azar.choice(ajeno) for _ in range(5)])) for a, b, texto in verdad]
+    e = lo.emparejar(como_lrc(verdad), oidas)
+    assert e.palabras >= 100 and e.cobertura < lo.COBERTURA_AJENA, e
+
+
+def test_con_poco_oido_no_se_dice_que_sea_otra_letra():
+    voc = vocabulario(8)
+    e = lo.emparejar(como_lrc(letra_inventada(8, voc)), [Oida(20.0, 23.0, "tres palabras sueltas")])
+    assert not e.es_otra_letra and not e.es_esta_letra
+
+
 def test_con_poco_oido_o_sin_oido_vale_solo_la_voz_como_antes():
     letra, boca, verdad, voc = cancion_con_voz()
     poco = [Oida(20.0, 23.0, "tres palabras sueltas")]

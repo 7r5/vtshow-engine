@@ -50,6 +50,7 @@ PISO_MAD = 0.03             # el ruido de los demás desfases nunca se toma por 
 APOYO_HUECO = 2             # una palabra emparejada solo cuenta si hay otra pareja a esto o menos en la letra Y en lo oído
 COBERTURA_MIN = 0.30        # fracción de lo oído que está, en orden, en la letra, para decir que es la letra de esta canción
 APOYADAS_MIN = 20           # y cuántas palabras, como mínimo
+COBERTURA_AJENA = 0.10      # con MIN_PALABRAS oídas o más y menos que esto en la letra, es que es OTRA canción
 PALABRA_S = 0.6             # lo que dura una palabra cantada, para repartir las de una línea
 
 CONFIRMA, CONTRADICE, NO_CONFIRMA, SIN_DATOS = "confirma", "contradice", "no_confirma", "sin_datos"
@@ -234,6 +235,11 @@ class Emparejado:
     @property
     def es_esta_letra(self) -> bool:
         return self.apoyadas >= APOYADAS_MIN and self.cobertura >= COBERTURA_MIN
+
+    @property
+    def es_otra_letra(self) -> bool:
+        """Se oyó bastante para juzgar y casi nada está en ella. Entre las dos queda la duda (se oyó poco o mal)."""
+        return self.palabras >= MIN_PALABRAS and self.cobertura < COBERTURA_AJENA
 
 
 def _comun_en_orden(a: list[str], b: list[str]) -> list[tuple[int, int]]:

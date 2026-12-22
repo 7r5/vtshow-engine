@@ -368,10 +368,11 @@ def evaluar(letra: Encontrada, boca: dict, duracion_ms: int, oidas: list[Oida] |
 
     El texto de internet manda cuando es la letra de ESTA canción; lo que se cuida es que no sea ajena ni salga
     corrida:
-      - VOZ: es la de esta edición, sus comienzos de línea caen en los de la voz y lo que Whisper oyó no la desmiente.
+      - VOZ: es la de esta edición, sus comienzos de línea caen en los de la voz, y lo que Whisper oyó ni la desmiente
+        ni es otra cosa (aunque la voz encaje, una letra de otra canción no pasa).
       - TEXTO: la voz no basta (o es otra edición o un cover), pero lo que Whisper oyó está, en orden, dentro de la
         letra: es ella, y los tiempos se ponen con eso.
-    Si no se cumple ninguna, no hay con qué comprobarla y queda la transcripción."""
+    Si no se cumple ninguna, no hay con qué comprobarla y no se usa."""
     def sin_numeros(motivo: str) -> Evaluacion:
         return Evaluacion(0.0, 0.0, 0.0, (0.0, 0.0), None, motivo, motivo)
 
@@ -410,8 +411,9 @@ def evaluar(letra: Encontrada, boca: dict, duracion_ms: int, oidas: list[Oida] |
 
     contradice = contraste is not None and contraste.veredicto == letra_oida.CONTRADICE
     es_esta = emparejado is not None and emparejado.es_esta_letra
+    ajena = emparejado is not None and emparejado.es_otra_letra
     modo, rechazo = "", None
-    if letra.misma_edicion and voz is None and not contradice:
+    if letra.misma_edicion and voz is None and not contradice and not ajena:
         modo = VOZ
     elif es_esta:
         modo = TEXTO
@@ -422,7 +424,7 @@ def evaluar(letra: Encontrada, boca: dict, duracion_ms: int, oidas: list[Oida] |
     else:
         oido = (f"de {emparejado.palabras} palabras que Whisper oyó, solo {emparejado.apoyadas} están en ella"
                 if emparejado is not None else "no hay transcripción con qué compararla")
-        porque = voz if letra.misma_edicion else "es de otra duración o de otro artista"
+        porque = (voz or "lo que Whisper oyó es otra cosa") if letra.misma_edicion else "es de otra duración o de otro artista"
         rechazo = f"{porque}; {oido}"
     return Evaluacion(desfase, puntaje, pico, (p1, p2), contraste, voz, rechazo, niveles, paso, modo, emparejado)
 

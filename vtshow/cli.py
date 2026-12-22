@@ -406,7 +406,7 @@ def cmd_cocina_probar(args) -> int:
 
 
 def cmd_cocina_medir_letra(args) -> int:
-    """Con canciones ya cocinadas: qué haría cada criterio con la letra de internet. Solo imprime números (#59, #60)."""
+    """Con canciones ya cocinadas: qué haría la letra de internet con cada una. Solo imprime números (#60)."""
     from .cocina import medir_letra
     from .cocina.pc import ConfigPC
     cfg = ConfigPC.desde_yaml(Path(args.config))
