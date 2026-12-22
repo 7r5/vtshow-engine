@@ -484,6 +484,26 @@ def test_una_cancion_nunca_vuelve_a_empezar(pagina):
     assert pagina.foto()["canto"] is None
 
 
+def test_solo_se_guardan_en_memoria_la_que_suena_y_la_que_sigue(pagina):
+    """#183: cada mezcla decodificada pesa decenas de MB; guardar todas las cantadas hacía crecer a Chromium sin parar."""
+    p = pagina.abrir(espiar=True)
+    guardadas = lambda: ev(p, "[...window.avatarPrueba.pagina.cargas.keys()]")  # noqa: E731
+    for clave in ("c-a", "c-b"):
+        pagina.orden(tipo="precargar", clave=clave, plan=pagina.plan())
+        esperar(lambda: guardadas() == [clave], 8, f"al precargar {clave} tenía que soltar las anteriores")
+
+    pagina.orden(tipo="cantar", clave="c-b", plan=pagina.plan())
+    esperar(lambda: (pagina.foto().get("canto") or {}).get("estado") == "reproduciendo", 8)
+    pagina.orden(tipo="precargar", clave="c-c", plan=pagina.plan())
+    esperar(lambda: guardadas() == ["c-b", "c-c"], 8, "la que está sonando no se suelta")
+
+    pagina.orden(tipo="cerrar_canto", expresion_final="feliz")
+    esperar(lambda: pagina.foto()["canto"] is None, 3)
+    pagina.orden(tipo="precargar", clave="c-d", plan=pagina.plan())
+    esperar(lambda: guardadas() == ["c-d"], 8, "la que ya se cantó se suelta al cargar la siguiente")
+    assert pagina.foto()["pagina"]["errores"] == [] and len(ev(p, "window.__arranques")) == 1
+
+
 def test_cortar_la_cancion_deja_todo_limpio_y_no_se_retoma(pagina):
     p = pagina.abrir(espiar=True)
     pagina.orden(tipo="cantar", clave="c-corte", plan=pagina.plan())

@@ -272,6 +272,12 @@ estaba por arrancar en la misma máquina y esta foto no la necesitaba.
   de la cocina del sistema nuevo o al armar el pod del primer stream. En el NAS, el `datos/personajes/`
   del Núcleo v2 solo trae la base: tampoco hay `canciones/` aún.
 
+## La memoria de la página al cantar (issue #183) (2026-12-22)
+
+La medición de 30 min en CANTO no aprobó por memoria (+143.9 MB/h de Chromium). La causa: la página guardaba, sin soltarla nunca, la mezcla decodificada de **cada** canción cargada; son unos 69 MB por cada 3 minutos de estéreo.
+Ahora al cargar una canción suelta las anteriores, menos la que está sonando. Medido en el sandbox con 8 canciones de 3 min (con el personaje de ejemplo, renderer de Chromium): antes 226 → 781 MB, sin parar; después 223 → 307 MB con la primera y +7 MB por cada una de las siguientes.
+Lo que no se sabe: si esos +7 MB por canción se estabilizan, y si la re-medición en la PC cumple ≤ 5 %/h con el arte real.
+
 ## Cocina: una a la vez, y una atorada no se reintenta sola (2026-12-16)
 
 Lección del 2026-12-15 (dos puentes lanzaron cocinas en paralelo y marcaron en
