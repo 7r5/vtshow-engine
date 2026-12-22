@@ -15,6 +15,7 @@ const FIJA = location.pathname.startsWith("/escena/") ? location.pathname.split(
 const ARRANQUE_TRANSICION_MS = 1500; // si el video de la transición no arranca en esto, se corta directo
 const LETRA_POR_DEFECTO = { x: 460, y: 880, escala: [1, 1], ancho: 1000, alto: 170, tam: 52 };
 const HISTORIA_CHAT = 22;
+const LETRA_TAM_MIN = 0.4; // una línea que no cabe se encoge hasta esta fracción de `tam`
 
 const $ = (id) => document.getElementById(id);
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -120,7 +121,7 @@ window.addEventListener("message", (ev) => {
   if (m.tipo === "listo") {
     avatar.listo = true;
     encuadrar();
-  } else if (m.tipo === "letra") mostrarLetra(m.actual, m.progreso, m.siguiente);
+  } else if (m.tipo === "letra") mostrarLetra(m.actual, m.siguiente);
 });
 
 function encuadrar() {
@@ -145,6 +146,7 @@ async function cargarFuenteLetra() {
     document.fonts.add(cara);
     $("letra").style.fontFamily = `"${f.familia}", "Segoe UI", "Trebuchet MS", system-ui, sans-serif`;
     fuenteLetra = { archivo: f.archivo, estado: "lista" };
+    ajustarLetra(); // otra tipografía, otro ancho
   } catch (e) {
     fuenteLetra = { archivo: f.archivo, estado: "error" };
     error(`la fuente de la letra «${f.archivo}» no cargó (${e?.message ?? e})`);
@@ -152,16 +154,24 @@ async function cargarFuenteLetra() {
   reportar(true);
 }
 
-function mostrarLetra(texto, progreso, siguiente) {
+function mostrarLetra(texto, siguiente) {
   const caja = $("letra");
   caja.hidden = !texto && !siguiente;
-  const base = caja.querySelector(".base");
-  if (base.textContent !== (texto ?? "")) {
-    base.textContent = texto ?? "";
-    caja.querySelector(".lleno").textContent = texto ?? "";
-  }
+  caja.querySelector(".actual").textContent = texto ?? "";
   caja.querySelector(".siguiente").textContent = siguiente ?? "";
-  caja.querySelector(".actual").style.setProperty("--p", String(Math.min(1, Math.max(0, progreso ?? 0))));
+  ajustarLetra();
+}
+
+/** El tamaño más grande (hasta el de la capa) con el que la línea actual y la que sigue caben en la caja. */
+function ajustarLetra() {
+  const caja = $("letra");
+  if (caja.hidden) return;
+  const actual = caja.querySelector(".actual");
+  const siguiente = caja.querySelector(".siguiente");
+  const alto = () => actual.offsetHeight + (siguiente.offsetHeight ? siguiente.offsetHeight + parseFloat(getComputedStyle(caja).rowGap) : 0);
+  let tam = letraCapa.tam;
+  actual.style.fontSize = `${tam}px`;
+  while (tam > letraCapa.tam * LETRA_TAM_MIN && alto() > caja.clientHeight) actual.style.fontSize = `${--tam}px`;
 }
 
 function colocarLetra(capa, z) {
@@ -170,6 +180,7 @@ function colocarLetra(capa, z) {
   aplicar(caja, {
     ...M.estilo(capa, [capa.ancho, capa.alto], s), fontSize: `${capa.tam}px`, zIndex: String(z),
   });
+  ajustarLetra();
 }
 
 // ── las capas de una escena ───────────────────────────────────────

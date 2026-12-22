@@ -156,7 +156,7 @@ export function proximoCambio(expresiones, ms) {
   return expresiones.find((e) => e.desde_ms > ms) ?? null;
 }
 
-/** La línea de la letra en pantalla a `ms` (con cuánto lleva cantada) y la que sigue. Entre líneas: actual null. */
+/** La línea de la letra en pantalla a `ms` y la que sigue. Entre líneas: actual null. */
 export function letraEn(letra, ms) {
   let actual = null;
   let siguiente = null;
@@ -167,9 +167,9 @@ export function letraEn(letra, ms) {
       break;
     }
   }
-  if (!actual) return { actual: null, progreso: 0, siguiente };
+  if (!actual) return { actual: null, siguiente };
   const sig = letra.find((l) => l.n > actual.n) ?? null;
-  return { actual, progreso: (ms - actual.inicio_ms) / (actual.fin_ms - actual.inicio_ms), siguiente: sig };
+  return { actual, siguiente: sig };
 }
 
 // La boca que mide la cocina (vtshow/nucleo/boca.py): un byte por paso de la canción, 0 = cerrada, 255 = la voz más fuerte.

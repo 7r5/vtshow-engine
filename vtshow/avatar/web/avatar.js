@@ -1,5 +1,5 @@
 // La página del avatar: dibuja el modelo en un canvas, toca la canción, mueve la boca con la voz guía,
-// muestra la letra karaoke y reporta lo que de verdad está pasando. Lo que decide qué se ve y cuándo
+// muestra la letra y reporta lo que de verdad está pasando. Lo que decide qué se ve y cuándo
 // vive en motor.js (puro y probado); aquí solo está lo que toca el navegador.
 //
 // Habla con el servidor del avatar (vtshow/avatar/servidor.py) por HTTP:
@@ -34,8 +34,7 @@ class Pagina {
   constructor() {
     this.lienzo = $("lienzo");
     this.g = this.lienzo.getContext("2d");
-    this.dom = { actual: document.querySelector("#letra .actual"), base: document.querySelector("#letra .base"),
-      lleno: document.querySelector("#letra .lleno"), siguiente: document.querySelector("#letra .siguiente"), depurar: $("depurar") };
+    this.dom = { actual: document.querySelector("#letra .actual"), siguiente: document.querySelector("#letra .siguiente"), depurar: $("depurar") };
     this.errores = [];
     this.avisos = [];
     this.listo = false;
@@ -357,7 +356,7 @@ class Pagina {
     if (c) this.ultimoCanto = { clave: c.clave, estado: c.fase === "cortado" ? "desconocido" : c.fase, error: c.error, evidencia: c.evidencia }; // para ver qué pasó en la última
     this.canto = null;
     this.cursorAnterior = null;
-    this.mostrarLetra(null, 0, null);
+    this.mostrarLetra(null, null);
     this.callar();
     this.boca.reiniciar();
     await this.cambiarEstado(expresionFinal ?? this.estado.nombre);
@@ -415,7 +414,7 @@ class Pagina {
       cursor = cursorForzado ?? this.cursorMs();
       if (c.fase === "cargando" && cursor >= 0) c.fase = "reproduciendo";
       if (c.fase === "reproduciendo" && cursor >= c.plan.duracion_ms) c.fase = "terminado";
-      if (c.fase === "terminado" && !c.cerradoLetra) { c.cerradoLetra = true; this.mostrarLetra(null, 0, null); }
+      if (c.fase === "terminado" && !c.cerradoLetra) { c.cerradoLetra = true; this.mostrarLetra(null, null); }
       cantando = c.fase === "reproduciendo";
     }
     if (cantando) this.seguirCancion(c, cursor);
@@ -482,32 +481,26 @@ class Pagina {
       this.fijarCache();
       this.cache.asegurar(this.rutasDeEstados([sig.expresion])).catch((e) => this.error(e.message));
     }
-    const { actual, progreso, siguiente } = M.letraEn(c.plan.letra, cursor);
-    this.mostrarLetra(actual, progreso, siguiente);
+    const { actual, siguiente } = M.letraEn(c.plan.letra, cursor);
+    this.mostrarLetra(actual, siguiente);
     if (actual && c.evidencia.lineas.at(-1) !== actual.n) c.evidencia.lineas.push(actual.n);
   }
 
-  mostrarLetra(actual, progreso, siguiente) {
+  mostrarLetra(actual, siguiente) {
     const d = this.dom;
-    const n = actual?.n ?? null;
-    if (this.lineaTexto !== (actual?.texto ?? "")) {
-      d.base.textContent = actual?.texto ?? "";
-      d.lleno.textContent = actual?.texto ?? "";
-      this.lineaTexto = actual?.texto ?? "";
-    }
+    const texto = actual?.texto ?? "";
     const sig = siguiente?.texto ?? "";
+    if (d.actual.textContent !== texto) d.actual.textContent = texto;
     if (d.siguiente.textContent !== sig) d.siguiente.textContent = sig;
-    if (n !== null) d.actual.style.setProperty("--p", String(Math.min(1, Math.max(0, progreso))));
-    if (this.canto) this.canto.lineaMostrada = n;
-    if (INCRUSTADO) this.enviarLetra(actual?.texto ?? "", n === null ? 0 : progreso, sig);
+    if (this.canto) this.canto.lineaMostrada = actual?.n ?? null;
+    if (INCRUSTADO) this.enviarLetra(texto, sig);
   }
 
-  enviarLetra(texto, progreso, siguiente) {
-    const p = Math.round(Math.min(1, Math.max(0, progreso)) * 200) / 200;
-    const clave = `${texto}\u0000${siguiente}\u0000${p}`;
+  enviarLetra(texto, siguiente) {
+    const clave = `${texto}\u0000${siguiente}`;
     if (clave === this.letraEnviada) return;
     this.letraEnviada = clave;
-    window.parent.postMessage({ vtshow: "avatar", tipo: "letra", actual: texto, progreso: p, siguiente }, "*");
+    window.parent.postMessage({ vtshow: "avatar", tipo: "letra", actual: texto, siguiente }, "*");
   }
 
   // ── lo que se reporta ───────────────────────────────────────────
@@ -517,7 +510,7 @@ class Pagina {
     const c = this.canto;
     const cursor = c ? this.cursorMs() : null;
     const dibujando = c && c.t0 !== null && c.fase !== "cortado";
-    const lleno = Boolean(this.dom.base.textContent || this.dom.siguiente.textContent);
+    const lleno = Boolean(this.dom.actual.textContent || this.dom.siguiente.textContent);
     const pose = this.ultimaPose;
     const balanceando = Boolean(pose && (Math.abs(pose.componentes.balanceo.x) > 1e-6 || Math.abs(pose.componentes.balanceo.y) > 1e-6));
     let canto = null;

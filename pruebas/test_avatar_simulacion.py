@@ -117,7 +117,6 @@ MOTOR_ROTO = [
      "const fase = (cursorMs - (bal.desfase_ms ?? 0)) / periodo + Math.floor(cursorMs / 1000) * 0.37;", r"saltó"),
     ("la cara cambia tarde", "if (e.desde_ms <= ms) cara = e.expresion;", "if (e.desde_ms <= ms - 100) cara = e.expresion;", r"de diferencia"),
     ("la letra aparece tarde", "if (l.inicio_ms <= ms && ms < l.fin_ms) actual = l;", "if (l.inicio_ms + 200 <= ms && ms < l.fin_ms) actual = l;", r"después de su inicio"),
-    ("el karaoke no avanza", "progreso: (ms - actual.inicio_ms) / (actual.fin_ms - actual.inicio_ms)", "progreso: 0", r"no recorre toda"),
     ("la boca sin adelanto de histéresis", "this.umbral - this.histeresis", "this.umbral + 5", r"boca"),
     ("la envolvente corrida un paso", "const i = Math.floor(ms / boca.paso_ms);", "const i = Math.floor(ms / boca.paso_ms) + 50;", r"la boca (abrió|cerró)"),
     ("la envolvente con el paso equivocado", "const i = Math.floor(ms / boca.paso_ms);", "const i = Math.floor(ms / (boca.paso_ms * 2));", r"la boca"),
