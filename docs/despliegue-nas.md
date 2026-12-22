@@ -151,7 +151,9 @@ frases de respaldo). No publica puertos: solo habla con el `nucleo` y con su pro
    docker compose -f despliegue/compose.yaml run --rm nucleo vtshow cerebro probar --personaje <slug> --todos
    ```
    `probar` imprime también los nombres de los campos de uso que devolvió la API: compáralos con lo que dice
-   `docs/decisiones.md` («Sin verificar contra la API real»).
+   `docs/decisiones.md` («Sin verificar contra la API real»). Con la memoria de streams ya importada, `--pregunta "¿te
+   acuerdas de …?"` (se repite) manda cada pregunta como si la escribieran en el chat, con sus recuerdos, y dice cuántos
+   recibió (nunca cuáles); no va con `--completo` ni `--todos`.
 4. **Levantarlo**: `docker compose -f despliegue/compose.yaml --profile cerebro up -d` (perfil `gpt`) o
    `--profile cerebro-meta up -d` (perfil `ember`). El gasto del día lo ve Muse con `ver_gasto_llm`.
 5. **Cambiar de uno a otro**: baja el que corre (`stop cerebro` o `stop cerebro-meta`), cambia `perfil:` en

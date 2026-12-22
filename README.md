@@ -245,7 +245,11 @@ duro aparte en el Núcleo para este token (`voz.precalentar_max_caracteres_hora`
 el Cerebro lo avisa una vez y deja de intentar; se arregla con un token nuevo (ver `docs/despliegue-nas.md`).
 
 La memoria se importa con `vtshow memoria importar <MEMORIA-STREAMS.md> --personaje <slug>` (primero con
-`--revisar`, que no guarda nada). Ese archivo vive en el NAS, nunca en el repo.
+`--revisar`, que no guarda nada). Ese archivo vive en el NAS, nunca en el repo. Para comprobar que el Cerebro usa lo
+importado sin inventar: `vtshow cerebro probar --personaje <slug> --pregunta "¿te acuerdas de …?"` (se repite; una llamada
+de centavos por pregunta, con los recuerdos que el Núcleo le daría en un turno de verdad). Solo dice si la pregunta «huele a
+recuerdo» (sin eso la memoria no se consulta: «te acuerdas», «la última vez», «el stream de…») y cuántos recuerdos recibió,
+con sus fechas; el contenido ni de la pregunta ni de lo recordado se imprime, solo la respuesta del Cerebro.
 
 ## La voz
 

@@ -299,6 +299,62 @@ def test_la_cli_del_cerebro_pide_el_personaje_y_probar_sin_key_sale_con_2(datos,
     assert "openai.yaml" in capsys.readouterr().out
 
 
+# ── probar con preguntas: la memoria de streams en un turno de verdad ──
+
+def con_memoria(nucleo):
+    from test_memoria import memoria_falsa
+    p = nucleo.personaje("pixela")
+    memoria.importar(p, memoria_falsa(), fuente="MEMORIA-FALSA.md")
+    return p
+
+
+# (el fragmento de 2026-01-15 habla de una «prueba técnica»: quien pregunta no debe traerlo por llamarse «Prueba»)
+PREGUNTAS = ["¿Te acuerdas de la receta de tamales de rajas?",          # huele a recuerdo y la memoria lo tiene
+             "¿Te acuerdas de la ballena gigante de plastilina?",     # huele a recuerdo y la memoria NO lo tiene
+             "hola, ¿qué tal vas?"]                                        # ni huele a recuerdo
+
+
+def test_probar_con_preguntas_le_da_a_cada_una_sus_recuerdos_y_no_cuenta_cuales(nucleo, datos, personajes_dir, reloj):
+    p = con_memoria(nucleo)
+    srv = OpenAIFalso()
+    codigo, texto = probar(datos, personajes_dir, reloj, srv, preguntas=PREGUNTAS)
+    assert codigo == 0 and len(srv.peticiones) == 3
+    cuerpos = [json.dumps(c, ensure_ascii=False) for c in srv.peticiones]
+    assert "quería probarlos" in cuerpos[0] and "quería probarlos" not in cuerpos[1] + cuerpos[2]   # el recuerdo, no la pregunta
+    linea1, linea2, linea3 = [l for l in texto.splitlines() if l.startswith("pregunta ")]
+    assert "huele a recuerdo" in linea1 and "recuerdos que recibe: 0" not in linea1 and "2026-12-03" in linea1
+    assert "huele a recuerdo" in linea2 and "NO huele" not in linea2 and "recuerdos que recibe: 0 de 3 fragmentos" in linea2
+    assert "NO huele a recuerdo" in linea3 and "recuerdos que recibe: 0 de 3 fragmentos" in linea3
+    for q in PREGUNTAS:                                   # lo preguntado y lo recordado nunca se imprimen
+        assert q not in texto
+    assert "tamales" not in texto and "rajas" not in texto and "Rosalba" not in texto
+    filas = [dict(x) for x in p.db.todos("SELECT * FROM consumo_llm ORDER BY id")]
+    assert [x["proposito"] for x in filas] == ["prueba"] * 3 and all(x["resultado"] == "ok" for x in filas)
+
+
+def test_probar_con_preguntas_sin_memoria_importada_dice_0_de_0(nucleo, datos, personajes_dir, reloj):
+    srv = OpenAIFalso()
+    codigo, texto = probar(datos, personajes_dir, reloj, srv, preguntas=PREGUNTAS[:1])
+    assert codigo == 0 and len(srv.peticiones) == 1 and "recuerdos que recibe: 0 de 0 fragmentos" in texto
+
+
+def test_probar_con_preguntas_no_hace_la_segunda_llamada_de_completo(nucleo, datos, personajes_dir, reloj):
+    srv = OpenAIFalso()
+    codigo, texto = probar(datos, personajes_dir, reloj, srv, preguntas=PREGUNTAS[:2], completo=True)
+    assert codigo == 0 and len(srv.peticiones) == 2 and "la segunda llamada" not in texto
+
+
+def test_la_cli_de_preguntas_se_niega_si_no_cuadra(datos, personajes_dir, capsys):
+    base = ["--datos", str(datos), "--personajes", str(personajes_dir), "cerebro", "probar", "--personaje", "pixela"]
+    for extra in (["--completo"], ["--todos"]):
+        assert cli.main(base + ["--pregunta", "¿te acuerdas?"] + extra) == 2
+        assert "no va con --todos ni --completo" in capsys.readouterr().out
+    assert cli.main(base + ["--pregunta", "   "]) == 2
+    assert "está vacía" in capsys.readouterr().out
+    assert cli.main(["--datos", str(datos), "--personajes", str(personajes_dir), "cerebro", "llave",
+                     "--pregunta", "x"]) == 2
+
+
 # ── el show completo, con el Cerebro real contra un OpenAI de mentiras ──
 
 @pytest.fixture
