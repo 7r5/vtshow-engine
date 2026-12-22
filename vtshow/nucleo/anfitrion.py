@@ -247,10 +247,17 @@ class Anfitrion:
         self.db.ejecutar(
             "INSERT INTO trabajos_cocina (personaje_slug, cancion_ref, prioridad, creado_en) VALUES (?, ?, ?, ?) "
             "ON CONFLICT (personaje_slug, cancion_ref) WHERE estado IN ('pendiente','cocinando','verificando',"
-            "'atorada','lista') DO NOTHING", (slug, cancion_ref, prioridad, self.reloj.ahora()))
+            "'atorada','lista') DO UPDATE SET prioridad = MIN(prioridad, excluded.prioridad)",   # manager antes que chat
+            (slug, cancion_ref, prioridad, self.reloj.ahora()))
         return self.db.valor(
             "SELECT id FROM trabajos_cocina WHERE personaje_slug = ? AND cancion_ref = ? "
             "AND estado IN ('pendiente','cocinando','verificando','atorada','lista')", (slug, cancion_ref))
+
+    def cocina_cancelar(self, slug: str, cancion_ref: int) -> None:
+        """La canción se borró: lo que aún no se empezó a cocinar ya no se cocina."""
+        self.db.ejecutar("UPDATE trabajos_cocina SET estado = 'cancelada', terminado_en = ? "
+                         "WHERE personaje_slug = ? AND cancion_ref = ? AND estado = 'pendiente'",
+                         (self.reloj.ahora(), slug, cancion_ref))
 
     def trabajo(self, trabajo_id: int) -> dict:
         fila = self.db.uno("SELECT * FROM trabajos_cocina WHERE id = ?", (trabajo_id,))

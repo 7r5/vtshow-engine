@@ -154,7 +154,8 @@ class Nucleo:
         elif no_encontrada:
             pedidos.cancion_no_encontrada(p, t["cancion_ref"])
         else:
-            p.db.ejecutar("UPDATE canciones SET estado = 'fallida' WHERE id = ?", (t["cancion_ref"],))
+            p.db.ejecutar("UPDATE canciones SET estado = 'fallida' WHERE id = ? AND estado <> 'descartada'",
+                          (t["cancion_ref"],))
             p.salud.alarma("cocina", "critica", f"la cocina falló con la canción {t['cancion_ref']}: {error}")
         return self.anfitrion.cocina_cerrar(
             trabajo_id, dueno, ok=ok, archivo_ref=archivo_ref, sha256=sha256,
