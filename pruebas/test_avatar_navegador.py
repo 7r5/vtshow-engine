@@ -392,15 +392,16 @@ def test_sin_envolvente_ni_guia_la_boca_sigue_la_mezcla_sin_adelanto(pagina):
 
 def test_una_voz_debil_no_abre_la_boca_y_una_normal_si(pagina):
     """El umbral de la envolvente es relativo a la voz más fuerte de la canción (`umbral_envolvente`, 0.06 desde el
-    veredicto a oído del manager, #20): un murmullo de 12/255 (0.047) no abre la boca; 25/255 (0.098) sí — con el
-    0.12 anterior esa frase suave se perdía entera (era el 13.7 % de los ataques medidos)."""
+    veredicto a oído del manager, #20): un murmullo de 12/255 (0.047) no abre la boca; 18/255 (0.071) sí — y ese
+    nivel separa los dos umbrales: con el de la voz que habla (0.08) seguiría cerrada, así que si la boca de la
+    canción usara ese umbral, esta prueba lo caza. Con el 0.12 anterior, 25/255 (0.098) se perdía entero."""
     p = pagina.abrir(espiar=True)
-    envolvente = envolvente_de([(1.0, 2.0, 12), (3.0, 4.5, 25), (6.0, 7.0, 200)], DURACION_MS / 1000)
+    envolvente = envolvente_de([(1.0, 2.0, 12), (3.0, 4.5, 18), (6.0, 7.0, 200)], DURACION_MS / 1000)
     muestras = cantar_completa(pagina, p, "c-debil", boca_por="envolvente", boca=envolvente, guia=None, guia_sha256=None)
     debil = [m for m in muestras if 1100 < m["cursor"] < 1900]
     medio = [m for m in muestras if 3100 < m["cursor"] < 4400]
     assert debil and all(m["nivel"] == 12 and m["boca"] is False for m in debil), "12/255 es un murmullo: la boca sigue cerrada"
-    assert medio and all(m["nivel"] == 25 and m["boca"] is True for m in medio), "25/255 ya es voz suave: con 0.06 la boca se abre"
+    assert medio and all(m["nivel"] == 18 and m["boca"] is True for m in medio), "18/255 solo abre con el umbral de la envolvente (0.06), no con el de la voz (0.08)"
     assert [x["abierta"] for x in pagina.foto()["canto"]["evidencia"]["boca"]] == [True, False, True, False]
 
 
