@@ -123,7 +123,10 @@ def crear_app(montaje: cfg.Montaje, *, arte: Path, avatar_url: str | None = None
     @app.middleware("http")
     async def sin_cache(request: Request, call_next):
         r = await call_next(request)
-        r.headers["Cache-Control"] = "no-store"
+        # `no-cache` (se revalida siempre, nunca se sirve una copia vieja) y NO `no-store`: con `no-store` el Chromium del
+        # pod deja abierta una región de memoria compartida de 2 MiB por CADA petición de la página (~500 por minuto con
+        # los dos reportes de 250 ms: medido el 22 dic, issue #116). `no-cache` da lo mismo para el arte y no la deja.
+        r.headers["Cache-Control"] = "no-cache"
         r.headers["X-Content-Type-Options"] = "nosniff"
         return r
 

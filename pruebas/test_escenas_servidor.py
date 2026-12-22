@@ -74,7 +74,7 @@ def test_solo_se_sirve_lo_del_manifiesto_y_las_paginas(cliente, mundo):
     assert cliente.get("/paginas/cuadro.png").status_code == 200, "lo que una página pide y está en el manifiesto"
     r = cliente.get("/escena/en-vivo")
     assert r.status_code == 200 and '<html lang="es">' in r.text and 'content="notranslate"' in r.text
-    assert r.headers["cache-control"] == "no-store"
+    assert r.headers["cache-control"] == "no-cache"
     for archivo in ("escenario.js", "motor.js", "estilo.css"):
         assert cliente.get(f"/web/{archivo}").status_code == 200
 
@@ -91,6 +91,20 @@ def test_una_orden_que_no_se_puede_cumplir_se_rechaza(cliente):
                        {"tipo": "volumen", "nivel": 2, "ms": 1}):
         assert orden(**incompleta).status_code == 422, incompleta
     assert cliente.get("/v1/ordenes").json() == {"seq": 0, "ordenes": []}, "nada de eso llegó a la página"
+
+
+def test_nada_de_lo_que_la_pagina_pide_se_sirve_con_no_store(cliente):
+    """#116: con `Cache-Control: no-store` el Chromium del pod deja abierta una memoria compartida de 2 MiB por CADA
+    petición de la página (medido en el pod: ~500 descriptores por minuto sin meseta, el arte y los dos reportes de
+    250 ms). `no-cache` pide lo mismo (revalidar siempre) y no la deja. Aquí solo se vigila la cabecera: el conteo real
+    de descriptores del renderer lo vigila `pod.yml` con el Chromium de la imagen."""
+    respuestas = [cliente.get(r) for r in ("/", "/escenario.json", "/escena/en-vivo", "/web/escenario.js", "/arte/cuadro.png",
+                                           "/paginas/viva.html", "/v1/ordenes?desde=0", "/v1/estado", "/v1/salud")]
+    respuestas.append(cliente.post("/v1/estado", json={"listo": True}))
+    respuestas.append(cliente.post("/v1/ordenes", json={"tipo": "escena", "nombre": "CANTO"}))
+    for r in respuestas:
+        assert r.status_code == 200, (r.request.url, r.status_code)
+        assert r.headers["cache-control"] == "no-cache", r.request.url
 
 
 def test_la_pagina_que_se_recarga_vuelve_a_la_ultima_escena_pedida(cliente):
