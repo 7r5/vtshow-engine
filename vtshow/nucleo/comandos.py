@@ -245,11 +245,11 @@ def borrar_cancion(p, args, cid):
     """«Borra esa canción»: se va con sus duplicados, no suena lo que estaba en fila y el chat no la revive."""
     titulo = _texto(args, "titulo")
     borradas = pedidos.borrar(p, titulo, args.get("artista"))
-    if not borradas:
-        raise Rechazado("cancion_desconocida", f"no tengo una canción «{titulo}»")
     for c in borradas:
         _app(p).anfitrion.cocina_cancelar(p.slug, c["id"])
-    return {"borradas": borradas}
+    detalle = ("borrada: el chat ya no la puede pedir" if borradas else
+               "no la tenía en el repertorio: queda bloqueada para el chat")
+    return {"borradas": borradas, "detalle": detalle}
 
 
 def genero_cancion(p, args, cid):

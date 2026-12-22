@@ -42,6 +42,7 @@ if TYPE_CHECKING:
     from .personaje import NucleoPersonaje
 
 _URL = re.compile(r"https?://\S+")
+_ENTRE_PARENTESIS = re.compile(r"[\(\[][^\)\]]*[\)\]]")
 # Señales de pedido (sobre el texto normalizado: minúsculas, sin acentos). Gana la que aparece primero.
 _SENALES = re.compile(
     r"(?<![a-z0-9])(?:"
@@ -66,6 +67,7 @@ COOLDOWN_PEDIDO_MS = 5 * MINUTO
 MAX_PENDIENTES_POR_FAN = 2
 ROLES_SIN_LIMITE = ("manager", "equipo")
 _DE = re.compile(r"^(.+?)\s+(?:de|by)\s+(.+)$", re.IGNORECASE)
+_CORTE_DE = re.compile(r"\s+(?:de|by)\s+", re.IGNORECASE)
 _GUION = re.compile(r"^(.+?)\s+[-–]\s+(.+)$")
 
 PRIORIDAD_COCINA_MANAGER = 1
@@ -131,6 +133,15 @@ def partir(pedido: str) -> tuple[str, str | None]:
     return limpio or SIN_TITULO, None
 
 
+def lecturas(pedido: str) -> list[tuple[str, str | None]]:
+    """Cómo se puede leer un pedido del chat contra el catálogo, de título más largo a más corto: el «de» puede
+    ser del título («Antes de ti» no es «Antes», de «ti»)."""
+    frase = _URL.sub("", pedido).strip()
+    cortes = [(frase[:m.start()].strip(), frase[m.end():].strip()) for m in _CORTE_DE.finditer(frase)]
+    formas = [(frase, None)] if frase else []
+    return list(dict.fromkeys([*formas, *reversed(cortes), partir(pedido)]))
+
+
 def _nombre(p: "NucleoPersonaje", persona_id: int | None) -> str:
     if persona_id is None:
         return "todos"
@@ -181,8 +192,9 @@ def desde_chat(p: "NucleoPersonaje", *, persona_id: int, interaccion_id: int, te
     nombre = _nombre(p, persona_id)
     url_pedido = url.group(0) if url else None
 
-    existente = next(iter(buscar(p, titulo, artista, url_pedido)), None)
-    if existente is None and buscar(p, titulo, artista, url_pedido, estados=("descartada",)):
+    formas = lecturas(pedido)
+    existente = next((c for t, a in formas for c in buscar(p, t, a, url_pedido)), None)
+    if existente is None and any(_vetada(p, t, a, url_pedido) for t, a in formas):
         # El manager la quitó: en silencio, y que el Cerebro tampoco la prometa.
         p.db.ejecutar("UPDATE interacciones SET estado_atencion = 'ignorado' WHERE id = ? "
                       "AND estado_atencion = 'nuevo'", (interaccion_id,))
@@ -245,14 +257,19 @@ def desde_chat(p: "NucleoPersonaje", *, persona_id: int, interaccion_id: int, te
     return pedido_id
 
 
+def titulo_corto(titulo: str) -> str:
+    """El título sin lo que va entre paréntesis: para borrar y vetar, «Waka Waka (Esto es África)» es «Waka Waka»."""
+    return normalizar(_ENTRE_PARENTESIS.sub(" ", titulo)) or normalizar(titulo)
+
+
 def buscar(p: "NucleoPersonaje", titulo: str, artista: str | None, url: str | None = None,
-           *, estados: tuple[str, ...] = VIVAS) -> list[dict]:
+           *, estados: tuple[str, ...] = VIVAS, como=normalizar) -> list[dict]:
     """Las entradas de la misma canción (mismo título y, si los dos lo dicen, mismo artista; o mismo link cuando
     a uno le falta el título), la que conviene reutilizar primero: en el orden de `estados` y la más nueva."""
-    nt, na, sin = normalizar(titulo), normalizar(artista or ""), normalizar(SIN_TITULO)
+    nt, na, sin = como(titulo), normalizar(artista or ""), como(SIN_TITULO)
     iguales = []
     for c in p.db.todos("SELECT id, titulo, artista, fuente_url, estado FROM canciones ORDER BY id DESC"):
-        ct = normalizar(c["titulo"])
+        ct = como(c["titulo"])
         por_titulo = nt != sin and ct == nt and (not na or not c["artista"] or normalizar(c["artista"]) == na)
         # Dos títulos distintos con el mismo link no se funden: el link puede ser una lista o estar mal puesto.
         por_link = bool(url) and c["fuente_url"] == url and (ct == nt or sin in (ct, nt))
@@ -293,12 +310,22 @@ def _reemplazar_anteriores(p: "NucleoPersonaje", cancion_id: int) -> None:
             _descartar(p, vieja["id"], "llegó una versión nueva", reemplazo=cancion_id)
 
 
+def _vetada(p: "NucleoPersonaje", titulo: str, artista: str | None, url: str | None) -> bool:
+    """La quitó el manager: hay una entrada descartada y ninguna viva que se llame igual."""
+    return bool(buscar(p, titulo, artista, url, estados=("descartada",), como=titulo_corto)) \
+        and not buscar(p, titulo, artista, url, como=titulo_corto)
+
+
 def borrar(p: "NucleoPersonaje", titulo: str, artista: str | None) -> list[dict]:
-    """El manager borra una canción: todas sus entradas, sus pedidos, lo que iba a sonar y lo que suena."""
+    """El manager borra una canción: todas sus entradas, sus pedidos, lo que iba a sonar y lo que suena.
+    Si no la tenía, la anota como descartada para que el chat tampoco la mande a generar."""
     with p.db.tx():
-        entradas = buscar(p, titulo, artista)
+        entradas = buscar(p, titulo, artista, como=titulo_corto)
         for c in entradas:
             _descartar(p, c["id"], "el manager borró la canción")
+        if not entradas and not buscar(p, titulo, artista, estados=("descartada",), como=titulo_corto):
+            p.db.ejecutar("INSERT INTO canciones (titulo, artista, estado, creada_en) VALUES (?, ?, 'descartada', ?)",
+                          (titulo, artista, p.reloj.ahora()))
     for c in entradas:
         for t in p.db.todos("SELECT id FROM tareas WHERE cancion_id = ? AND estado IN ('tomada','sonando')",
                             (c["id"],)):

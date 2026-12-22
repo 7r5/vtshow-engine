@@ -3,6 +3,8 @@
 Visto el 2026-12-22: cada vez que se volvía a pedir una canción nacía otra fila (una llegó a seis), y la que
 el manager borró volvió a sonar sola por un duplicado que había quedado vivo.
 """
+import pytest
+
 from vtshow.nucleo import pedidos
 from vtshow.reloj import MINUTO
 
@@ -193,7 +195,53 @@ def test_borrada_antes_de_cocinarse_ya_no_se_cocina(nucleo, p, reloj):
     assert nucleo.anfitrion.cocina_tomar("pc") is None
 
 
-def test_borrar_una_que_no_existe_lo_dice(p, reloj):
+def test_borrar_una_que_no_tenia_la_bloquea_para_el_chat(nucleo, p, reloj):
+    """«Llamado de emergencia»: se habían borrado sus filas a mano y el chat la podía volver a generar."""
     en_vivo(p, reloj)
-    r = comando(p, "borrar_cancion", titulo="Ninguna")
-    assert r["estado"] == "rechazado" and r["resultado"]["codigo"] == "cancion_desconocida"
+    for _ in range(2):
+        r = comando(p, "borrar_cancion", titulo="Llamado de emergencia")
+        assert r["estado"] == "hecho" and r["resultado"]["borradas"] == []
+        assert r["resultado"]["detalle"] == "no la tenía en el repertorio: queda bloqueada para el chat"
+    assert [e for _, e in entradas(p)] == ["descartada"], "una sola marca, aunque se repita la orden"
+
+    pedido = chat(p, "ana", "quiero que cantes llamado de emergencia de daddy yankee")
+    assert estados_de_pedidos(p) == [] and nucleo.anfitrion.cocina_tomar("pc") is None
+    assert p.db.valor("SELECT estado_atencion FROM interacciones WHERE id = ?",
+                      (pedido["interaccion_id"],)) == "ignorado"
+
+    cid = pedir(p, titulo="Llamado de emergencia", artista=None)     # si el manager la pide, sí
+    assert entradas(p)[-1] == (cid, "en_cocina")
+
+
+@pytest.mark.parametrize("orden", ["waka waka", "Waka Waka (Esto es África)"])
+def test_borrar_no_se_fija_en_lo_que_va_entre_parentesis(p, reloj, orden):
+    en_vivo(p, reloj)
+    a = pedir(p, titulo="Waka Waka (Esto es África)", artista="Shakira")
+    entregar(p, a)
+    r = comando(p, "borrar_cancion", titulo=orden)
+    assert r["resultado"]["detalle"] == "borrada: el chat ya no la puede pedir" and entradas(p) == [(a, "descartada")]
+    for n, texto in enumerate(("cántame waka waka", "quiero que cantes Waka Waka [video oficial]")):
+        chat(p, f"fan{n}", texto)
+    assert entradas(p) == [(a, "descartada")]
+
+
+def test_una_version_descartada_por_repetida_no_veta_la_cancion(p, reloj):
+    en_vivo(p, reloj)
+    vieja = pedir(p, url=LINK)
+    entregar(p, vieja)
+    nueva = pedir(p, url=OTRO)
+    entregar(p, nueva)
+    assert entradas(p) == [(vieja, "descartada"), (nueva, "lista")]
+    chat(p, "ana", "quiero que cantes Duele el amor (en vivo)")
+    assert [e for _, e in entradas(p)] == ["descartada", "lista", "en_cocina"]
+
+
+@pytest.mark.parametrize("texto", ["cántame antes de ti", "quiero que cantes Antes de ti de Mon Laferte porfa"])
+def test_el_chat_reconoce_una_cancion_con_de_en_el_titulo(nucleo, p, reloj, texto):
+    cid = pedir(p, titulo="Antes de ti", artista="Mon Laferte")      # cocinada antes de abrir el stream
+    entregar(p, cid)
+    p.db.ejecutar("UPDATE pedidos_cancion SET estado = 'cantada'")
+    en_vivo(p, reloj)
+    chat(p, "ana", texto)
+    assert entradas(p) == [(cid, "lista")] and tareas(p) == ["pendiente"]
+    assert nucleo.anfitrion.db.valor("SELECT COUNT(*) FROM trabajos_cocina") == 1
