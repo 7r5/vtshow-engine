@@ -16,7 +16,7 @@ import wave
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import alinear_voz, envolvente, letra_oida
+from . import alinear_voz, envolvente, letra_oida, partir
 from .genero import mismo_artista, mismo_titulo
 from .letra_internet import (FORZADA, PICO_MIN, PUNTAJE_MIN, PUNTAJE_MITAD_MIN, TEXTO, VOZ, Evaluacion,
                              LetraNoDisponible, LetraRechazada, Letras, alinear, evaluar)
@@ -89,6 +89,15 @@ def _duracion_ms(guia: Path) -> int:
         return round(w.getnframes() * 1000 / w.getframerate())
 
 
+def _en_pantalla(lineas) -> dict:
+    """Cómo se vería partida: cuántos pedazos, el más largo y el que menos dura. Solo números."""
+    p = partir.en_pedazos(lineas)
+    if not p:
+        return {}
+    return {"pedazos": len(p), "largo_max": max(len(x["texto"]) for x in p),
+            "mas_corto_s": round(min(x["fin"] - x["inicio"] for x in p), 2)}
+
+
 def medir(cfg: ConfigPC, canciones: list[Cancion], letras: Letras, alineador=None) -> dict:
     """El informe (solo números). Nunca levanta por una canción: cada una dice por qué no se pudo medir."""
     if alineador is None and cfg.alineador_python:
@@ -137,6 +146,7 @@ def medir(cfg: ConfigPC, canciones: list[Cancion], letras: Letras, alineador=Non
                     misma_edicion=letra.misma_edicion, **_numeros(ev))
         if usada is not None:
             fila["modo"] = usada.modo                               # de dónde salieron de verdad los tiempos
+            fila.update(_en_pantalla(usada.lineas))
             if usada.aviso:
                 fila["sin_alinear"] = True
         medidas[c.kid] = {"cancion": c, "boca": boca, "dura_ms": dura_ms, "oidas": oidas, "letra": letra}
