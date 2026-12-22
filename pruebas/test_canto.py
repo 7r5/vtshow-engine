@@ -57,6 +57,20 @@ def test_el_plan_trae_todo_lo_que_va_a_pasar(p, reloj):
     assert canto.plan(p, cid_de(p, tid)) == plan, "el plan es determinista"
 
 
+def test_el_balanceo_de_pixela_va_a_la_mitad_confirmada_por_el_manager(p):
+    """#56 (veredicto del manager, 2026-12-21): el pulso de las canciones lentas es el LENTO («Amor eterno»
+    ~87–88, «Corazón partío» ~76–80; el doble queda descartado) y el balanceo va dividido entre 2: la
+    referencia es 0.5 vaivenes por tiempo — un vaivén completo cada dos golpes, el valor que ya traían
+    «cantando dulce» y «cantando sentida». Los valores portados del canto en vivo hacían el vaivén al doble
+    de frecuencia (pendiente 8 de docs/decisiones.md): si alguien los repone, esta prueba es la que salta."""
+    bal = p.paquete.canto.balanceo
+    assert bal["por_defecto"].golpes_por_tiempo == 0.5, "la referencia confirmada: un vaivén cada dos golpes"
+    assert bal["cantando dulce"].golpes_por_tiempo == 0.5 and bal["cantando sentida"].golpes_por_tiempo == 0.5
+    assert bal["metalera grito"].golpes_por_tiempo == 1 and bal["rockera cuernos"].golpes_por_tiempo == 1, \
+        "las de energía iban a 2 vaivenes por tiempo: a la mitad quedan en 1"
+    assert all(perfil.golpes_por_tiempo <= 1 for perfil in bal.values()), "ningún perfil pasa de un vaivén por tiempo"
+
+
 @pytest.mark.parametrize("genero, esperadas", [
     ("Corrido tumbado", {"texana corrido", "texana fiesta"}),
     ("CUMBIA sonidera", CUMBIA),

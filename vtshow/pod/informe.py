@@ -16,7 +16,9 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from ..reloj import RelojReal
 from .criterio import APROBADO, NO_APROBADO, NO_CONCLUYENTE, SIN_DATOS, Umbrales, Veredicto, evaluar
+from .estado import anotar_veredicto
 
 MB = 1024 * 1024
 
@@ -638,4 +640,5 @@ def generar(carpeta: Path, *, hilos_maquina: float = 16.0, umbrales: Umbrales = 
                                                       "veredicto": v.a_dict(), "umbrales": umbrales.__dict__}, indent=2,
                                                      ensure_ascii=False, default=str), "utf-8")
     (carpeta / "informe.md").write_text(a_markdown(r, v, umbrales), "utf-8")
+    anotar_veredicto(carpeta, v.a_dict(), RelojReal().ahora())     # el veredicto también queda en estado.json (#160)
     return r, v
