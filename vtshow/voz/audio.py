@@ -8,7 +8,7 @@ from __future__ import annotations
 import shutil
 import struct
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -30,6 +30,10 @@ class AudioInvalido(ValueError):
 class Audio:
     muestras: np.ndarray            # int16, mono
     frecuencia: int = FRECUENCIA
+    # El MP3 tal como lo entregó el proveedor, solo cuando este audio ES esa decodificación y nada más (`desde_mp3`): la
+    # caché guarda esos bytes, que pesan ~5 veces menos que el PCM (#128). Cualquier audio que se calcule a partir de él
+    # (un filtro, una ganancia) sale sin MP3: no es lo que el proveedor mandó y se guarda como WAV.
+    mp3: bytes | None = field(default=None, repr=False)
 
     def __post_init__(self):
         if self.muestras.dtype != np.int16 or self.muestras.ndim != 1:
@@ -71,7 +75,7 @@ class Audio:
         if r.returncode != 0 or not r.stdout:
             raise AudioInvalido("ffmpeg no pudo decodificar el MP3 del proveedor: "
                                 + r.stderr.decode(errors="replace")[:120])
-        return cls.desde_wav(r.stdout)
+        return replace(cls.desde_wav(r.stdout), mp3=bytes(datos))
 
     @classmethod
     def desde_float(cls, x: np.ndarray, frecuencia: int = FRECUENCIA) -> "Audio":
