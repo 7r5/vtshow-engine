@@ -274,10 +274,11 @@ huellas en ese `tokens.yaml` todos los clientes dan 401.
 **Comprobar:** `docker compose ps` muestra los tres servicios en `healthy`;
 `curl http://127.0.0.1:8781/salud` responde `{"ok": true…}`; y
 `docker compose -f despliegue/compose.yaml exec nucleo vtshow setup` no marca ningún ✗. El
-servicio `respaldo` ya está copiando las bases cada hora desde este momento. (En el despliegue
-real del 2026-12-21, `respaldo` y el Cerebro salían `unhealthy` por su healthcheck HTTP aunque
-ambos trabajaban — la copia horaria existía y el Cerebro respondía — : si te pasa, comprueba el
-servicio por su efecto antes de darlo por caído.)
+servicio `respaldo` ya está copiando las bases cada hora desde este momento. (Un NAS que corra un
+código anterior al #66, del 2026-12-18, muestra `respaldo` y el Cerebro como `unhealthy` por el
+healthcheck HTTP de la imagen aunque ambos trabajen: así pasó en el despliegue real del
+2026-12-21. Actualiza el clon y reconstruye, que desde el #66 cada uno tiene su propio
+healthcheck; mientras tanto, comprueba el servicio por su efecto antes de darlo por caído.)
 
 ## Paso 8. Publicar el MCP y conectar a Muse
 
@@ -290,10 +291,11 @@ la red del host; la IP del NAS si llega por ella): el detalle está en
 [`despliegue-nas.md`](despliegue-nas.md).
 
 El despliegue real usa una tercera vía: **la red privada (Tailscale)**. `VTSHOW_MCP_BIND` es la
-IP del NAS en esa red y Muse se conecta directo a `http://<esa IP>:8781`, sin túnel. Ojo con
-lo que el bind no hace: Compose publica los puertos en todas las interfaces (`0.0.0.0`), así que
-el bind manda sobre la aplicación, no sobre el publish de Docker; la API (8770) tampoco va a
-ningún túnel, pero sí la usan la cocina y el Conductor por esa misma red privada.
+IP del NAS en esa red y Muse se conecta directo a `http://<esa IP>:8781`, sin túnel. Compose
+publica el MCP solo en esa IP. La API (8770) no va a ningún túnel: se publica en la interfaz de
+`VTSHOW_API_BIND`, que por defecto es `0.0.0.0` a propósito (#131); cuando todo llegue por la red
+privada, pon ahí también la IP del NAS en esa red. La cocina y el Conductor usan la API por esa
+misma red.
 
 **Comprobar:** `curl -i https://<host del túnel>/mcp` sin token responde **401** (no 404 ni
 502). Después registra el conector en Muse con `https://<host del túnel>/mcp` y el token de
