@@ -115,6 +115,7 @@ RECETA = "test_la_musica_de_una_receta_sube_baja_y_se_apaga_y_los_efectos_no_se_
 MEDIO = "test_un_medio_se_reporta_de_principio_a_fin_y_se_puede_cortar"
 PERSISTEN = "test_el_chat_y_las_paginas_persistentes_viven_entre_escenas"
 LETRA = "test_fondo_de_color_fuera_y_la_letra_del_canto_la_pinta_la_escena"
+LARGA = "test_una_linea_larga_se_encoge_hasta_caber_y_la_que_sigue_no_pasa_de_un_renglon"
 FIJA = "test_una_escena_fija_se_ve_sola_sin_sonar_ni_reportar"
 RECARGA = "test_recargar_la_pagina_vuelve_a_la_ultima_escena_pedida_sin_transicion"
 DE_PIXELA = "test_las_paginas_de_pixela_muestran_el_chat_y_los_eventos"
@@ -156,6 +157,12 @@ PAGINA = [
     ("el fondo de color no se quita", "escenas", "escenario.js", "M.quitarColor(datos.data, capa.croma);", "", LETRA),
     ("la letra que manda el avatar no se pinta", "escenas", "escenario.js",
      "} else if (m.tipo === \"letra\")", "} else if (false)", LETRA),
+    ("la línea larga no se encoge", "escenas", "escenario.js",
+     "alto() > caja.clientHeight", "false", LARGA),
+    ("la que sigue se parte en varios renglones", "escenas", "estilo.css",
+     "white-space: nowrap; text-overflow", "text-overflow", LARGA),
+    ("una palabra sin espacios se sale de la caja", "escenas", "estilo.css",
+     "overflow-wrap: anywhere; ", "", LARGA),
     ("el avatar incrustado no manda la letra", "avatar", "avatar.js", "if (INCRUSTADO) this.enviarLetra(", "if (false) this.enviarLetra(", LETRA),
     ("la letra sale dos veces (avatar y escena)", "avatar", "avatar.js",
      "document.querySelector(\"#letra\").style.visibility = \"hidden\";", "", EN_VIVO),

@@ -165,11 +165,11 @@ test("la cara cambia justo en cada desde_ms (cada 14 s) y no antes", () => {
 
 const LETRA = [{ n: 1, inicio_ms: 1000, fin_ms: 3000, texto: "uno" }, { n: 2, inicio_ms: 5000, fin_ms: 9000, texto: "dos" }, { n: 3, inicio_ms: 9500, fin_ms: 12000, texto: "tres" }];
 
-test("la letra: línea actual con su progreso, la siguiente, y nada entre líneas", () => {
+test("la letra: línea actual, la siguiente, y nada entre líneas", () => {
   assert.equal(M.letraEn(LETRA, 500).actual, null);
   assert.equal(M.letraEn(LETRA, 500).siguiente.n, 1, "antes de empezar ya se ve la primera");
   const a = M.letraEn(LETRA, 2000);
-  assert.equal(a.actual.n, 1); cerca(a.progreso, 0.5); assert.equal(a.siguiente.n, 2);
+  assert.equal(a.actual.n, 1); assert.equal(a.siguiente.n, 2);
   assert.equal(M.letraEn(LETRA, 3000).actual, null, "fin_ms es exclusivo");
   assert.equal(M.letraEn(LETRA, 4000).siguiente.n, 2);
   assert.equal(M.letraEn(LETRA, 9400).actual, null, "el hueco entre dos líneas");

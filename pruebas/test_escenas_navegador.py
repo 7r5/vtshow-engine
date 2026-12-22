@@ -279,18 +279,55 @@ def test_fondo_de_color_fuera_y_la_letra_del_canto_la_pinta_la_escena(show, avat
     web = AvatarWeb(url_avatar)
     web.cantar("escena-1", plan(**hashes))
     try:
-        base = "document.querySelector('#letra .base').textContent"
-        esperar(lambda: pagina.evaluate(base) == "primera línea", 12, "la letra no llegó a la escena")
+        actual = "document.querySelector('#letra .actual').textContent"
+        esperar(lambda: pagina.evaluate(actual) == "primera línea", 12, "la letra no llegó a la escena")
         cerca(pagina.evaluate("(() => { const r = document.querySelector('#letra').getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })()"),
               [100 * K, 50 * K, 1000 * K, 170 * K])
-        avance = "+document.querySelector('#letra .actual').style.getPropertyValue('--p')"
-        primero = pagina.evaluate(avance)
-        time.sleep(0.5)
-        assert pagina.evaluate(avance) > primero, "el relleno del karaoke no avanza"
+        # la línea entera y de un solo color mientras se canta: nada encima que se vaya rellenando
+        assert pagina.evaluate("document.querySelector('#letra .actual').childElementCount") == 0
+        assert pagina.evaluate("getComputedStyle(document.querySelector('#letra .actual')).color") == "rgb(255, 216, 74)"
     finally:
         web.detener_canto()
         web.canto_cerrar("feliz")
-    esperar(lambda: pagina.evaluate("document.querySelector('#letra .base').textContent") == "", 5, "la letra se quedó")
+    esperar(lambda: pagina.evaluate("document.querySelector('#letra .actual').textContent") == "", 5, "la letra se quedó")
+
+
+# Dónde cae cada cosa dentro de la caja de la letra, en px del lienzo (la escena de pruebas la pone de 1000×170).
+MEDIR_LETRA = """() => {
+  const caja = document.querySelector('#letra'), r = caja.getBoundingClientRect(), k = r.height / caja.offsetHeight;
+  const de = (sel) => {
+    const el = caja.querySelector(sel), x = el.getBoundingClientRect();
+    return { arriba: (x.top - r.top) / k, abajo: (x.bottom - r.top) / k, izq: (x.left - r.left) / k, der: (x.right - r.left) / k,
+      renglones: Math.round(el.offsetHeight / parseFloat(getComputedStyle(el).lineHeight)),
+      tam: parseFloat(getComputedStyle(el).fontSize), cortada: el.scrollWidth > el.clientWidth };
+  };
+  return { actual: de('.actual'), siguiente: de('.siguiente') };
+}"""
+
+
+def test_una_linea_larga_se_encoge_hasta_caber_y_la_que_sigue_no_pasa_de_un_renglon(show):
+    pagina = show.abrir()
+    show.ir("CANTO")
+    esperar(lambda: show.foto()["pagina"]["avatar_listo"], 10)
+    marco_avatar = marco(pagina, "incrustado=1")
+    larga = "una línea que no termina nunca " * 6
+
+    def poner(actual, siguiente):
+        marco_avatar.evaluate("([actual, siguiente]) => window.parent.postMessage({ vtshow: 'avatar', tipo: 'letra', actual, siguiente }, '*')",
+                              [actual, siguiente])
+        esperar(lambda: pagina.evaluate("[...document.querySelectorAll('#letra > div')].map((d) => d.textContent)") == [actual, siguiente], 5,
+                "la letra no llegó")
+        return pagina.evaluate(MEDIR_LETRA)
+
+    corta = poner("corta", "la que sigue")
+    assert corta["actual"]["tam"] == 52, "lo que cabe va al tamaño de la capa"
+    for texto in (larga.strip(), "o" * 200):
+        m = poner(texto, larga)
+        for parte in (m["actual"], m["siguiente"]):
+            assert parte["arriba"] >= -0.5 and parte["abajo"] <= 170.5 and parte["izq"] >= -0.5 and parte["der"] <= 1000.5, m
+        assert m["actual"]["tam"] < 52 and not m["actual"]["cortada"], m
+        assert m["siguiente"]["renglones"] == 1 and m["siguiente"]["cortada"] and m["siguiente"]["tam"] == corta["siguiente"]["tam"], m
+    assert poner("corta otra vez", "")["actual"]["tam"] == 52, "el tamaño se recupera en la línea siguiente"
 
 
 def test_la_letra_del_karaoke_se_dibuja_con_la_fuente_del_personaje(show):
@@ -306,9 +343,8 @@ def test_la_letra_del_karaoke_se_dibuja_con_la_fuente_del_personaje(show):
     assert anchos[0] > anchos[1] * 1.4, f"la letra no se mide con la fuente del personaje: {anchos}"
     assert pagina.evaluate("getComputedStyle(document.querySelector('#letra')).fontFamily").split(",")[0].strip(' "') == "vtshow-letra"
     pagina.evaluate("""() => { const c = document.querySelector('#letra'); c.hidden = false;
-        c.querySelector('.base').textContent = 'primera línea';
-        c.querySelector('.lleno').textContent = 'primera línea'; }""")
-    esperar(lambda: pagina.evaluate("document.querySelector('#letra .base').getBoundingClientRect().width") > 0, 5)
+        c.querySelector('.actual').textContent = 'primera línea'; }""")
+    esperar(lambda: pagina.evaluate("document.querySelector('#letra .actual').getBoundingClientRect().width") > 0, 5)
     con_la_suya = pagina.locator("#letra").screenshot()
     pagina.evaluate("document.querySelector('#letra').style.fontFamily = 'sans-serif'")
     con_la_del_sistema = pagina.locator("#letra").screenshot()

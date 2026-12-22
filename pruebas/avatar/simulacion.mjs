@@ -76,7 +76,7 @@ const cache = new M.CacheImagenes({ presupuesto: Math.ceil(peorFijado * 1.05), c
 
 // ── a correr la canción ──
 const boca = new M.Boca(umbralesBoca);
-const caras = [], lineas = [], progresos = new Map(), aperturas = [];
+const caras = [], lineas = [], aperturas = [];
 let cara = null, entroEn = 0, bocaAntes = false, previo = null, lineaAntes = null, precargadas = new Set();
 const segmentos = []; // por cara: instante, cruces de x por cero, máximos
 const total = plan.duracion_ms;
@@ -112,15 +112,12 @@ for (let t = 0; t <= total + 1000; t = (++frames) * DT) {
   }
 
   // la letra
-  const { actual, progreso, siguiente } = M.letraEn(plan.letra, t);
+  const { actual, siguiente } = M.letraEn(plan.letra, t);
   if ((actual?.n ?? null) !== lineaAntes) {
     if (actual) lineas.push({ n: actual.n, t });
     lineaAntes = actual?.n ?? null;
   }
   if (actual) {
-    const ps = progresos.get(actual.n) ?? [];
-    ps.push(progreso);
-    progresos.set(actual.n, ps);
     const prox = plan.letra.find((l) => l.n > actual.n) ?? null;
     if ((siguiente?.n ?? null) !== (prox?.n ?? null)) mal(t, `la línea ${actual.n} dice que sigue la ${siguiente?.n}, y sigue la ${prox?.n}`);
   }
@@ -190,9 +187,6 @@ if (lineas.length !== plan.letra.length || lineas.some((l, i) => l.n !== plan.le
 for (const l of lineas) {
   const e = plan.letra.find((x) => x.n === l.n);
   if (e && (l.t < e.inicio_ms || l.t - e.inicio_ms > DT + 1e-6)) mal(l.t, `la línea ${l.n} apareció ${(l.t - e.inicio_ms).toFixed(1)} ms después de su inicio`);
-  const ps = progresos.get(l.n) ?? [];
-  if (ps.some((x, i) => i > 0 && x < ps[i - 1])) mal(l.t, `el karaoke de la línea ${l.n} retrocede`);
-  if (ps.length && (ps[0] > 0.05 || ps.at(-1) < 0.95)) mal(l.t, `el karaoke de la línea ${l.n} no recorre toda la línea (${ps[0].toFixed(2)} → ${ps.at(-1).toFixed(2)})`);
 }
 
 // boca: una apertura por línea (la guía habla cuando la letra), a tiempo; cerrada al final
