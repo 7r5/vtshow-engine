@@ -28,6 +28,7 @@ def test_preparar_crea_el_archivo_en_preparando_y_sin_inicio(tmp_path):
     assert d["fase"] == "preparando" and d["inicio_epoch_ms"] is None and d["fin_estimado_epoch_ms"] is None
     assert d["duracion_s"] == 2700 and d["muestra_s"] == 10 and d["log"] == "medir.log"
     assert d["ultimo_dato"] is None and d["veredicto"] is None
+    assert not list(tmp_path.glob("*.tmp"))          # se escribe a un temporal y se reemplaza: no queda ninguno
 
 
 def test_el_estado_ya_existe_cuando_el_runner_toma_la_primera_muestra(tmp_path):
@@ -72,6 +73,7 @@ def test_el_ultimo_dato_es_el_de_la_ultima_muestra(tmp_path):
     d = leer_estado(tmp_path)
     assert d["ultimo_dato"]["muestras"] == len(muestras)
     assert d["ultimo_dato"]["pagina_edad_ms"] == 120 and d["ultimo_dato"]["pod_estado"] == "transmitiendo"
+    assert d["ultimo_dato"]["pagina_viva"] is True
     assert d["ultimo_dato"]["epoch_ms"] == muestras[-1]["epoch_ms"]
 
 
@@ -102,6 +104,43 @@ def test_el_resumen_dice_el_minuto_transcurrido_y_el_fin_estimado():
     r = estado.resumen(_datos(actualizado_epoch_ms=ahora - 5_000), ahora)
     assert r["minuto"] == 37 and r["transcurrido_s"] == 37 * 60 + 5
     assert r["fin_estimado_epoch_ms"] == 1_000_000 + 2700_000 and not r["congelado"]
+
+
+def test_el_minuto_no_pasa_del_fin_estimado_aunque_el_runner_se_demore():
+    ahora = 1_000_000 + 3 * 3_600_000
+    r = estado.resumen(_datos(actualizado_epoch_ms=ahora - 5_000), ahora)
+    assert r["transcurrido_s"] == 2700 and r["minuto"] == 45
+
+
+def test_una_tarea_larga_no_hace_pasar_al_runner_por_congelado(tmp_path):
+    """El runner hace una tarea a la vez. La captura, la sonda y el desfase tardan segundos y cada 30 min
+    coinciden: si en ese rato no se toca el estado, el lector daría por congelada una medición sana."""
+    reloj = RelojFalso()
+    edades = []
+
+    class Lentas(FuentesFalsas):
+        def _tarda(self, s):
+            reloj.dormir(s * 1000)
+            edades.append(reloj.ahora() - leer_estado(tmp_path)["actualizado_epoch_ms"])    # lo que vería el lector
+
+        def captura(self, destino):
+            ok = super().captura(destino)
+            self._tarda(2)
+            return ok
+
+        def sonda(self):
+            r = super().sonda()
+            self._tarda(14)
+            return r
+
+        def desfase(self, final=False):
+            r = super().desfase(final=final)
+            self._tarda(16)
+            return r
+
+    medir.correr(medir.Opciones(carpeta=tmp_path, duracion_ms=HORA), Lentas(reloj), reloj, Config())
+    limite = estado.CICLOS_PARA_CONGELADO * 10_000
+    assert edades and max(edades) <= limite, f"el estado llegó a tener {max(edades) / 1000:.0f} s sin actualizarse"
 
 
 def test_congelado_es_no_actualizar_por_mas_de_tres_ciclos_de_muestra():

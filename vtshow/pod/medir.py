@@ -528,6 +528,8 @@ def correr(op: Opciones, fuentes: Fuentes, reloj: Reloj, cfg: Config, *, detener
                     t[2]()
                     hecho = True
                     ahora = reloj.ahora()
+                    if t[0] != "muestra":
+                        estado_med.latido(ahora)      # una tarea larga no debe hacer pasar al runner por congelado (#160)
                     while t[3] <= ahora:                 # si algo tardó, no se acumulan atrasos
                         t[3] += t[1]
             if hecho and reloj.ahora() >= proximo_aviso:
@@ -535,7 +537,8 @@ def correr(op: Opciones, fuentes: Fuentes, reloj: Reloj, cfg: Config, *, detener
                 proximo_aviso += 10 * MINUTO
             reloj.dormir(max(1, min(min(t[3] for t in tareas), fin) - reloj.ahora()))
         # lo último: una muestra, una sonda, una captura y el desfase «al final» que pide el criterio
-        muestrear(); sondear(); capturar_ahora(); desfasar(final=True)
+        muestrear(); sondear(); estado_med.latido(reloj.ahora()); capturar_ahora(); estado_med.latido(reloj.ahora())
+        desfasar(final=True)
     except Exception as e:
         try:
             estado_med.fallar(reloj.ahora(), f"{type(e).__name__}: {e}")

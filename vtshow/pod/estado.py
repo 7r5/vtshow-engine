@@ -99,6 +99,16 @@ class Estado:
         self.datos["fase"] = self._fase_en(ahora_ms)
         self._guardar(ahora_ms)
 
+    def latido(self, ahora_ms: int) -> None:
+        """El runner sigue vivo: acaba de terminar una tarea que no es la muestra (captura, sonda, desfase).
+
+        El runner hace una tarea a la vez. Cuando coinciden la sonda (~10 s) y el desfase (14 s, 26 s al final)
+        con la captura, pasa casi medio minuto sin una muestra: sin este latido el lector vería envejecer el
+        archivo y daría por congelada una medición sana justo cuando mejor está midiendo.
+        """
+        self.datos["fase"] = self._fase_en(ahora_ms)
+        self._guardar(ahora_ms)
+
     def terminar(self, ahora_ms: int) -> None:
         self.datos["fase"] = TERMINADO
         self._guardar(ahora_ms)
