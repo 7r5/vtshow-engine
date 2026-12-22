@@ -69,11 +69,9 @@ def test_el_corte_vive_en_un_volumen_y_el_pod_vuelve_tras_reiniciar_la_pc():
 
 
 def test_chromium_tiene_descriptores_de_sobra():
-    # El ulimits MITIGA una fuga de descriptores y no la corrige: la página del show abre ~250 por
-    # minuto y el renderer no los suelta. El límite blando de 1024 del Docker CE de WSL solo hacía
-    # visible la fuga en minutos (sin descriptores no puede crear memoria compartida, «Too many
-    # open files», y Chromium se cae con SIGTRAP, issue #19); con 1048576 el tope se vuelve a
-    # agotar en ~70 h de Chromium continuo (1048576 / 250 / 60). La fuga se busca en el issue #116.
+    # El ulimits es la red de seguridad de la fuga de #116 (ya arreglada: `no-cache` en vez de `no-store`, PR #155): el
+    # límite blando de 1024 del Docker CE de WSL hacía visible cualquier fuga en minutos (sin descriptores no puede crear
+    # memoria compartida, «Too many open files», y Chromium se cae con SIGTRAP, issue #19).
     nofile = COMPOSE["services"]["pod"]["ulimits"]["nofile"]
     assert nofile["soft"] >= 1048576 and nofile["hard"] >= nofile["soft"]
 

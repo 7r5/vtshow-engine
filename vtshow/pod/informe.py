@@ -592,9 +592,9 @@ def a_markdown(r: dict, v: Veredicto, u: Umbrales) -> str:
               f"(máximo {d['max']:.0f})" + (f", creciendo {d['pendiente_por_h']:+.0f} por hora" if d.get("pendiente_por_h") is not None else "") + ".", ""]
         if d.get("por_tipo_fin"):
             L += ["Al final, por tipo: " + ", ".join(f"{k} {v}" for k, v in sorted(d["por_tipo_fin"].items(), key=lambda kv: -kv[1])) + ".", ""]
-        L += ["El `ulimits` del compose mitiga la fuga que esto registra y no la corrige: a ~250 descriptores "
-              "por minuto el tope de 1 048 576 se agota en ~70 h de Chromium continuo y el show vuelve a caer "
-              "con el mismo SIGTRAP (issue #19); la fuga se busca en el issue #116.", ""]
+        L += ["Con el arreglo de #116 (`Cache-Control: no-cache`, PR #155) el renderer debe quedar plano: si aquí crece, "
+              "hay otra fuga. El `ulimits` del compose es solo la red de seguridad: sin él, el límite de 1024 de Docker "
+              "en WSL reventaba con «Too many open files» y el SIGTRAP del issue #19.", ""]
     else:
         L += ["## Descriptores del renderer de Chromium (informativo; no cambia el veredicto)", "",
               "Esta medición no trae los descriptores del renderer en sus muestras (se agregó después, #115): "
