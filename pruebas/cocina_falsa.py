@@ -8,6 +8,7 @@
                         «guia-cantada» (o COCINA_FALSA_GUIA=cantada con cualquier modo): la voz canta
                         cocina_datos.RAFAGAS_CANTADAS_S (una línea cada 5 s)
                         COCINA_FALSA_OIDO=<archivo.json>: las líneas (`[{"inicio","fin","texto"}]`) que «transcribió Whisper»
+                        (o un objeto `{id del video: líneas}`, para que cada fuente suene distinta)
                         «espera»: no avanza (ni CPU ni salida) hasta que exista RAIZ/seguir; se cuelga si nunca existe
 """
 import json
@@ -62,6 +63,8 @@ if modo == "letra-enorme":
     lineas = [{"inicio": i * 0.3, "fin": i * 0.3 + 0.25, "texto": f"verso {i}"} for i in range(500)]
 elif os.environ.get("COCINA_FALSA_OIDO"):
     lineas = json.loads(Path(os.environ["COCINA_FALSA_OIDO"]).read_text(encoding="utf-8"))
+    if isinstance(lineas, dict):
+        lineas = lineas.get(url.rsplit("=", 1)[-1], [])
 else:
     lineas = [{"inicio": 12.34, "fin": 15.0, "texto": "  primer   verso "},
               {"inicio": 30.0, "fin": 30.0, "texto": "sin duración"},

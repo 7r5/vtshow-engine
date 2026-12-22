@@ -38,6 +38,13 @@ API (NAS)  ──tomar──▶  adaptador  ──▶  cocina_completa.py  (yt-d
    título, canal del artista / «- Topic» / VEVO / «oficial», sin cover, karaoke, remix, en vivo…). Si no hay una,
    reporta `no_encontrada` y Pixela le pide el link a esa persona. Si YouTube no responde es una **falla**, no
    «no encontrada».
+   Entre las que valen se prefiere la que dura lo que la grabación (según LRCLIB) y la que no es video clip; si
+   la búsqueda solo trae el video, se pregunta además por «… audio» (#173).
+   **Antes de entregar** se revisa que no traiga algo que no es la canción: si la mezcla dura 15 s o más que las
+   grabaciones conocidas y la letra empieza a oírse tarde, o al principio se dice algo que no está en ella, se
+   aparta y se cocina otra fuente (una sola vez; cada intento es una cocina entera). Si tampoco sirve, no queda
+   «lista» y se pide el link del audio. Sin artista, sin letra en LRCLIB o con `letra_por_internet: false` no hay
+   con qué comparar y no se juzga.
 4. **Cocina** con `cocina_completa.py <n> <link>`, con su salida a un archivo. El número de cocina es
    `base_id + trabajo` (1000+): no pisa las carpetas `cancion-1…99` del sistema anterior. La cocina reutiliza lo
    que ya haya en `trabajo\cancion-<n>\` (audio, pedazos): el adaptador deja ahí una marca con el video y solo lo

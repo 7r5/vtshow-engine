@@ -23,6 +23,7 @@ from __future__ import annotations
 import bisect
 import logging
 import re
+import statistics
 import time
 from dataclasses import dataclass, field
 from typing import Callable, Protocol
@@ -99,9 +100,23 @@ class Evaluacion:
     paso_s: float = field(default=0.02, repr=False)
 
 
+@dataclass(frozen=True)
+class Referencia:
+    """Las grabaciones conocidas de una canción: cuánto duran y sus letras con tiempos (#173)."""
+    duraciones: tuple[float, ...]
+    letras: tuple[Encontrada, ...]      # las de duración más típica primero
+
+    @property
+    def tipica_s(self) -> float:
+        return statistics.median(self.duraciones)
+
+
 class Letras(Protocol):
     def buscar(self, titulo: str, artista: str, duracion_s: float) -> Encontrada | None:
         """La letra sincronizada de ESA canción, o None si no hay una de fiar."""
+
+    def referencia(self, titulo: str, artista: str) -> Referencia | None:
+        """Las grabaciones de ESA canción, duren lo que duren; None si no se conoce ninguna."""
 
 
 # ── el formato LRC ──────────────────────────────────────────────────
@@ -195,20 +210,38 @@ class LetrasLRCLIB:
         # la que dura lo mismo que la mezcla; a igualdad, la de más líneas
         return min(buenos, key=lambda b: (abs(b.duracion_s - duracion_s), -len(b.entradas)), default=None)
 
+    def referencia(self, titulo: str, artista: str) -> Referencia | None:
+        self._limite = self.ahora() + self.max_s
+        hallados = self._pedir("search", track_name=titulo, artist_name=artista)
+        if not isinstance(hallados, list):
+            return None
+        esta = [r for r in hallados if self._es(r, titulo, artista)]
+        duraciones = tuple(float(r["duration"]) for r in esta)
+        if not duraciones:
+            return None
+        tipica = statistics.median(duraciones)
+        letras = [x for x in (self._registro(r, titulo, artista, float(r["duration"])) for r in esta) if x]
+        return Referencia(duraciones, tuple(sorted(letras, key=lambda x: (abs(x.duracion_s - tipica), -len(x.entradas)))))
+
     @staticmethod
-    def _registro(r, titulo: str, artista: str, duracion_s: float) -> Encontrada | None:
-        """Una respuesta de LRCLIB convertida, solo si ES esta canción y trae letra sincronizada de verdad."""
+    def _es(r, titulo: str, artista: str) -> bool:
+        """Si el registro es de ESTA canción y dice cuánto dura."""
         if not isinstance(r, dict) or r.get("instrumental") is True:
-            return None
-        sincronizada, dura = r.get("syncedLyrics"), r.get("duration")
+            return False
+        dura = r.get("duration")
         nombre = r.get("trackName") if isinstance(r.get("trackName"), str) else r.get("name")
-        if not isinstance(sincronizada, str) or isinstance(dura, bool) \
-                or not isinstance(dura, (int, float)) or not isinstance(nombre, str) \
+        if isinstance(dura, bool) or not isinstance(dura, (int, float)) or not dura > 0 or not isinstance(nombre, str) \
                 or not isinstance(r.get("artistName"), str):
+            return False
+        return mismo_titulo(titulo, nombre) and mismo_artista(artista, r["artistName"])
+
+    @classmethod
+    def _registro(cls, r, titulo: str, artista: str, duracion_s: float) -> Encontrada | None:
+        """Una respuesta de LRCLIB convertida, solo si ES esta canción y trae letra sincronizada de verdad."""
+        if not cls._es(r, titulo, artista):
             return None
-        if abs(dura - duracion_s) > TOLERANCIA_DURACION_S:
-            return None
-        if not mismo_titulo(titulo, nombre) or not mismo_artista(artista, r["artistName"]):
+        sincronizada, dura = r.get("syncedLyrics"), r["duration"]
+        if not isinstance(sincronizada, str) or abs(dura - duracion_s) > TOLERANCIA_DURACION_S:
             return None
         entradas = parsear_lrc(sincronizada)
         textos = [e for e in entradas if e.texto]
