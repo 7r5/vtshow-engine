@@ -5,6 +5,8 @@
 - Sin link, se busca y se elige solo si el resultado es claramente la subida oficial: el título
   trae todo lo pedido, el canal es el artista (o «- Topic», VEVO, «oficial») y no es un cover,
   karaoke, remix, en vivo, etc. Si no hay uno así, es «no encontrada»: se le pide el link a quien la pidió.
+- Entre las que valen, se prefiere la que dura lo que la grabación (si se sabe) y el audio sin video clip: un
+  video musical puede traer un intro hablado que se cocinaría como si fuera la canción (#173).
 
 Todo lo que viene de un fan (título, artista, link) se trata como dato: va como argumento
 de yt-dlp, nunca por un shell.
@@ -32,6 +34,9 @@ _NO_ES_ESTUDIO = {"cover", "karaoke", "instrumental", "tutorial", "reaction", "r
                   "reverb", "nightcore", "8d", "live", "vivo", "concierto", "acustico", "acoustic", "piano",
                   "mashup", "parodia", "sped", "tributo"}
 _OFICIAL_EN_TITULO = {"oficial", "official"}
+_DE_VIDEO_CLIP = {"video", "videoclip", "mv", "clip"}
+_SOLO_AUDIO = {"audio", "letra", "lyrics", "lyric", "visualizer"}      # «video lyric» no tiene escenas que hablen
+HOLGURA_DURACION_S = 10
 
 
 class NoEncontrada(Exception):
@@ -130,31 +135,58 @@ def puntuar(titulo: str, artista: str | None, c: Candidato) -> int | None:
 MINIMO_OFICIAL = 3
 
 
-def elegir(titulo: str, artista: str | None, candidatos: list[Candidato]) -> Candidato | None:
-    """La subida oficial más clara, o None. Empata el orden de la búsqueda; sin señal de «oficial», no se elige."""
-    mejor, mejor_puntos = None, MINIMO_OFICIAL - 1
+def es_video_clip(c: Candidato) -> bool:
+    palabras = _palabras(c.titulo)
+    return bool(palabras & _DE_VIDEO_CLIP) and not palabras & _SOLO_AUDIO
+
+
+def dura_como_la_grabacion(c: Candidato, duraciones: tuple[float, ...]) -> bool:
+    """True también si no se sabe cuánto dura: no hay contra qué comparar."""
+    return not duraciones or any(abs((c.duracion_s or 0) - d) <= HOLGURA_DURACION_S for d in duraciones)
+
+
+def elegir(titulo: str, artista: str | None, candidatos: list[Candidato], duraciones: tuple[float, ...] = (),
+           evitar: frozenset[str] = frozenset()) -> Candidato | None:
+    """La subida oficial más clara, o None. Entre las oficiales: primero la que dura como la grabación, luego la
+    que no es video clip, luego la más «oficial»; empata el orden de la búsqueda. Sin señal de «oficial», no se elige."""
+    mejor, mejor_clave = None, None
     for c in candidatos:
-        p = puntuar(titulo, artista, c)
-        if p is not None and p > mejor_puntos:
-            mejor, mejor_puntos = c, p
+        p = None if c.id in evitar else puntuar(titulo, artista, c)
+        if p is None or p < MINIMO_OFICIAL:
+            continue
+        clave = (dura_como_la_grabacion(c, duraciones), not es_video_clip(c), p)
+        if mejor_clave is None or clave > mejor_clave:
+            mejor, mejor_clave = c, clave
     return mejor
 
 
-def resolver(titulo: str, artista: str | None, fuente_url: str | None, metadatos: Metadatos) -> Candidato:
-    """El video del que se cocina. Levanta NoEncontrada (pedir link) o FuenteNoDisponible (falla)."""
+def resolver(titulo: str, artista: str | None, fuente_url: str | None, metadatos: Metadatos,
+             duraciones: tuple[float, ...] = (), evitar: frozenset[str] = frozenset()) -> Candidato:
+    """El video del que se cocina. Levanta NoEncontrada (pedir link) o FuenteNoDisponible (falla).
+    `evitar`: videos que ya se cocinaron y se rechazaron (si el link es uno de ellos, se busca otro)."""
     if fuente_url:
         vid = id_de_url(fuente_url)
         if vid is None:
             raise NoEncontrada("el link no es de un video de YouTube")
-        c = metadatos.ver(f"https://www.youtube.com/watch?v={vid}")
-        if not _duracion_ok(c):
-            raise NoEncontrada("el video no dura lo de una canción o es una transmisión en vivo")
-        return c
+        if vid not in evitar:
+            c = metadatos.ver(f"https://www.youtube.com/watch?v={vid}")
+            if not _duracion_ok(c):
+                raise NoEncontrada("el video no dura lo de una canción o es una transmisión en vivo")
+            return c
     consulta = " ".join(f"{artista or ''} {titulo}".split())[:120]
     consulta = "".join(ch for ch in consulta if ch.isprintable())
     if not normalizar(consulta):
         raise NoEncontrada("no hay título que buscar")
-    c = elegir(titulo, artista, metadatos.buscar(consulta, RESULTADOS))
+    candidatos = metadatos.buscar(consulta, RESULTADOS)
+    c = elegir(titulo, artista, candidatos, duraciones, evitar)
+    if c is None or es_video_clip(c) or not dura_como_la_grabacion(c, duraciones):
+        # La versión «(Audio)» no siempre sale entre las primeras: se pregunta por ella.
+        try:
+            candidatos = [*candidatos, *metadatos.buscar(f"{consulta} audio", RESULTADOS)]
+        except FuenteNoDisponible:
+            if c is None:
+                raise
+        c = elegir(titulo, artista, candidatos, duraciones, evitar)
     if c is None:
         raise NoEncontrada("ningún resultado es claramente la versión oficial")
     return c

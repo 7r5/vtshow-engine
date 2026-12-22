@@ -16,7 +16,7 @@ from typing import Callable
 
 from ..errores import ErrorVtshow, InvarianteRota, NoAutenticado, NoEncontrado, SinPermiso
 from . import bpm as bpm_mod
-from . import entrega, envolvente, fuente, genero, letra, letra_internet, letra_oida
+from . import entrega, envolvente, fuente, genero, intro, letra, letra_internet, letra_oida
 from .cliente import ClienteCocina, ErrorRed
 from .pc import Candado, ConfigPC, Diario, DiarioDanado, Proceso, Pulso, cocinas_vivas, lanzar, leer_cola, ultimo_json
 from .sinventana import sin_ventana
@@ -38,6 +38,13 @@ def _con_lo_oido(c: letra_oida.Contraste | None) -> str:
 class Tiempos:
     sondeo_s: float = 0.5           # cada cuánto se mira si la cocina terminó
     reintento_max_s: float = 30.0   # espera máxima entre reintentos de red
+
+
+MAX_FUENTES = 2                     # la primera y una más: cada intento es una cocina entera
+
+
+class FuenteRechazada(Exception):
+    """Lo cocinado trae algo que no es la canción (#173): no se entrega."""
 
 
 class NucleoDesactualizado(Exception):
@@ -215,25 +222,60 @@ class Adaptador:
         try:
             if not tr.titulo:
                 return self._cerrar(tr, lat, ok=False, error="el Núcleo no tiene los datos de la canción")
-            try:
-                video = fuente.resolver(tr.titulo, tr.artista, tr.fuente_url, self.metadatos)
-            except fuente.NoEncontrada as e:
-                log.info("trabajo %s: no encontrada (%s)", tr.id, e)
-                return self._cerrar(tr, lat, ok=False, no_encontrada=True, error=str(e))
-            except fuente.FuenteNoDisponible as e:
-                return self._cerrar(tr, lat, ok=False, error=f"no pude consultar YouTube: {e}"[:500])
-            log.info("trabajo %s: fuente %s «%s» (%s)", tr.id, video.url, video.titulo, video.canal)
-            if not (self.cfg.script.is_file() and Path(self.cfg.python).exists()):
-                return self._cerrar(tr, lat, ok=False, error="la cocina no está donde dice la configuración")
-            self._preparar_carpeta(tr.kid, video.id)
-            salida = self.cfg.estado / f"salida-{tr.kid}-{int(time.time())}.log"
-            proc = lanzar(self.cfg, tr.kid, video.url, salida)
-            self.diario.guardar({"trabajo_id": tr.id, "personaje": tr.personaje, "cancion_ref": tr.cancion_ref,
-                                 "kid": tr.kid, "titulo": tr.titulo, "artista": tr.artista, "fuente": video.url,
-                                 "pid": proc.pid, "inicio": proc.inicio, "salida": str(salida)})
-            self._vigilar(tr, lat, proc, salida)
+            self._con_fuente(tr, lat, [])
         finally:
             lat.parar()
+
+    def _con_fuente(self, tr: Trabajo, lat: Latidor, descartadas: list[str]) -> None:
+        """Elige el video (sin los `descartadas`), lo cocina y sigue la cocina hasta cerrar el trabajo."""
+        referencia = self._referencia(tr)
+        try:
+            video = fuente.resolver(tr.titulo, tr.artista, tr.fuente_url, self.metadatos,
+                                    duraciones=referencia.duraciones if referencia else (),
+                                    evitar=frozenset(descartadas))
+        except fuente.NoEncontrada as e:
+            log.info("trabajo %s: no encontrada (%s)", tr.id, e)
+            return self._cerrar(tr, lat, ok=False, no_encontrada=True, error=str(e))
+        except fuente.FuenteNoDisponible as e:
+            return self._cerrar(tr, lat, ok=False, error=f"no pude consultar YouTube: {e}"[:500])
+        log.info("trabajo %s: fuente %s «%s» (%s)", tr.id, video.url, video.titulo, video.canal)
+        if not (self.cfg.script.is_file() and Path(self.cfg.python).exists()):
+            return self._cerrar(tr, lat, ok=False, error="la cocina no está donde dice la configuración")
+        self._preparar_carpeta(tr.kid, video.id)
+        salida = self.cfg.estado / f"salida-{tr.kid}-{int(time.time())}.log"
+        proc = lanzar(self.cfg, tr.kid, video.url, salida)
+        self.diario.guardar({"trabajo_id": tr.id, "personaje": tr.personaje, "cancion_ref": tr.cancion_ref,
+                             "kid": tr.kid, "titulo": tr.titulo, "artista": tr.artista, "fuente": video.url,
+                             "descartadas": descartadas,
+                             "pid": proc.pid, "inicio": proc.inicio, "salida": str(salida)})
+        self._vigilar(tr, lat, proc, salida)
+
+    def _referencia(self, tr: Trabajo) -> letra_internet.Referencia | None:
+        """Las grabaciones conocidas de la canción. Si no se pueden saber, se sigue sin ellas."""
+        if self.letras is None or not tr.artista or (self.letras_activas is not None and not self.letras_activas()):
+            return None
+        try:
+            return self.letras.referencia(tr.titulo, tr.artista)
+        except letra_internet.LetraNoDisponible as e:
+            log.warning("trabajo %s: no pude saber cuánto dura la canción: %s", tr.id, e)
+        except Exception:                                       # un servicio externo jamás tumba la cocina
+            log.exception("trabajo %s: falló la consulta de las grabaciones", tr.id)
+        return None
+
+    def _otra_fuente(self, tr: Trabajo, lat: Latidor, motivo: str) -> None:
+        d = self.diario.leer() or {}
+        descartadas = [*(d.get("descartadas") or []), fuente.id_de_url(d.get("fuente") or "") or ""]
+        log.warning("trabajo %s: la fuente no sirve (%s)", tr.id, motivo)
+        if len(descartadas) >= MAX_FUENTES:
+            return self._cerrar(tr, lat, ok=False, no_encontrada=True,
+                                error=f"ninguna fuente sirvió ({motivo}): manda el link del audio"[:500])
+        # Lo de la fuente mala se aparta: que nada de eso se entregue si la siguiente cocina no lo vuelve a escribir.
+        for nombre in (f"cancion-{tr.kid}-completa.mp3", f"cancion-{tr.kid}-letra.json"):
+            viejo = self.cfg.canciones / nombre
+            if viejo.exists():
+                entrega.reemplazar(viejo, viejo.with_name(f"{nombre}.descartada"))
+        lat.fase, lat.progreso = None, lambda: True
+        self._con_fuente(tr, lat, descartadas)
 
     def _preparar_carpeta(self, kid: int, video_id: str) -> None:
         """La cocina reutiliza `cancion-<n>/audio.m4a` y sus pedazos si la carpeta ya existe. Solo vale si es del
@@ -296,6 +338,8 @@ class Adaptador:
         lat.fase = "verificando"
         try:
             datos = self._verificar(tr, res)
+        except FuenteRechazada as e:
+            return self._otra_fuente(tr, lat, str(e))
         except entrega.EntregaRota as e:
             return self._cerrar(tr, lat, ok=False, error=f"entrega no verificada: {e}"[:500])
         except Exception as e:           # un error mío al entregar: se dice (falla con su causa), no se reintenta en bucle
@@ -316,6 +360,7 @@ class Adaptador:
                 raise entrega.EntregaRota(f"la cocina dejó la mezcla en {dicho!r} y la configuración espera {sistema}")
         except OSError as e:
             raise entrega.EntregaRota(f"no pude revisar la mezcla: {e}") from e
+        self._revisar_fuente(tr, res, sistema, avisos)
         previa = res.get("copia_nombre")
         mezcla = entrega.entregar_mezcla(
             sistema, self.cfg.con_nombre, kid, tr.titulo,
@@ -380,6 +425,31 @@ class Adaptador:
         if avisos:
             datos["avisos"] = [a[:300] for a in avisos[:10]]
         return datos
+
+    def _revisar_fuente(self, tr: Trabajo, res: dict, sistema: Path, avisos: list[str]) -> None:
+        """Antes de entregar nada: la mezcla no puede traer al principio algo que no es la canción (#173)."""
+        descartadas = (self.diario.leer() or {}).get("descartadas") or []
+        if descartadas:
+            avisos.append(f"se cocinó de la fuente {len(descartadas) + 1}: la anterior traía algo que no era la canción")
+        referencia = self._referencia(tr)
+        if referencia is None:
+            return
+        dur_s = res.get("duracion_s")
+        if isinstance(dur_s, bool) or not isinstance(dur_s, (int, float)) or not dur_s > 0:
+            dur_s = self.duracion(sistema)
+        if not dur_s:
+            return
+        try:
+            transcrita = json.loads((self.cfg.canciones / f"cancion-{tr.kid}-letra.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        try:
+            motivo = intro.sobra_al_principio(referencia, float(dur_s), letra_oida.oidas_de(transcrita))
+        except Exception:                                       # la revisión es una ayuda: su falla no tira la cocina
+            log.exception("trabajo %s: falló la revisión de la fuente", tr.id)
+            return
+        if motivo:
+            raise FuenteRechazada(motivo)
 
     def _letra_de_internet(self, tr: Trabajo, datos: dict, duracion_ms: int, avisos: list[str],
                            oidas: list[letra_oida.Oida] | None = None) -> dict | None:
