@@ -17,6 +17,12 @@ Reglas del sistema actual: una canción que ya está en camino no se duplica
 cocinada de otro día se canta sin volver a cocinarla; cada fan espera 5 min
 entre pedidos y tiene a lo más 2 pendientes (el manager y el equipo no).
 
+Una canción es una sola entrada del catálogo (#174): pedirla de nuevo, sea
+quien sea, reutiliza la que hay (mismo título y artista, o mismo link), aunque
+antes haya fallado. Otro link del manager es otra versión, que al estar lista
+reemplaza a la anterior. La que el manager borra se va con sus duplicados y
+desde el chat ya no vuelve.
+
 Si la cocina no encuentra la canción, se le pide el link a esa persona por su
 nombre y el pedido espera ese link (un solo link pendiente por persona).
 """
@@ -66,6 +72,9 @@ PRIORIDAD_COCINA_MANAGER = 1
 PRIORIDAD_COCINA_CHAT = 5
 CADUCIDAD_ACUSE_MS = 10 * MINUTO
 PRIORIDAD_CANCION = {"ya": 2, "entre_bloques": 3, "al_cierre": 1}
+SIN_TITULO = "sin título"                      # solo llegó un link: el título no identifica nada
+VIVAS = ("lista", "en_cocina", "pedida", "espera_link", "fallida")      # en orden de preferencia
+PEDIDOS_ABIERTOS = "('recibido','espera_link','en_produccion','lista')"
 
 
 def detectar(texto: str, nombre_personaje: str = "") -> str | None:
@@ -119,7 +128,7 @@ def partir(pedido: str) -> tuple[str, str | None]:
     m = _GUION.match(limpio)
     if m:
         return m.group(2).strip(), m.group(1).strip()
-    return limpio or "sin título", None
+    return limpio or SIN_TITULO, None
 
 
 def _nombre(p: "NucleoPersonaje", persona_id: int | None) -> str:
@@ -172,8 +181,16 @@ def desde_chat(p: "NucleoPersonaje", *, persona_id: int, interaccion_id: int, te
     nombre = _nombre(p, persona_id)
     url_pedido = url.group(0) if url else None
 
-    existente = None if url_pedido else _ya_conocida(p, titulo, artista)
-    if existente is not None:
+    existente = next(iter(buscar(p, titulo, artista, url_pedido)), None)
+    if existente is None and buscar(p, titulo, artista, url_pedido, estados=("descartada",)):
+        # El manager la quitó: en silencio, y que el Cerebro tampoco la prometa.
+        p.db.ejecutar("UPDATE interacciones SET estado_atencion = 'ignorado' WHERE id = ? "
+                      "AND estado_atencion = 'nuevo'", (interaccion_id,))
+        return None
+    # La que falló se vuelve a intentar; a la que nadie encontró, un link nuevo le sirve.
+    reintentar = existente is not None and (existente["estado"] == "fallida" or
+                                            bool(url_pedido) and existente["estado"] == "espera_link")
+    if existente is not None and not reintentar:
         en_camino = p.db.uno("SELECT id FROM pedidos_cancion WHERE cancion_id = ? AND estado IN "
                              "('recibido','espera_link','en_produccion','lista') ORDER BY creado_en LIMIT 1",
                              (existente["id"],))
@@ -223,19 +240,70 @@ def desde_chat(p: "NucleoPersonaje", *, persona_id: int, interaccion_id: int, te
         encolar_cancion(p, dict(p.db.uno("SELECT * FROM pedidos_cancion WHERE id = ?", (pedido_id,))))
     elif existente is None or existente["estado"] != "en_cocina":
         if existente is not None:
-            p.db.ejecutar("UPDATE canciones SET estado = 'en_cocina' WHERE id = ?", (existente["id"],))
+            _volver_a_cocinar(p, existente["id"], url_pedido, ahora)
         p.cocina_encolar(existente["id"] if existente is not None else cancion_id, PRIORIDAD_COCINA_CHAT)
     return pedido_id
 
 
-def _ya_conocida(p: "NucleoPersonaje", titulo: str, artista: str | None) -> dict | None:
-    """La canción si ya existe (en camino o cocinada): mismo título y, si se dio, mismo artista."""
-    nt, na = normalizar(titulo), normalizar(artista or "")
-    for c in p.db.todos("SELECT id, titulo, artista, estado FROM canciones WHERE estado IN "
-                        "('pedida','en_cocina','espera_link','lista') ORDER BY (estado = 'lista') DESC, id DESC"):
-        if normalizar(c["titulo"]) == nt and (not na or not c["artista"] or normalizar(c["artista"]) == na):
-            return dict(c)
-    return None
+def buscar(p: "NucleoPersonaje", titulo: str, artista: str | None, url: str | None = None,
+           *, estados: tuple[str, ...] = VIVAS) -> list[dict]:
+    """Las entradas de la misma canción (mismo título y, si los dos lo dicen, mismo artista; o mismo link cuando
+    a uno le falta el título), la que conviene reutilizar primero: en el orden de `estados` y la más nueva."""
+    nt, na, sin = normalizar(titulo), normalizar(artista or ""), normalizar(SIN_TITULO)
+    iguales = []
+    for c in p.db.todos("SELECT id, titulo, artista, fuente_url, estado FROM canciones ORDER BY id DESC"):
+        ct = normalizar(c["titulo"])
+        por_titulo = nt != sin and ct == nt and (not na or not c["artista"] or normalizar(c["artista"]) == na)
+        # Dos títulos distintos con el mismo link no se funden: el link puede ser una lista o estar mal puesto.
+        por_link = bool(url) and c["fuente_url"] == url and (ct == nt or sin in (ct, nt))
+        if c["estado"] in estados and (por_titulo or por_link):
+            iguales.append(dict(c))
+    return sorted(iguales, key=lambda c: estados.index(c["estado"]))
+
+
+def _volver_a_cocinar(p: "NucleoPersonaje", cancion_id: int, url: str | None, ahora: int) -> None:
+    p.db.ejecutar("UPDATE canciones SET estado = 'en_cocina', fuente_url = COALESCE(?, fuente_url) WHERE id = ?",
+                  (url, cancion_id))
+    p.db.ejecutar("UPDATE pedidos_cancion SET estado = 'en_produccion', actualizado_en = ? "
+                  "WHERE cancion_id = ? AND estado = 'espera_link'", (ahora, cancion_id))
+
+
+def _descartar(p: "NucleoPersonaje", cancion_id: int, motivo: str, *, reemplazo: int | None = None) -> None:
+    """La entrada sale del catálogo sin borrar su historia. Sus pedidos pasan al reemplazo, si hay."""
+    ahora = p.reloj.ahora()
+    p.db.ejecutar("UPDATE canciones SET estado = 'descartada' WHERE id = ?", (cancion_id,))
+    p.db.ejecutar("UPDATE tareas SET estado = 'cancelada', error = ?, terminada_en = ? "
+                  "WHERE cancion_id = ? AND estado = 'pendiente'", (motivo, ahora, cancion_id))
+    if reemplazo is None:
+        p.db.ejecutar("UPDATE pedidos_cancion SET estado = 'descartada', actualizado_en = ? "
+                      f"WHERE cancion_id = ? AND estado IN {PEDIDOS_ABIERTOS}", (ahora, cancion_id))
+    else:
+        p.db.ejecutar("UPDATE pedidos_cancion SET cancion_id = ?, estado = 'lista', actualizado_en = ? "
+                      f"WHERE cancion_id = ? AND estado IN {PEDIDOS_ABIERTOS}", (reemplazo, ahora, cancion_id))
+
+
+def _reemplazar_anteriores(p: "NucleoPersonaje", cancion_id: int) -> None:
+    """Ya hay una versión lista: las entradas anteriores de la misma canción salen del catálogo."""
+    nueva = p.db.uno("SELECT titulo, artista, fuente_url FROM canciones WHERE id = ?", (cancion_id,))
+    for vieja in buscar(p, nueva["titulo"], nueva["artista"], nueva["fuente_url"]):
+        # Sin artista en la nueva no se sabe si la vieja de «otro artista» es la misma: se queda.
+        de_otro = vieja["artista"] and normalizar(vieja["artista"]) != normalizar(nueva["artista"] or "") \
+            and vieja["fuente_url"] != nueva["fuente_url"]
+        if vieja["id"] < cancion_id and not de_otro:
+            _descartar(p, vieja["id"], "llegó una versión nueva", reemplazo=cancion_id)
+
+
+def borrar(p: "NucleoPersonaje", titulo: str, artista: str | None) -> list[dict]:
+    """El manager borra una canción: todas sus entradas, sus pedidos, lo que iba a sonar y lo que suena."""
+    with p.db.tx():
+        entradas = buscar(p, titulo, artista)
+        for c in entradas:
+            _descartar(p, c["id"], "el manager borró la canción")
+    for c in entradas:
+        for t in p.db.todos("SELECT id FROM tareas WHERE cancion_id = ? AND estado IN ('tomada','sonando')",
+                            (c["id"],)):
+            p.fila.interrumpir(t["id"], "el manager borró la canción")
+    return [{"id": c["id"], "titulo": c["titulo"], "artista": c["artista"]} for c in entradas]
 
 
 def _cantada_hoy(p: "NucleoPersonaje", cancion_id: int) -> bool:
@@ -249,15 +317,28 @@ def desde_manager(p: "NucleoPersonaje", *, titulo: str, artista: str | None, url
     if cuando not in PRIORIDAD_CANCION:
         raise InvarianteRota("cuando_invalido", "cuando debe ser ya, entre_bloques o al_cierre")
     ahora = p.reloj.ahora()
+    texto = f"{titulo} — {artista or ''}".strip(" —")
     with p.db.tx():
-        cancion_id = p.db.ejecutar(
-            "INSERT INTO canciones (titulo, artista, fuente_url, estado, creada_en) VALUES (?, ?, ?, 'en_cocina', ?)",
-            (titulo, artista, url, ahora)).lastrowid
+        actual = next(iter(buscar(p, titulo, artista, url)), None)
+        if actual and url and url != actual["fuente_url"] and actual["estado"] in ("lista", "en_cocina", "pedida"):
+            artista, actual = artista or actual["artista"], None      # otro link: otra versión
+        lista = actual is not None and actual["estado"] == "lista"
+        if actual is None:
+            cancion_id = p.db.ejecutar(
+                "INSERT INTO canciones (titulo, artista, fuente_url, estado, creada_en) "
+                "VALUES (?, ?, ?, 'en_cocina', ?)", (titulo, artista, url, ahora)).lastrowid
+        else:
+            cancion_id = actual["id"]
+            if not lista:
+                _volver_a_cocinar(p, cancion_id, url, ahora)
         pedido_id = p.db.ejecutar(
             "INSERT INTO pedidos_cancion (origen, texto_original, comando_id, cancion_id, estado, cuando, creado_en, "
-            " actualizado_en) VALUES ('manager', ?, ?, ?, 'en_produccion', ?, ?, ?)",
-            (f"{titulo} — {artista or ''}".strip(" —"), comando_id, cancion_id, cuando, ahora, ahora)).lastrowid
-    p.cocina_encolar(cancion_id, PRIORIDAD_COCINA_MANAGER)
+            " actualizado_en) VALUES ('manager', ?, ?, ?, ?, ?, ?, ?)",
+            (texto, comando_id, cancion_id, "lista" if lista else "en_produccion", cuando, ahora, ahora)).lastrowid
+    if not lista:
+        p.cocina_encolar(cancion_id, PRIORIDAD_COCINA_MANAGER)
+    elif cuando != "al_cierre":
+        encolar_cancion(p, dict(p.db.uno("SELECT * FROM pedidos_cancion WHERE id = ?", (pedido_id,))))
     return pedido_id
 
 
@@ -274,6 +355,8 @@ def cancion_lista(p: "NucleoPersonaje", cancion_id: int, *, archivo_ref: str, sh
         c = p.db.uno("SELECT estado FROM canciones WHERE id = ?", (cancion_id,))
         if c is None:
             raise NoEncontrado("cancion", f"no existe la canción {cancion_id}")
+        if c["estado"] == "descartada":
+            return None      # la borraron mientras se cocinaba: no resucita
         if c["estado"] != "lista":
             p.db.ejecutar(
                 "UPDATE canciones SET estado = 'lista', archivo_ref = ?, sha256 = ?, duracion_ms = ?, bpm = ?, "
@@ -290,8 +373,10 @@ def cancion_lista(p: "NucleoPersonaje", cancion_id: int, *, archivo_ref: str, sh
                 canto.guardar_letra(p, cancion_id, letra)
             p.db.ejecutar("UPDATE pedidos_cancion SET estado = 'lista', actualizado_en = ? "
                           "WHERE cancion_id = ? AND estado = 'en_produccion'", (ahora, cancion_id))
+            _reemplazar_anteriores(p, cancion_id)
     pedido = p.db.uno("SELECT * FROM pedidos_cancion WHERE cancion_id = ? AND estado = 'lista' "
-                      "ORDER BY creado_en LIMIT 1", (cancion_id,))
+                      "ORDER BY CASE cuando WHEN 'ya' THEN 0 WHEN 'entre_bloques' THEN 1 ELSE 2 END, "
+                      "creado_en LIMIT 1", (cancion_id,))
     if pedido and pedido["cuando"] != "al_cierre":
         return encolar_cancion(p, dict(pedido))
     return None
@@ -302,7 +387,8 @@ def cancion_no_encontrada(p: "NucleoPersonaje", cancion_id: int) -> None:
     pedido = p.db.uno("SELECT id, persona_id FROM pedidos_cancion WHERE cancion_id = ? AND estado = 'en_produccion'",
                       (cancion_id,))
     with p.db.tx():
-        p.db.ejecutar("UPDATE canciones SET estado = 'espera_link' WHERE id = ?", (cancion_id,))
+        p.db.ejecutar("UPDATE canciones SET estado = 'espera_link' WHERE id = ? AND estado <> 'descartada'",
+                      (cancion_id,))
         if pedido is None:
             return
         if pedido["persona_id"] is None:
@@ -327,9 +413,16 @@ def encolar_cancion(p: "NucleoPersonaje", pedido: dict) -> int | None:
         "titulo": c["titulo"], "artista": c["artista"] or "", "nombre": _nombre(p, pedido["persona_id"]),
         "archivo": c["archivo_ref"], "duracion_ms": c["duracion_ms"],
     }
-    return p.encolar_receta("cancion", tipo="cancion", prioridad=PRIORIDAD_CANCION[pedido["cuando"]],
-                            clave=f"cancion-{sesion['id']}-{c['id']}", variables=variables, cancion_id=c["id"],
-                            payload={"pedido_id": pedido["id"]})
+    prioridad = PRIORIDAD_CANCION[pedido["cuando"]]
+    clave = f"cancion-{sesion['id']}-{c['id']}"
+    previa = p.db.uno("SELECT terminada_en FROM tareas WHERE clave_idempotencia = ?", (clave,))
+    if previa and previa["terminada_en"] is not None and pedido["creado_en"] >= previa["terminada_en"]:
+        clave += f"-p{pedido['id']}"      # se volvió a pedir después de que sonara o la saltaran
+    tarea_id = p.encolar_receta("cancion", tipo="cancion", prioridad=prioridad, clave=clave, variables=variables,
+                                cancion_id=c["id"], payload={"pedido_id": pedido["id"]})
+    p.db.ejecutar("UPDATE tareas SET prioridad = MIN(prioridad, ?) WHERE id = ? AND estado = 'pendiente'",
+                  (prioridad, tarea_id))
+    return tarea_id
 
 
 def encolar_listas(p: "NucleoPersonaje", *, al_cierre: bool = False) -> list[int]:
