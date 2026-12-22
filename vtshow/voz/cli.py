@@ -64,8 +64,8 @@ def _describir_cache(cache: dict) -> str:
     """Cuánto pesa la caché de audio y contra qué tope (#128): el comando del manager para saber si el NAS se va llenando."""
     tope = cache.get("tope_bytes")
     if not tope:
-        return f"  {cache['audios']} audios, {_mb(cache['bytes'])}, sin tope (VTSHOW_VOZ_CACHE_MAX_MB o voz.cache_max_mb lo fija)"
-    return (f"  {cache['audios']} audios, {_mb(cache['bytes'])} de un tope de {_mb(tope)} "
+        return f"  {cache['audios']} audios ({cache.get('mp3', 0)} en MP3), {_mb(cache['bytes'])}, sin tope (VTSHOW_VOZ_CACHE_MAX_MB o voz.cache_max_mb lo fija)"
+    return (f"  {cache['audios']} audios ({cache.get('mp3', 0)} en MP3), {_mb(cache['bytes'])} de un tope de {_mb(tope)} "
             f"({100 * cache['bytes'] / tope:.0f} %); se poda lo menos usado al pasarlo un 10 %")
 
 

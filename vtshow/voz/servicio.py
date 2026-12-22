@@ -65,9 +65,10 @@ def _patron_de(escrito: str) -> re.Pattern:
     return re.compile(rf"(?<![\w@/]){cuerpo}(?![\w/]|\.\w)", re.IGNORECASE)
 
 
-# El tope de la caché de audio (#128). Cada audio es un WAV decodificado a 44,1 kHz (~90 KB por segundo): a 8 minutos de
-# voz por hora son unos 40 MB por hora de show. 2 GB alcanzan para ~50 horas de voz y el NAS no se llena; el manager lo
-# cambia con `voz.cache_max_mb` del personaje o con VTSHOW_VOZ_CACHE_MAX_MB (0 = sin tope).
+# El tope de la caché de audio (#128). El `limpio` de ElevenLabs se guarda como el MP3 que llegó (~16 KB por segundo, el
+# manager eligió MP3 el 22 dic); un `fx` o la voz local, como WAV a 44,1 kHz (~90 KB por segundo): a 8 minutos de voz por
+# hora son unos 8 MB por hora de show de `limpio` más lo que pesen los `fx`. 2 GB alcanzan para cientos de horas de voz y
+# el NAS no se llena; el manager lo cambia con `voz.cache_max_mb` del personaje o con VTSHOW_VOZ_CACHE_MAX_MB (0 = sin tope).
 CACHE_MAX_MB_DEFECTO = 2048
 # Se poda al pasar el tope un 10 % o, aunque no se pase, una vez por hora; nunca más de una vez por minuto.
 CACHE_HOLGURA = 1.10

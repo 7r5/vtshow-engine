@@ -201,3 +201,54 @@ def test_la_cache_nota_que_la_poda_se_lleve_lo_de_la_fila(tmp_path):
     detecta(lambda mp: mp.setattr(CacheVoz, "podar", lambda self, max_bytes, **kw: real(self, max_bytes)),
             lambda: test_voz_cache_tope.verificar_lo_protegido_no_se_poda_aunque_solo_ya_pase_del_tope(
                 tmp_path / str(next(carpetas))))
+
+
+# ── la caché guarda el MP3 que llegó (#128) ───────────────────────
+
+def _ruptura_guarda_wav_aunque_llego_mp3():
+    real = CacheVoz.guardar
+    return lambda self, tipo, k, audio, **meta: real(self, tipo, k, Audio(audio.muestras, audio.frecuencia), **meta)
+
+
+def _ruptura_el_filtro_hereda_el_mp3():
+    from dataclasses import replace
+    real = filtros.aplicar
+    return lambda audio, filtro, parametros=None: replace(real(audio, filtro, parametros), mp3=audio.mp3)
+
+
+def _leer_mp3_sin_revisar(self, tipo, k):
+    try:
+        return Audio.desde_mp3(self._existente(tipo, k).read_bytes())
+    except Exception:
+        return None
+
+
+def _peso_sin_mp3(self):
+    return list(self.carpeta.rglob("*.wav")) if self.carpeta.is_dir() else []
+
+
+MUTACIONES_DE_CACHE_MP3 = {
+    "se guarda el WAV aunque el proveedor mandó MP3": (
+        "verificar_el_limpio_se_guarda_como_el_mp3_que_llego",
+        lambda mp: mp.setattr(CacheVoz, "guardar", _ruptura_guarda_wav_aunque_llego_mp3()), ()),
+    "un audio con filtro hereda el MP3 del limpio": (
+        "verificar_un_fx_y_lo_que_no_es_mp3_se_guardan_como_wav",
+        lambda mp: mp.setattr(filtros, "aplicar", _ruptura_el_filtro_hereda_el_mp3()), ()),
+    "se sirve un MP3 sin revisar su SHA-256": (
+        "verificar_un_mp3_danado_no_se_sirve",
+        lambda mp: mp.setattr(CacheVoz, "leer", _leer_mp3_sin_revisar), ()),
+    "el peso y la poda no ven los MP3": (
+        "verificar_la_poda_y_el_peso_cuentan_los_mp3",
+        lambda mp: mp.setattr(CacheVoz, "_audios", _peso_sin_mp3), ()),
+    "no se compara la duración al decodificar el MP3": (
+        "verificar_un_decodificador_que_falla_no_borra_el_mp3",
+        lambda mp: mp.setattr("vtshow.voz.cache.TOLERANCIA_DECODIFICACION_MS", 10 ** 9), ("otra_duracion",)),
+}
+
+
+@pytest.mark.parametrize("nombre", MUTACIONES_DE_CACHE_MP3)
+def test_la_cache_nota_que_se_rompa_una_regla_del_mp3(nombre, tmp_path):
+    import test_voz_cache_mp3
+    verificacion, parche, args = MUTACIONES_DE_CACHE_MP3[nombre]
+    carpetas = iter(range(100))
+    detecta(parche, lambda: getattr(test_voz_cache_mp3, verificacion)(tmp_path / str(next(carpetas)), *args))
