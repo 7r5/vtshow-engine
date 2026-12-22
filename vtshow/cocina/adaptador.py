@@ -16,13 +16,22 @@ from typing import Callable
 
 from ..errores import ErrorVtshow, InvarianteRota, NoAutenticado, NoEncontrado, SinPermiso
 from . import bpm as bpm_mod
-from . import entrega, envolvente, fuente, genero, letra, letra_internet
+from . import entrega, envolvente, fuente, genero, letra, letra_internet, letra_oida
 from .cliente import ClienteCocina, ErrorRed
 from .pc import Candado, ConfigPC, Diario, DiarioDanado, Proceso, Pulso, cocinas_vivas, lanzar, leer_cola, ultimo_json
 from .sinventana import sin_ventana
 
 log = logging.getLogger("vtshow.cocina")
 BPM_MIN, BPM_MAX = 40, 250          # lo que acepta la base
+
+
+def _con_lo_oido(c: letra_oida.Contraste | None) -> str:
+    """Lo que dijo la segunda señal (lo que Whisper sí oyó) para el aviso de la letra de internet; nada si no habló."""
+    if c is None or c.veredicto == letra_oida.SIN_DATOS:
+        return ""
+    if c.veredicto == letra_oida.CONFIRMA:
+        return f"; lo que Whisper oyó la confirma (coincide {c.coincidencia:.0%} de {c.palabras} palabras)"
+    return f"; lo que Whisper oyó ni la confirma ni la contradice (coincide {c.coincidencia:.0%} de {c.palabras} palabras)"
 
 
 @dataclass(frozen=True)
@@ -352,11 +361,14 @@ class Adaptador:
         elif not tr.genero:
             self._averiguar_genero(tr, datos, avisos)
 
-        crudo = self._letra_de_internet(tr, datos, duracion_ms, avisos)
+        try:
+            transcrita = json.loads((self.cfg.canciones / f"cancion-{kid}-letra.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            transcrita = None
+        crudo = self._letra_de_internet(tr, datos, duracion_ms, avisos, letra_oida.oidas_de(transcrita))
         if crudo is None:
-            try:
-                crudo = json.loads((self.cfg.canciones / f"cancion-{kid}-letra.json").read_text(encoding="utf-8"))
-            except (OSError, ValueError):
+            crudo = transcrita
+            if crudo is None:
                 avisos.append("sin letra: la cocina no dejó su transcripción")
         if crudo is not None:
             lineas, av = letra.a_milisegundos(crudo, duracion_ms)
@@ -369,9 +381,10 @@ class Adaptador:
             datos["avisos"] = [a[:300] for a in avisos[:10]]
         return datos
 
-    def _letra_de_internet(self, tr: Trabajo, datos: dict, duracion_ms: int, avisos: list[str]) -> dict | None:
-        """La letra con tiempos de internet, ALINEADA con la voz de esta canción (la envolvente que ya se midió); si no
-        encaja, no se usa. Regresa `{"lineas": [...]}` en segundos como la cocina, o None: entonces vale la que
+    def _letra_de_internet(self, tr: Trabajo, datos: dict, duracion_ms: int, avisos: list[str],
+                           oidas: list[letra_oida.Oida] | None = None) -> dict | None:
+        """La letra con tiempos de internet, ALINEADA con la voz de esta canción (la envolvente que ya se midió) y
+        contrastada con lo que Whisper sí oyó (`oidas`); si no encaja, no se usa. Regresa `{"lineas": [...]}` en segundos como la cocina, o None: entonces vale la que
         transcribió la cocina. Que falle o no encuentre NUNCA estorba la entrega."""
         if self.letras is None or not tr.artista:
             return None
@@ -385,7 +398,7 @@ class Adaptador:
             if hallada is None:
                 log.info("trabajo %s: no hay letra sincronizada en internet", tr.id)
                 return None
-            alineada = letra_internet.alinear(hallada, datos["boca"], duracion_ms)
+            alineada = letra_internet.alinear(hallada, datos["boca"], duracion_ms, oidas)
         except letra_internet.LetraNoDisponible as e:
             log.warning("trabajo %s: no pude buscar la letra: %s", tr.id, e)
             avisos.append(f"letra de internet: {e}"[:200])
@@ -399,7 +412,7 @@ class Adaptador:
             avisos.append(f"letra de internet: falló la búsqueda ({e.__class__.__name__})")
             return None
         avisos.append(f"letra de internet ({hallada.fuente}): {len(alineada.lineas)} líneas alineadas con la voz "
-                      f"(desfase {alineada.desfase_s:+.2f} s)")
+                      f"(desfase {alineada.desfase_s:+.2f} s){_con_lo_oido(alineada.contraste)}")
         return {"idioma": None, "lineas": alineada.lineas}
 
     def _averiguar_genero(self, tr: Trabajo, datos: dict, avisos: list[str]) -> None:
