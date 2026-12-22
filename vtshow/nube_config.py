@@ -145,11 +145,20 @@ def configurar(config: Path, ejecutar_con_entrada: Callable[[list[str], str], tu
     token = _token_valido(oculta("Pega aquí el código (no se ve al pegarlo) y Enter: "))
     clave, sal = pedir_claves(oculta, visible, salida)
     texto = texto_config(token, _obscurecer(ejecutar_con_entrada, clave), _obscurecer(ejecutar_con_entrada, sal))
-    escribir_privado(config, texto, forzar=forzar)
+    # Se escribe aparte, se prueba, y solo si la prueba sale bien reemplaza al archivo de verdad: una configuración que no
+    # se pudo probar (código de Google vencido, claves mal tecleadas, sin red) no queda a medias, y con --forzar la vieja sigue entera.
+    nuevo = config.with_name(config.name + ".nuevo")
+    escribir_privado(nuevo, texto, forzar=True)
+    try:
+        if ejecutar_con_config is not None and carpeta_local is not None:
+            for linea in probar(ejecutar_con_config(nuevo), carpeta_local=carpeta_local, marca=marca):
+                salida(f"✓ {linea}")
+        os.replace(nuevo, config)
+    except BaseException:
+        nuevo.unlink(missing_ok=True)
+        raise
     salida(f"✓ configuración escrita en {config} (permisos 0600).")
     if ejecutar_con_config is not None and carpeta_local is not None:
-        for linea in probar(ejecutar_con_config(config), carpeta_local=carpeta_local, marca=marca):
-            salida(f"✓ {linea}")
         salida("✓ la nube responde y cifra. Falta solo encender el servicio (docs/despliegue-nas.md, «La copia en la nube»).")
     return 0
 

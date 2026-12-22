@@ -276,6 +276,33 @@ def test_configurar_de_punta_a_punta_escribe_prueba_y_no_deja_nada_en_claro(tmp_
     assert not [p for p in almacen.rglob("*") if p.is_file()], "la prueba no deja archivos"
 
 
+def test_si_la_prueba_falla_no_queda_una_configuracion_a_medias_y_la_vieja_sigue_entera(tmp_path):
+    token = json.dumps({"access_token": "AT", "token_type": "Bearer", "refresh_token": "RT", "expiry": "2026-12-22T00:00:00Z"})
+    config = tmp_path / "config" / "rclone.conf"
+
+    def con_entrada(argumentos, texto):
+        r = subprocess.run([RCLONE, *argumentos], input=texto, capture_output=True, text=True)
+        return r.returncode, r.stdout + r.stderr
+
+    (tmp_path / "es-un-archivo").write_text("x")
+
+    def sin_nube(ruta):                  # la nube no responde: el almacenamiento al que apunta el remoto cifrado no se puede ni crear
+        return respaldo_nube.ejecutor(RCLONE, entorno={"RCLONE_CONFIG": str(ruta), "RCLONE_CONFIG_ALMACEN_TYPE": "alias",
+                                                       "RCLONE_CONFIG_ALMACEN_REMOTE": str(tmp_path / "es-un-archivo" / "almacen")})
+
+    larga, otra = "a" * 24, "b" * 24
+    for _ in range(2):                  # sin archivo previo, y con uno previo y --forzar
+        antes = config.read_text() if config.exists() else None
+        if antes is None:
+            config.parent.mkdir(parents=True, exist_ok=True)
+        with pytest.raises(respaldo_nube.NubeError):
+            nube_config.configurar(config, con_entrada, oculta=_teclas(token, larga, larga, otra, otra), visible=_teclas("n"),
+                                   salida=lambda _t: None, ejecutar_con_config=sin_nube, carpeta_local=tmp_path, marca="t", forzar=True)
+        assert sorted(p.name for p in config.parent.iterdir()) == (["rclone.conf"] if antes is not None else []), "sin restos de la prueba fallida"
+        assert (config.read_text() if config.exists() else None) == antes
+        config.write_text("[de-antes]\ntype = local\n")           # la segunda vuelta ya tiene una configuración de antes
+
+
 def test_la_prueba_se_da_cuenta_si_el_cifrado_de_nombres_no_esta_activo(tmp_path):
     almacen = tmp_path / "almacen"
     almacen.mkdir()
