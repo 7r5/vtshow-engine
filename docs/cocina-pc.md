@@ -23,6 +23,15 @@ API (NAS)  ──tomar──▶  adaptador  ──▶  cocina_completa.py  (yt-d
    comando. Si hay uno así **y** la carpeta de trabajo cambió hace menos de `sin_progreso_s`, se cuenta como una
    cocina viva y no se toma nada; si lleva más rato quieta, se sigue y `revisar` lo dice. Lo que dejó la propia
    cocina del adaptador no cuenta como ajeno. Para que vea todo, corre el adaptador con los mismos permisos.
+   **Probado en Windows real el 22 dic (#55), con las dos sesiones de verdad** (la cocina en la sesión interactiva y las sondas
+   desde SSH y desde una terminal sin elevar): mientras otra sesión cocina, `revisar` dice que otra cocina tiene el candado y que hay
+   una cocina viva, y `servir --una-vez` no toma trabajo; con un Python ilegible (de otro nivel de permisos) y la carpeta de trabajo
+   con actividad reciente, `revisar` lo cuenta como cocina viva aunque el candado salga libre; con todo parado, el candado queda
+   libre en las dos sesiones. **El candado se toma por ciclo** (`ciclo()` lo toma y lo suelta al terminar): un adaptador sirviendo en
+   espera, sin trabajo, no lo sostiene entre ciclos, y `revisar` dice «libre» aunque otra sesión esté esperando; solo se ve tomado
+   mientras una cocción real está en curso, que es cuando importa. Sin ver: la lectura simétrica exacta (la terminal del usuario
+   mirando una cocción lanzada por SSH), porque la descarga rebotó con el bot-check de YouTube esa noche; el mecanismo es el mismo
+   mutex `Global\` en las dos direcciones.
 2. **Toma el trabajo** (`POST /v1/cocina/tomar`: trae título, artista y link).
 3. **La fuente verificada.** Con link: solo YouTube, un video suelto, que no sea en vivo y que dure entre 45 s y
    12 min; se normaliza a `watch?v=<id>`. Sin link: busca y elige solo una subida claramente oficial (todo el
