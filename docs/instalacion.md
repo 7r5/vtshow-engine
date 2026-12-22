@@ -26,6 +26,7 @@ falta y cómo arreglarlo (al final hay una tabla de síntomas).
 | Núcleo (API), MCP, respaldos | el NAS, con Docker Compose | la fila, las bases y los tokens; el corazón del sistema |
 | Cerebro (opcional) | el NAS, un contenedor más | el LLM que propone las líneas; sin él el show sigue con frases de respaldo |
 | Ingesta de Twitch | el NAS, un contenedor más | lee el chat de Twitch y publica lo que el personaje escribe |
+| Ingesta de YouTube | el adaptador existe (`vtshow ingesta youtube`); aún sin servicio en el compose | lo mismo para el chat de YouTube Live, con su propio presupuesto de cuota |
 | Cocina | la PC, Python sin contenedor | envuelve a la cocina de canciones que ya existe en esa PC |
 | Pod de stream | la PC, Docker Desktop | dibuja el show (escenas + avatar) y lo entrega en un RTMP **local** |
 | Personaje | su propio repo privado | Biblia, recetas, escenas y límites; el motor no trae ninguno real |
@@ -39,14 +40,18 @@ Ninguna contraseña ni key se pega en el chat, en un issue ni en el repo: cada s
 directamente en su archivo, en la máquina donde corre (paso 2). Las cuentas que hacen falta:
 
 - **Twitch**: una aplicación en [dev.twitch.tv](https://dev.twitch.tv/console/apps) y la cuenta
-  del bot que escribirá en el chat, con su OAuth. Sus credenciales van en el paso 9.
+  del bot que escribirá en el chat, con su OAuth (y, si quieres subs, bits y canjes, un segundo
+  OAuth del canal). Sus credenciales van en el paso 9.
 - **ElevenLabs** (la voz): una cuenta y una voz creada; de ahí salen la API key y el id de la
   voz (paso 5). Sin esto el sistema funciona igual, con la voz local de pruebas.
 - **Un LLM** (el Cerebro, opcional): OpenAI o Meta (la key de Meta se crea en dev.meta.ai →
   API keys). Uno de los dos basta; se guarda en el paso 6.
-- **YouTube**: todavía no hay nada que crear. El motor aún no trae adaptador de YouTube (la
-  ingesta de chat hoy es solo la de Twitch, paso 9); cuando exista será otro cliente con su
-  secreto en `datos/secretos/`, como el de Twitch.
+- **YouTube** (opcional, se puede dejar para el final): un proyecto en Google Cloud con la
+  YouTube Data API v3 habilitada, un cliente OAuth y el canal autorizado con el scope
+  `https://www.googleapis.com/auth/youtube.force-ssl`; sus credenciales van en
+  `datos/secretos/youtube.yaml` (formato en [`ingesta-youtube.md`](ingesta-youtube.md)). El
+  adaptador ya existe, pero todavía no tiene servicio en el compose del NAS ni prueba con la
+  cuenta real del manager: la instalación completa funciona sin él.
 
 ## Paso 1. Qué necesita cada máquina
 
@@ -70,6 +75,7 @@ Todos los secretos de datos viven en `datos/secretos/`, con permisos 0600 (la ca
 | Key de la voz | `datos/secretos/elevenlabs.yaml` (`api_key`) | la escribe el manager en el archivo |
 | Id de la voz y términos protegidos | `datos/secretos/<slug>.yaml` (`elevenlabs_voz_id`, `terminos_protegidos`) | los escribe el manager en el archivo |
 | Credenciales de Twitch | `datos/secretos/twitch.yaml` | las escribe el manager en el archivo (paso 9) |
+| Credenciales de YouTube | `datos/secretos/youtube.yaml` | las escribe el manager en el archivo ([`ingesta-youtube.md`](ingesta-youtube.md)) |
 | URLs de monitores de Uptime Kuma | `datos/secretos/kuma.yaml` (opcional) | las escribe el manager en el archivo |
 | Token del Cerebro | `despliegue/.env`, como `VTSHOW_TOKEN_CEREBRO` | se copia del `token nuevo`, una sola vez |
 | Token de la ingesta | `despliegue/.env`, como `VTSHOW_TOKEN_INGESTA` | igual |
@@ -312,8 +318,11 @@ de la imagen: `chown 1000:1000 $VTSHOW_DATOS_HOST/secretos/twitch.yaml && chmod 
 (sin eso el archivo queda de root y la ingesta no puede leerlo ni reescribirlo al refrescar
 el token),
 el `access_token` y el `refresh_token` del OAuth del bot (scopes `user:read:chat`,
-`user:write:chat` y `channel:bot`) y los ids numéricos del canal y del bot; el formato exacto y
-cómo se refresca el token solo están en [`ingesta-twitch.md`](ingesta-twitch.md). El token del
+`user:write:chat` y `channel:bot`, más los dos de moderador que lista el documento) y los ids
+numéricos del canal y del bot; el OAuth del canal (`canal_access_token` y
+`canal_refresh_token`) es opcional: sin él el chat funciona y solo fallan subs, bits y canjes.
+El formato exacto, los scopes completos y cómo se refresca el token solo están en
+[`ingesta-twitch.md`](ingesta-twitch.md). El token del
 cliente `ingesta` (paso 5) va en `despliegue/.env` como `VTSHOW_TOKEN_INGESTA`, junto con
 `VTSHOW_PERSONAJE=<slug>`: el comando del servicio en el compose es
 `--personaje "${VTSHOW_PERSONAJE:-}"`, así que sin esa variable la ingesta arranca con el
