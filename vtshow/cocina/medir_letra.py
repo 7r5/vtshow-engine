@@ -16,10 +16,10 @@ import wave
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import envolvente, letra_oida
+from . import alinear_voz, envolvente, letra_oida
 from .genero import mismo_artista, mismo_titulo
-from .letra_internet import (PICO_MIN, PUNTAJE_MIN, PUNTAJE_MITAD_MIN, TEXTO, VOZ, Evaluacion, LetraNoDisponible,
-                             LetraRechazada, Letras, alinear, evaluar)
+from .letra_internet import (FORZADA, PICO_MIN, PUNTAJE_MIN, PUNTAJE_MITAD_MIN, TEXTO, VOZ, Evaluacion,
+                             LetraNoDisponible, LetraRechazada, Letras, alinear, evaluar)
 from .pc import ConfigPC
 
 @dataclass(frozen=True)
@@ -70,12 +70,18 @@ def _numeros(ev: Evaluacion) -> dict:
     return d
 
 
-def _usar(letra, boca: dict, dura_ms: int, oidas):
+def _usar(letra, boca: dict, dura_ms: int, oidas, forzar=None):
     """La letra ya puesta en sus tiempos, o None si no se usaría."""
     try:
-        return alinear(letra, boca, dura_ms, oidas)
+        return alinear(letra, boca, dura_ms, oidas, forzar)
     except LetraRechazada:
         return None
+
+
+def _forzar(alineador, cfg: ConfigPC, kid: int):
+    if alineador is None:
+        return None
+    return lambda textos: alineador(cfg.ruta_voz_original(kid), textos)
 
 
 def _duracion_ms(guia: Path) -> int:
@@ -83,8 +89,10 @@ def _duracion_ms(guia: Path) -> int:
         return round(w.getnframes() * 1000 / w.getframerate())
 
 
-def medir(cfg: ConfigPC, canciones: list[Cancion], letras: Letras) -> dict:
+def medir(cfg: ConfigPC, canciones: list[Cancion], letras: Letras, alineador=None) -> dict:
     """El informe (solo números). Nunca levanta por una canción: cada una dice por qué no se pudo medir."""
+    if alineador is None and cfg.alineador_python:
+        alineador = alinear_voz.Alineador(cfg.alineador_python, cfg.alineador_modelo)
     medidas: dict[int, dict] = {}              # kid → lo necesario para cruzar con las demás
     filas = []
     for c in canciones:
@@ -118,7 +126,7 @@ def medir(cfg: ConfigPC, canciones: list[Cancion], letras: Letras) -> dict:
             continue
         elegida, usada = 0, None                                    # la primera que sirva, como al cocinar
         for n, letra in enumerate(candidatas, 1):
-            usada = _usar(letra, boca, dura_ms, oidas)
+            usada = _usar(letra, boca, dura_ms, oidas, _forzar(alineador, cfg, c.kid))
             if usada is not None:
                 elegida = n
                 break
@@ -127,6 +135,10 @@ def medir(cfg: ConfigPC, canciones: list[Cancion], letras: Letras) -> dict:
         fila.update(estado="medida", dura_s=round(dura_ms / 1000), candidatas=len(candidatas), elegida=elegida,
                     aceptada=usada is not None, lineas=len(usada.lineas) if usada else 0,
                     misma_edicion=letra.misma_edicion, **_numeros(ev))
+        if usada is not None:
+            fila["modo"] = usada.modo                               # de dónde salieron de verdad los tiempos
+            if usada.aviso:
+                fila["sin_alinear"] = True
         medidas[c.kid] = {"cancion": c, "boca": boca, "dura_ms": dura_ms, "oidas": oidas, "letra": letra}
 
     medidas_ok = [f for f in filas if f.get("aceptada")]
@@ -144,7 +156,7 @@ def medir(cfg: ConfigPC, canciones: list[Cancion], letras: Letras) -> dict:
             letra = replace(b["letra"], misma_edicion=True)         # el peor caso: una mal rotulada en LRCLIB
             ev = evaluar(letra, a["boca"], a["dura_ms"], a["oidas"])
             ajenas["pares"] += 1
-            ajenas["aceptadas"] += int(_usar(letra, a["boca"], a["dura_ms"], a["oidas"]) is not None)
+            ajenas["aceptadas"] += int(_usar(letra, a["boca"], a["dura_ms"], a["oidas"], _forzar(alineador, cfg, i)) is not None)
             if ev.emparejado is not None:
                 ajenas["mayor_cobertura"] = max(ajenas["mayor_cobertura"], round(ev.emparejado.cobertura, 2))
             if ev.contraste is not None:
@@ -156,6 +168,7 @@ def medir(cfg: ConfigPC, canciones: list[Cancion], letras: Letras) -> dict:
             "verdaderas": {"medidas": len(medidas), "aceptadas": len(medidas_ok),
                            "por_voz": sum(f["modo"] == VOZ for f in medidas_ok),
                            "por_texto": sum(f["modo"] == TEXTO for f in medidas_ok),
+                           "por_voz_original": sum(f["modo"] == FORZADA for f in medidas_ok),
                            "veredictos_del_texto": veredictos},
             "ajenas": ajenas,
             "umbrales": {"puntaje_min": PUNTAJE_MIN, "pico_min": PICO_MIN, "puntaje_mitad_min": PUNTAJE_MITAD_MIN,

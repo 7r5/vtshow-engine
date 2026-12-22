@@ -34,6 +34,7 @@ import httpx
 from .. import __version__
 from ..nucleo import boca as boca_mod
 from . import letra_oida
+from .alinear_voz import AlineacionFallida, Palabra
 from .genero import mismo_artista, mismo_titulo
 from .letra_oida import Contraste, Emparejado, Oida
 
@@ -61,8 +62,16 @@ PEGAR_S = 0.7                   # si no, cada línea se pega al comienzo de voz 
 HUECO_LINEA_S = 0.4             # dos líneas no pueden empezar más juntas que esto
 MIN_LINEAS_PUESTAS = 8          # si quedan menos líneas que estas, no vale la pena
 MAX_CANDIDATAS = 5              # cuántas letras de cada búsqueda se prueban
+# Alineación forzada contra la voz original: qué líneas quedaron mal puestas
+DURA_MIN_S = 0.3                # una línea cantada no dura menos…
+LETRAS_POR_S_MAX = 30           # …ni se canta más rápido que esto: si no, quedó amontonada (sobra en esta versión)
+VOZ_BAJO_LINEA_MIN = 0.2        # y al menos esta parte de la línea tiene voz debajo
+DISCREPA_MAX_S = 10.0           # ni empieza más lejos que esto de donde Whisper oyó sus palabras
+FRACCION_PUESTAS_MIN = 0.5      # si queda menos de la mitad de la letra, esta letra no sirve
+COLA_S = 0.3                    # la línea se queda un momento después de su última palabra
 
-VOZ, TEXTO = "voz", "texto"     # de dónde salieron los tiempos
+VOZ, TEXTO, FORZADA = "voz", "texto", "forzada"     # de dónde salieron los tiempos
+Forzar = Callable[[list[str]], list[list[Palabra]]]
 
 
 class LetraNoDisponible(Exception):
@@ -95,8 +104,9 @@ class Alineada:
     pico: float                 # cuántas desviaciones robustas sobresale de los demás desfases
     lineas: list[dict]          # [{"inicio", "fin", "texto"}] en segundos
     contraste: Contraste | None = None   # lo que dijo la segunda señal (lo que Whisper sí oyó); None si no se le dio nada
-    modo: str = VOZ                     # VOZ o TEXTO
+    modo: str = VOZ                     # VOZ, TEXTO o FORZADA
     emparejado: Emparejado | None = None
+    aviso: str = ""                     # si se quiso alinear con la voz original y no se pudo
 
 
 @dataclass(frozen=True)
@@ -429,12 +439,27 @@ def evaluar(letra: Encontrada, boca: dict, duracion_ms: int, oidas: list[Oida] |
     return Evaluacion(desfase, puntaje, pico, (p1, p2), contraste, voz, rechazo, niveles, paso, modo, emparejado)
 
 
-def alinear(letra: Encontrada, boca: dict, duracion_ms: int, oidas: list[Oida] | None = None) -> Alineada:
-    """La letra con los tiempos de ESTA canción, o LetraRechazada con el porqué (ver `evaluar`)."""
+def alinear(letra: Encontrada, boca: dict, duracion_ms: int, oidas: list[Oida] | None = None,
+            forzar: Forzar | None = None) -> Alineada:
+    """La letra con los tiempos de ESTA canción, o LetraRechazada con el porqué (ver `evaluar`).
+
+    `evaluar` dice si la letra es de esta canción. Los tiempos los pone, si se da `forzar`, la alineación forzada contra
+    la voz original (línea por línea y palabra por palabra); si no la hay o falla, la voz o lo que Whisper oyó."""
     ev = evaluar(letra, boca, duracion_ms, oidas)
     if ev.rechazo is not None:
         raise LetraRechazada(ev.rechazo)
     dura_s = duracion_ms / 1000.0
+    aviso = ""
+    if forzar is not None:
+        texto = [e for e in letra.entradas if e.texto]
+        try:
+            puestas = forzar([e.texto for e in texto])
+        except AlineacionFallida as e:
+            log.warning("no pude alinear la letra con la voz original: %s", e)
+            aviso = f"no pude alinearla con la voz original ({e}): tiempos aproximados"
+        else:
+            lineas = _sobre_la_voz_original(texto, puestas, ev.niveles, ev.paso_s, dura_s, ev.emparejado)
+            return Alineada(0.0, ev.puntaje, ev.pico, lineas, ev.contraste, FORZADA, ev.emparejado)
     desfase, entradas = ev.desfase_s, letra.entradas
     if ev.modo == TEXTO:
         desfase, entradas = _tiempos_por_texto(letra.entradas, ev.emparejado,
@@ -442,17 +467,52 @@ def alinear(letra: Encontrada, boca: dict, duracion_ms: int, oidas: list[Oida] |
     lineas = _lineas(entradas, ev.niveles, ev.paso_s, desfase if ev.modo == VOZ else 0.0, dura_s)
     if ev.modo == TEXTO and len(lineas) < MIN_LINEAS_PUESTAS:
         raise LetraRechazada(f"con lo que Whisper oyó solo se pudieron colocar {len(lineas)} líneas")
-    return Alineada(desfase, ev.puntaje, ev.pico, lineas, ev.contraste, ev.modo, ev.emparejado)
+    return Alineada(desfase, ev.puntaje, ev.pico, lineas, ev.contraste, ev.modo, ev.emparejado, aviso)
 
 
-def elegir(candidatas: Iterable[Encontrada], boca: dict, duracion_ms: int,
-           oidas: list[Oida] | None = None) -> tuple[Encontrada, Alineada] | None:
+def _sobre_la_voz_original(texto: list[Entrada], puestas: list[list[Palabra]], niveles: bytes, paso: float,
+                           dura_s: float, emparejado: Emparejado | None) -> list[dict]:
+    """Las líneas en los tiempos de la alineación forzada, sin las que quedaron mal puestas. La alineación coloca TODO
+    el texto aunque sobre: lo que esta versión no canta sale amontonado, sin voz debajo o lejos de donde se oyó.
+    Cada línea lleva además `palabras` ([[posición en el texto, segundos]]) para partirla si es larga."""
+    voz = _segmentos_de_voz(niveles, paso)
+    oidas: dict[int, list[float]] = {}                 # línea → dónde dice lo oído que empieza
+    for a in emparejado.anclas if emparejado else []:
+        oidas.setdefault(a.linea, []).append(a.t_oida_s - (a.t_letra_s - texto[a.linea].inicio_s))
+    lineas: list[dict] = []
+    previo = -math.inf
+    for n, (entrada, palabras) in enumerate(zip(texto, puestas)):
+        if not palabras:
+            continue
+        ini, fin = max(0.0, palabras[0].inicio_s), min(palabras[-1].fin_s, dura_s)
+        if fin - ini < max(DURA_MIN_S, len(entrada.texto) / LETRAS_POR_S_MAX) or ini < previo + HUECO_LINEA_S:
+            continue
+        if sum(max(0.0, min(fin, b) - max(ini, a)) for a, b in voz) < VOZ_BAJO_LINEA_MIN * (fin - ini):
+            continue
+        if n in oidas and abs(ini - statistics.median(oidas[n])) > DISCREPA_MAX_S:
+            continue
+        marcas, pos = [], 0
+        for p in palabras:
+            marcas.append([pos, round(p.inicio_s, 3)])
+            pos += p.largo
+        lineas.append({"inicio": round(ini, 3), "fin": fin, "texto": " ".join(entrada.texto.split()), "palabras": marcas})
+        previo = ini
+    if len(lineas) < max(MIN_LINEAS_PUESTAS, FRACCION_PUESTAS_MIN * len(texto)):
+        raise LetraRechazada(f"sobre la voz original solo se pudieron colocar {len(lineas)} de {len(texto)} líneas")
+    for k, linea in enumerate(lineas):
+        siguiente = lineas[k + 1]["inicio"] if k + 1 < len(lineas) else dura_s
+        linea["fin"] = round(min(linea["fin"] + COLA_S, siguiente, dura_s), 3)
+    return lineas
+
+
+def elegir(candidatas: Iterable[Encontrada], boca: dict, duracion_ms: int, oidas: list[Oida] | None = None,
+           forzar: Forzar | None = None) -> tuple[Encontrada, Alineada] | None:
     """La primera candidata que se puede usar. None si no hubo ninguna; LetraRechazada, con el porqué de la primera (la
     más parecida a lo pedido), si ninguna sirve."""
     primero: LetraRechazada | None = None
     for letra in candidatas:
         try:
-            return letra, alinear(letra, boca, duracion_ms, oidas)
+            return letra, alinear(letra, boca, duracion_ms, oidas, forzar)
         except LetraRechazada as e:
             primero = primero or e
     if primero is not None:

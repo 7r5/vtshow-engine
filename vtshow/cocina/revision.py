@@ -176,6 +176,17 @@ def revisar(cfg: ConfigPC, cliente: ClienteHttp | None, metadatos: fuente.Metada
             ok(False, "", f"no puedo correr {nombre} ({exe}): {e}")
     if desafios is not None:
         r.extend(desafios.comprobar(cfg.python, cfg.yt_dlp))
+    if cfg.letra_por_internet and cfg.alineador_python:
+        try:
+            sal = subprocess.run([cfg.alineador_python, "-c", "import stable_whisper, faster_whisper"],
+                                 capture_output=True, text=True, timeout=120, **sin_ventana())
+            ok(sal.returncode == 0, f"alineador de la letra listo: {cfg.alineador_python}",
+               f"el python del alineador no puede importar stable_whisper y faster_whisper ({cfg.alineador_python}): "
+               f"{(sal.stderr or '').strip().splitlines()[-1][:120] if (sal.stderr or '').strip() else sal.returncode}")
+        except (OSError, subprocess.SubprocessError) as e:
+            ok(False, "", f"no puedo correr el python del alineador ({cfg.alineador_python}): {e}")
+    elif cfg.letra_por_internet:
+        r.append((True, "ojo: sin `alineador_python` la letra de internet va con tiempos aproximados (docs/cocina-pc.md)"))
     c = Candado(cfg.estado / "cocina.lock", cfg.mutex)
     libre = c.tomar()
     c.soltar()
@@ -235,7 +246,7 @@ def revisar(cfg: ConfigPC, cliente: ClienteHttp | None, metadatos: fuente.Metada
                 artista, titulo, h.fuente if h else "", sum(1 for e in h.entradas if e.texto) if h else 0,
                 h.duracion_s if h else 0, dura_video),
                f"letra por internet: LRCLIB no tiene una letra con tiempos de «{artista} {titulo}» que dure lo del video "
-               "(se usará la que transcriba la cocina)")
+               "(al cocinar se prueban otras versiones; si ninguna cuadra, la canción sale sin letra)")
         except letra_internet.LetraNoDisponible as e:
             ok(False, "", f"letra por internet: no pude consultar LRCLIB ({e})")
     elif not cfg.letra_por_internet:

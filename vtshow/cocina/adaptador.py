@@ -16,7 +16,7 @@ from typing import Callable
 
 from ..errores import ErrorVtshow, InvarianteRota, NoAutenticado, NoEncontrado, SinPermiso
 from . import bpm as bpm_mod
-from . import entrega, envolvente, fuente, genero, intro, letra, letra_internet, letra_oida
+from . import alinear_voz, entrega, envolvente, fuente, genero, intro, letra, letra_internet, letra_oida, partir
 from .cliente import ClienteCocina, ErrorRed
 from .pc import Candado, ConfigPC, Diario, DiarioDanado, Proceso, Pulso, cocinas_vivas, lanzar, leer_cola, ultimo_json
 from .sinventana import sin_ventana
@@ -39,6 +39,9 @@ def _aviso_de_letra(hallada: letra_internet.Encontrada, alineada: letra_internet
     otra = ""
     if not hallada.misma_edicion:
         otra = f"; es de otra versión ({hallada.artista or 'sin artista'}, {round(hallada.duracion_s)} s): revísala"
+    if alineada.modo == letra_internet.FORZADA:
+        return (f"letra de internet ({hallada.fuente}): {len(alineada.lineas)} líneas, alineadas con la voz "
+                f"original{otra}")
     if alineada.modo == letra_internet.TEXTO:
         e = alineada.emparejado
         return (f"letra de internet ({hallada.fuente}): {len(alineada.lineas)} líneas, con los tiempos puestos según lo "
@@ -132,9 +135,12 @@ class Adaptador:
                  duracion: Callable[[Path], float | None] | None = None,
                  procesos_vivos: Callable | None = None, generos: genero.Generos | None = None,
                  diario: Diario | None = None, letras: letra_internet.Letras | None = None,
-                 letras_activas: Callable[[], bool] | None = None):
+                 letras_activas: Callable[[], bool] | None = None,
+                 alineador: Callable[[Path, list[str]], list] | None = None):
         self.cfg, self.cliente, self.metadatos, self.t = cfg, cliente, metadatos, tiempos
         self.generos, self.letras, self.letras_activas = generos, letras, letras_activas
+        self.alineador = alineador or (alinear_voz.Alineador(cfg.alineador_python, cfg.alineador_modelo)
+                                       if cfg.alineador_python else None)
         self.candado = candado or Candado(cfg.estado / "cocina.lock", cfg.mutex)
         self.diario = diario or Diario(cfg.estado / "trabajo-en-curso.json")
         self.duracion = duracion or self._ffprobe
@@ -434,7 +440,7 @@ class Adaptador:
             if crudo is None:
                 avisos.append("sin letra: la cocina no dejó su transcripción")
         if crudo is not None:
-            lineas, av = letra.a_milisegundos(crudo, duracion_ms)
+            lineas, av = letra.a_milisegundos(partir.en_pedazos(crudo), duracion_ms)
             avisos += av
             if lineas:
                 datos["letra"] = lineas
@@ -478,9 +484,13 @@ class Adaptador:
         if not datos.get("boca"):
             avisos.append("letra de internet sin buscar: sin envolvente de la voz no hay con qué validarla")
             return None
+        forzar = None
+        if self.alineador is not None:
+            def forzar(textos, voz=self.cfg.ruta_voz_original(tr.kid)):
+                return self.alineador(voz, textos)
         try:
             elegida = letra_internet.elegir(self.letras.candidatas(tr.titulo, tr.artista, duracion_ms / 1000.0),
-                                            datos["boca"], duracion_ms, oidas)
+                                            datos["boca"], duracion_ms, oidas, forzar)
             if elegida is None:
                 log.info("trabajo %s: no hay letra sincronizada en internet", tr.id)
                 return None
@@ -497,6 +507,8 @@ class Adaptador:
             avisos.append(f"letra de internet: falló la búsqueda ({e.__class__.__name__})")
             return None
         avisos.append(_aviso_de_letra(*elegida))
+        if elegida[1].aviso:
+            avisos.append(f"letra de internet: {elegida[1].aviso}"[:200])
         return {"idioma": None, "lineas": elegida[1].lineas}
 
     def _averiguar_genero(self, tr: Trabajo, datos: dict, avisos: list[str]) -> None:

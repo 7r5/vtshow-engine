@@ -10,6 +10,7 @@ from vtshow.cocina import letra_oida as lo
 from vtshow.cocina.letra_internet import (TEXTO, VOZ, Encontrada, LetraRechazada, alinear, evaluar,
                                           parsear_lrc)
 from vtshow.cocina.letra_oida import Oida, contrastar, oidas_de, palabras
+from vtshow.cocina.partir import cortar
 
 from cocina_comun import pedir
 from test_cocina_adaptador import alarmas, cancion, cliente, raiz  # noqa: F401  (fixtures)
@@ -342,7 +343,8 @@ def test_en_la_entrega_lo_que_whisper_oyo_confirma_la_letra_de_internet_y_se_avi
     lo_oido_en_archivo(tmp_path, monkeypatch, lo_que_oyo_whisper(verdad, 9, voc, acierto=0.6))
     cid = pedir(p, titulo="Amor eterno", artista="Alguien")
     entregar(raiz, cliente, nucleo, monkeypatch, LetrasFalsas(letra))
-    assert cancion(p, cid)["estado"] == "lista" and len(lineas_de(p, cid)) == 30
+    assert cancion(p, cid)["estado"] == "lista"
+    assert [x["texto"] for x in lineas_de(p, cid)] == [c for _, _, t in verdad for c in cortar(t)], "las 30, en pedazos"
     avisos = alarmas(p)
     assert any("30 líneas alineadas con la voz (desfase +1.70 s); lo que Whisper oyó la confirma (coincide " in a for a in avisos), avisos
 
@@ -356,7 +358,7 @@ def test_en_la_entrega_si_lo_oido_cae_en_otro_sitio_la_letra_de_internet_se_pone
     cid = pedir(p, titulo="Amor eterno", artista="Alguien")
     entregar(raiz, cliente, nucleo, monkeypatch, LetrasFalsas(letra))
     ls = lineas_de(p, cid)
-    assert cancion(p, cid)["estado"] == "lista" and {x["texto"] for x in ls} <= {t for _, _, t in verdad}, "la de internet"
+    assert cancion(p, cid)["estado"] == "lista" and {x["texto"] for x in ls} <= {c for _, _, t in verdad for c in cortar(t)}
     assert abs(ls[0]["inicio_ms"] - (verdad[0][0] + 8.0) * 1000) <= 1600, ls[0]
     assert any("con los tiempos puestos según lo que Whisper oyó" in a for a in alarmas(p)), alarmas(p)
 
