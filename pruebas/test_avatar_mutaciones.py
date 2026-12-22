@@ -77,7 +77,12 @@ MOTOR = [
      "estado.movimiento[bocaAbierta ? \"callada\" : \"hablando\"]"),
     ("movimiento en radianes por segundo, no Hz", "Math.sin(2 * Math.PI * m.x_frec * s)", "Math.sin(m.x_frec * s)"),
     ("movimiento sin amplitud en Y", "y: m.y_amp * Math.sin", "y: Math.sin"),
-    ("«None» se mueve igual", "if (SIN_MOVIMIENTO.has(m.tipo.toLowerCase())) return { x: 0, y: 0 };", ""),
+    ("Float dibujado como Wobble (tiembla)", 'if (tipo === "float") {', "if (false) {"),
+    ("Float sin tope de amplitud", "Math.min(Math.abs(amp), flotar.amplitud_px)", "Math.abs(amp)"),
+    ("Float siempre hacia el mismo lado", "Math.sign(amp) * ", ""),
+    ("Float mueve un eje sin frecuencia", "(frec ? Math.sign(amp)", "(true ? Math.sign(amp)"),
+    ("la pose no pasa el flotar del paquete", "msEnEstado, flotar);", "msEnEstado);"),
+    ("«None» se mueve igual", "if (SIN_MOVIMIENTO.has(tipo)) return { x: 0, y: 0 };", ""),
     ("respiración con otro periodo", "(2 * Math.PI * ms) / periodo_ms", "(Math.PI * ms) / periodo_ms"),
     ("respiración sin apagarse con amplitud 0", "if (!amplitud_px) return 0;", ""),
     # ── balanceo ──

@@ -201,7 +201,7 @@ sincronía). Todo se probó con un modelo sintético de 40 estados (`pruebas/mod
 | La guía, de respaldo | Si el plan no trae envolvente (`boca_por = «guia»`), la guía se baja, se verifica su SHA-256, se decodifica solo para sacar un RMS (ventanas de 10 ms) y se descarta; se lee en `cursor + guia_adelanto_ms` (el 630 ms). Nunca hay un nodo suyo conectado a la salida; `guia_al_aire` se reporta de lo que está conectado de verdad | Una guía al aire suena a dos voces: que sea estructuralmente imposible, no solo vigilada. Sin guía, la boca sigue la mezcla |
 | La boca, binaria | Abre al cruzar el umbral, cierra bajo `umbral − histeresis` y no cambia más seguido que `suavizado_ms`. Dos juegos de umbrales en `avatar.yaml`: `umbral_envolvente` 0.06 / `histeresis_envolvente` 0.02 (la envolvente es relativa a la voz más fuerte; el par salió del veredicto a oído del manager en el #20, 2026-12-21: el más sensible de los medidos en el PR #113) y `umbral` 0.08 / `histeresis` 0.02 (volumen absoluto: la voz que habla y la guía de respaldo) | La cocina ya pone en 0 lo que está −26 dB bajo la voz fuerte; `avatar.yaml` manda sobre los `sensibilidad`/`retardo` del Remix, que se guardan pero no se usan |
 | Balanceo | `x = rampa·amplitud·sen(2πφ)`, `y = −rampa·rebote·\|sen(πφ)\|`, `φ = (t − desfase)/(tiempo/golpes)`; rampa de 2 tiempos al entrar y al salir. La cara sin perfil usa el `por_defecto` del plan y, si no, el de `avatar.yaml` | El perfil por cara es de `canto.yaml`; sin rampa el avatar salta al empezar y al cerrar. Un perfil roto no hace desaparecer al avatar (había un NaN: ya se atrapa) |
-| Movimiento del modelo | Cada estado trae `movimiento{callada,hablando}`; «Wobble» es un seno por eje (amplitud y frecuencia en Hz). Un tipo que no conocemos se dibuja como Wobble y sale como aviso | Mejor mover que congelar, pero que se note |
+| Movimiento del modelo | Cada estado trae `movimiento{callada,hablando}`; «Wobble» es un seno por eje (amplitud y frecuencia en Hz); «Float» es un vaivén lento con números del paquete (`flotar`, #21). Un tipo que no conocemos se dibuja como Wobble y sale como aviso | Mejor mover que congelar, pero que se note |
 | Memoria | Los PNG se decodifican ya al tamaño de pantalla y se guardan con un presupuesto en bytes (LRU, lo fijado nunca se suelta). Lo fijado es la base, la cara actual y las dos que siguen; la que sigue se precarga 4 s antes. Si lo fijado solo no cabe, se queda y se avisa | El modelo real pesa 130 MB y la RAM del pod es finita |
 | Una imagen que falta | El estado nuevo no se muestra hasta tener todas sus capas: se queda la cara anterior, el error se reporta y el avatar nunca se pinta a medias | Mejor la cara de antes que una cara rota en el aire |
 | Una canción no vuelve a empezar | La página recuerda las claves que ya empezaron a sonar (aunque se cierren) e ignora duplicados y reintentos; una carga fallida sí se puede reintentar | Mismo principio que el Conductor: repetir media canción es peor que cortarla |
@@ -257,9 +257,12 @@ estaba por arrancar en la misma máquina y esta foto no la necesitaba.
   los mismos 630 ms sobre la mezcla. Invertir el signo la atrasaría 630 ms, lo contrario de lo afinado.
   Queda la mirada final con una canción sin envolvente.
 - **«Wobble» y el único «Float»:** los 40 estados traen movimiento propio; 79 de las 80 fases son
-  «Wobble» y una sola es «Float» (en callada, amplitud vertical de 80.7 px a 10 Hz). La web la dibuja
-  como Wobble con esos mismos números y deja el aviso, como está decidido. Es el estado a comparar
-  contra el Remix cuando el manager mire.
+  «Wobble» y una sola es «Float» (en callada, amplitud vertical de 80.7 px a 10 Hz). Se dibujaba como
+  Wobble con esos mismos números y el manager, mirando el clip del #21 (2026-12-22), dijo «se ve que
+  tiembla mucho». Desde entonces «Float» es un **vaivén lento**: 16 px como máximo (nunca más que lo
+  que trae el modelo) y 4 s por vaivén, ajustable en `avatar.yaml` (`flotar: {amplitud_px,
+  periodo_ms}`). La frecuencia del modelo no se usa. No es la fórmula del Remix (no la tenemos): son
+  números propios que el manager confirma con un clip nuevo.
 - **Sincronía:** el paquete real no redefine `sincronia.ajuste_ms` (default 0). Con la página real el
   pod midió un desfase final de −25 ms el 2026-12-17 (umbral < 100 ms): no hay corrección que meter por
   ahora; la calibración fina sigue en el issue #20 y la remedición en el #19.

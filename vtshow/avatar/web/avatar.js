@@ -441,7 +441,7 @@ class Pagina {
     if (!e) return;
     const bal = c?.plan.balanceo;
     const pose = M.pose({
-      estado: e, msEnEstado: ahora - this.entroEn, bocaAbierta: this.boca.abierta, ahoraMs: ahora, respiracion: this.config.respiracion,
+      estado: e, msEnEstado: ahora - this.entroEn, bocaAbierta: this.boca.abierta, ahoraMs: ahora, respiracion: this.config.respiracion, flotar: this.config.flotar,
       canto: cantando && bal ? { cursorMs: cursor, bal, perfil: M.perfilDe(bal, e.nombre, this.config.balanceo), duracionMs: c.plan.duracion_ms } : null,
     });
     this.ultimaPose = pose;
