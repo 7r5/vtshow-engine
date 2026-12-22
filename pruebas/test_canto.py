@@ -189,6 +189,7 @@ def test_si_la_voz_guia_sale_al_aire_se_corta_ya(p, reloj):
     assert reloj.ahora() - inicio < MINUTO, "se corta en el momento, no al final"
     assert any(a["severidad"] == "critica" and "voz guía" in a["mensaje"] for a in alarmas(p))
     assert m.escena.canto_limpio() and m.escena.actual() == "EN VIVO"
+    assert m.avatar.actual() == "feliz", "cortada por la guía: tampoco se queda cantando"
 
 
 def test_si_la_cancion_deja_de_sonar_no_vuelve_a_empezar(p, reloj):
@@ -323,6 +324,56 @@ def test_si_el_manager_corta_la_cancion_queda_todo_limpio(p, reloj):
     assert p.fila.detalle(tid)["estado"] == "interrumpida"
     assert m.escena.canto_limpio() and m.escena.actual() == "EN VIVO"
     assert m.escena.canto_estado(f"t{tid}p{paso_cantar(p, tid)['n']}")["estado"] == "desconocido", "ya no suena"
+    assert m.avatar.actual() == "feliz", "no se queda con la cara de canto (#175)"
+
+
+def test_saltar_la_cancion_devuelve_la_cara_de_reposo(nucleo, p, reloj):
+    """#175: visto en el pod el 2026-12-22 — al saltarla, EN VIVO volvió pero la cara se quedó cantando."""
+    en_vivo(p, reloj)
+    tid = cancion_en_fila(p, reloj)
+    m = Mundo(p, reloj)
+    pasar_gracia(p, reloj)
+    saltar_en = reloj.ahora() + MINUTO
+    original = m.escena.canto_estado
+    pedido = []
+
+    def estado(clave):
+        r = original(clave)
+        if reloj.ahora() >= saltar_en and not pedido:
+            pedido.append(m.avatar.actual())
+            hecho = nucleo.comandos["pixela"].recibir(clave="s1", comando="saltar_cancion", args={})
+            assert hecho["estado"] == "hecho", hecho
+        return r
+
+    m.escena.canto_estado = estado
+    m.vaciar()
+    assert pedido and pedido[0] in RANCHERA, "la saltaron con la cara de canto puesta"
+    assert p.fila.detalle(tid)["estado"] == "interrumpida"
+    assert m.escena.actual() == "EN VIVO" and m.escena.canto_limpio()
+    assert m.avatar.actual() == "feliz"
+    assert not [a for a in alarmas(p) if "cara equivocada" in a["mensaje"]]
+
+
+def test_si_la_cara_no_vuelve_al_cortar_se_reintenta_y_avisa(p, reloj):
+    en_vivo(p, reloj)
+    tid = cancion_en_fila(p, reloj)
+    m = Mundo(p, reloj)
+    pasar_gracia(p, reloj)
+    cortar_en = reloj.ahora() + MINUTO
+    original = m.escena.canto_estado
+    cierres = []
+    m.escena.canto_cerrar = lambda final: cierres.append(final)      # la página no obedece
+
+    def estado(clave):
+        if reloj.ahora() >= cortar_en and p.fila.detalle(tid)["estado"] == "sonando":
+            p.fila.interrumpir(tid, "el manager la cortó")
+        return original(clave)
+
+    m.escena.canto_estado = estado
+    m.vaciar()
+    assert cierres == ["feliz"] * 3, "se insiste tres veces"
+    assert m.escena.actual() == "EN VIVO", "la escena vuelve aunque la cara no"
+    assert any("cara equivocada" in a["mensaje"] for a in alarmas(p))
 
 
 def test_el_manager_pone_el_genero_y_se_vuelve_a_planear(nucleo, p, reloj):

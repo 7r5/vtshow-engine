@@ -162,6 +162,7 @@ canciones de Pixela» (2026-12-16). Código: `vtshow/nucleo/canto.py`, paso
 | Sin género | No se inventa: rotación general sin sombrero y aviso «pendiente de género». El manager lo pone con `genero_cancion` y las que aún no empiezan se vuelven a planear | Regla del sistema actual: el género nunca se inventa |
 | Nunca dos veces | Si el Conductor cae a media canción, el siguiente sigue vigilando la misma; si deja de sonar o no termina a tiempo, la tarea falla sin volver a empezar | Repetir media canción es peor que cortarla |
 | Fin | «Terminó» sostenido 2 s; luego se quita la letra, se apaga la guía y la cara vuelve a feliz, todo leído de vuelta | Un medio que se reinicia no cierra la canción |
+| Canción cortada | Si la saltan, falla o sale la guía al aire, el avatar vuelve a la misma cara de reposo (`expresion_final` de `canto.yaml`), leída de vuelta; si no vuelve tras tres intentos, aviso (#175) | En la prueba del 2026-12-22 una canción saltada dejó la cara de canto puesta en EN VIVO |
 | Evidencia | Líneas de letra mostradas, cambios de cara, desfase máximo del balanceo, guía nunca al aire, cara final | La simulación revisa cada canción con esto |
 | Mientras canta | El chat se contesta por texto (`respuestas_texto`, solo con una canción sonando); lo contestado así no se repite en voz | Regla del manager (2026-12-08): no hablar encima de la canción |
 | Lo que falta | Sin guía la boca sigue la mezcla; sin letra no hay karaoke; sin BPM no hay balanceo. Se canta igual, con aviso | Mejor cantar con menos que no cantar |
