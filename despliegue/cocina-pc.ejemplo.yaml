@@ -34,6 +34,11 @@ sin_progreso_s: 900                          # 15 min sin CPU, sin salida y sin 
 genero_por_internet: true
 # contacto: tu-correo@ejemplo.org            # opcional: MusicBrainz y LRCLIB piden un contacto en el User-Agent; sin esto no se manda ninguno
 
-# La letra se busca primero en LRCLIB (con tiempos) y se alinea con la voz; si no hay o no encaja, se usa la transcripción de la cocina.
-# LRCLIB no declara licencia para las letras: apágalo si no quieres usarla.
+# La letra en pantalla es la de LRCLIB, comprobada con lo que Whisper oyó; si ninguna se puede comprobar, la canción sale
+# sin letra. LRCLIB no declara licencia para las letras: apágalo si no quieres usarla (vuelve la transcripción de la cocina).
 letra_por_internet: true
+# Los tiempos salen de alinear la letra con la voz ORIGINAL (stable-ts, en un venv aparte; ver docs/cocina-pc.md «La letra»).
+# Sin esta línea quedan aproximados.
+# alineador_python: <carpeta de la cocina>\alineador\Scripts\python.exe
+# alineador_modelo: small
+# voz_original: "{trabajo}\\cancion-{kid}\\completa\\demucs\\htdemucs\\full\\vocals.wav"   # así es por defecto
