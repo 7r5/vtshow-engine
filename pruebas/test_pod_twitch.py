@@ -690,15 +690,19 @@ def test_al_revocar_o_vencer_se_corta_la_salida(anfitrion, reloj, ingest, rele):
 
 def test_el_vencimiento_a_media_transmision_corta_la_salida(ingest):
     """La prueba que faltaba según la review del #103: la autorización VENCE con el stream en
-    marcha (no una revocación) y la salida se corta con el motivo registrado."""
-    vence_en = time.monotonic() + 0.6
-    rele = hacer_rele(ingest, autorizacion=lambda: time.monotonic() < vence_en, revision_s=0.05)
+    marcha (no una revocación) y la salida se corta con el motivo registrado. La autorización la vence la
+    prueba cuando la conexión ya está en pie, no un reloj de pared: con la máquina cargada el handshake podía
+    tardar más que esos 0,6 s y el relé rechazaba la conexión antes de empezar (#126)."""
+    vigente = threading.Event()
+    vigente.set()
+    rele = hacer_rele(ingest, autorizacion=vigente.is_set, revision_s=0.05)
     rele.iniciar()
     try:
         cliente = cliente_del_rele(rele)
         handshake_y_comandos(cliente)
         assert esperar(lambda: bool(rele.conexiones))
-        assert esperar(lambda: not rele.conexiones)         # venció: el vigilante cortó solo
+        vigente.clear()                                     # vence con la transmisión en marcha
+        assert esperar(lambda: not rele.conexiones)         # el vigilante cortó solo
         assert "revocó o venció" in rele.motivo_corte
         cliente.close()
     finally:
@@ -709,12 +713,17 @@ def test_un_fallo_suelto_de_la_autorizacion_no_corta(ingest):
     """La baja de la review del #103: una sola consulta fallida (un tropiezo de red) no puede
     tumbar un stream en vivo; hacen falta los fallos seguidos que pide el vigilante. Un fallo de
     red se modela con None (sin confirmar), no con False: False es una negativa confirmada del
-    Núcleo y corta en esa revisión (ver la prueba siguiente)."""
-    estado = {"llamadas": 0}
+    Núcleo y corta en esa revisión (ver la prueba siguiente). El fallo se da cuando la conexión
+    ya está en pie y se espera a que el vigilante haga más consultas (no un `sleep`): contar
+    llamadas por tiempo dependía de la carga de la máquina (#126)."""
+    estado = {"llamadas": 0, "fallar": False, "fallos": 0}
 
     def autorizacion():
         estado["llamadas"] += 1
-        return None if estado["llamadas"] == 6 else True   # un solo fallo suelto, ya con la conexión viva
+        if estado["fallar"] and estado["fallos"] == 0:
+            estado["fallos"] = 1
+            return None                                     # un solo fallo suelto, ya con la conexión viva
+        return True
 
     rele = hacer_rele(ingest, autorizacion=autorizacion, revision_s=0.05)
     rele.iniciar()
@@ -722,9 +731,11 @@ def test_un_fallo_suelto_de_la_autorizacion_no_corta(ingest):
         cliente = cliente_del_rele(rele)
         handshake_y_comandos(cliente)
         assert esperar(lambda: bool(rele.conexiones))
-        time.sleep(0.8)                                     # varios ciclos del vigilante, fallo incluido
+        estado["fallar"] = True
+        assert esperar(lambda: estado["fallos"] == 1)       # el fallo ya llegó…
+        antes = estado["llamadas"]
+        assert esperar(lambda: estado["llamadas"] >= antes + 4, 10)   # …y el vigilante siguió consultando
         assert rele.conexiones                              # la salida sigue en pie
-        assert estado["llamadas"] > 6
         cliente.close()
     finally:
         rele.detener()
@@ -733,12 +744,13 @@ def test_un_fallo_suelto_de_la_autorizacion_no_corta(ingest):
 def test_una_negativa_confirmada_corta_en_esa_revision(ingest):
     """La media de la re-review de las 16:30 del #103: un `vigente: false` que el Núcleo contesta
     bien NO es un fallo de red. Contarlo hasta FALLOS_PARA_CORTAR dejaba la salida viva 3
-    revisiones (60–90 s) tras una revocación; #112 da por hecho que el relé corta de inmediato."""
-    estado = {"llamadas": 0, "negativas": 0}
+    revisiones (60–90 s) tras una revocación; #112 da por hecho que el relé corta de inmediato.
+    La revocación llega cuando la conexión ya está en pie (no por número de llamada: con la máquina
+    cargada el relé cortaba en pleno handshake, #126)."""
+    estado = {"revocada": False, "negativas": 0}
 
     def autorizacion():
-        estado["llamadas"] += 1
-        if estado["llamadas"] <= 2:
+        if not estado["revocada"]:
             return True
         estado["negativas"] += 1
         return False                                        # negativa confirmada, desde la primera
@@ -749,8 +761,11 @@ def test_una_negativa_confirmada_corta_en_esa_revision(ingest):
         cliente = cliente_del_rele(rele)
         handshake_y_comandos(cliente)
         assert esperar(lambda: bool(rele.conexiones))
+        estado["revocada"] = True
         assert esperar(lambda: not rele.conexiones)         # cortó…
-        assert estado["negativas"] == 1                     # …tras UNA sola negativa confirmada
+        # …sin juntar los FALLOS_PARA_CORTAR de los fallos sin confirmar (puede haber una consulta más
+        # antes de que la conexión salga de la lista, por eso no se pide «exactamente 1»)
+        assert 1 <= estado["negativas"] < 3
         assert "revocó o venció" in rele.motivo_corte
         cliente.close()
     finally:
@@ -759,12 +774,16 @@ def test_una_negativa_confirmada_corta_en_esa_revision(ingest):
 
 def test_tres_fallos_sin_confirmar_si_cortan(ingest):
     """El otro lado de la misma regla: los fallos de red/token (None) sí cuentan, y al llegar a
-    FALLOS_PARA_CORTAR seguidos la salida se corta igual."""
-    estado = {"llamadas": 0}
+    FALLOS_PARA_CORTAR seguidos la salida se corta igual. La red «se cae» cuando la conexión ya está en pie:
+    antes la primera llamada era la buena y las demás fallaban, y con la máquina cargada el vigilante juntaba
+    los tres fallos (0,15 s) antes de que terminara el handshake y el relé cortaba una conexión sin empezar (#126)."""
+    estado = {"red_caida": False, "fallos": 0}
 
     def autorizacion():
-        estado["llamadas"] += 1
-        return True if estado["llamadas"] == 1 else None    # la conexión entra; luego, pura red caída
+        if not estado["red_caida"]:
+            return True
+        estado["fallos"] += 1
+        return None                                         # pura red caída
 
     rele = hacer_rele(ingest, autorizacion=autorizacion, revision_s=0.05)
     rele.iniciar()
@@ -772,8 +791,9 @@ def test_tres_fallos_sin_confirmar_si_cortan(ingest):
         cliente = cliente_del_rele(rele)
         handshake_y_comandos(cliente)
         assert esperar(lambda: bool(rele.conexiones))
+        estado["red_caida"] = True
         assert esperar(lambda: not rele.conexiones)         # a la tercera sin confirmar, cortó
-        assert estado["llamadas"] >= 4                      # 1 del atender + 3 del vigilante
+        assert estado["fallos"] >= 3                    # la regla: tres seguidos
         cliente.close()
     finally:
         rele.detener()

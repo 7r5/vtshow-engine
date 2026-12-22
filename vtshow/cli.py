@@ -11,6 +11,7 @@
     vtshow cocina servir --config cocina-pc.yaml       (en la PC de la cocina)
     vtshow cocina revisar --config cocina-pc.yaml
     vtshow cocina probar --config cocina-pc.yaml --titulo "…" --artista "…" [--link …]
+    vtshow cocina medir-letra --config cocina-pc.yaml --lista canciones.tsv [--salida informe.json]
     vtshow respaldar --destino /mnt/respaldos/vtshow --cada-min 60
     vtshow restaurar <respaldo.db> <destino.db>
     vtshow simular --horas 2 [--voz local]
@@ -402,6 +403,27 @@ def cmd_cocina_probar(args) -> int:
         return 0
     print(f"✗ la canción quedó «{r['estado']}» (trabajo: {r['trabajo']}, {r['error']})")
     return 1
+
+
+def cmd_cocina_medir_letra(args) -> int:
+    """Con canciones ya cocinadas: qué haría cada criterio con la letra de internet. Solo imprime números (#59, #60)."""
+    from .cocina import medir_letra
+    from .cocina.pc import ConfigPC
+    cfg = ConfigPC.desde_yaml(Path(args.config))
+    if not args.lista:
+        print(json.dumps({"kid_con_guia_y_transcripcion": medir_letra.disponibles(cfg)}))
+        return 0
+    try:
+        canciones = medir_letra.leer_lista(Path(args.lista))
+    except (OSError, ValueError) as e:
+        print(f"✗ la lista no sirve: {e}")
+        return 2
+    informe = medir_letra.medir(cfg, canciones, _letras(cfg, siempre=True))
+    texto = json.dumps(informe, indent=2, ensure_ascii=False)
+    if args.salida:
+        Path(args.salida).write_text(texto + "\n", encoding="utf-8")
+    print(texto)
+    return 0
 
 
 def cmd_cocina_revisar(args) -> int:
@@ -854,6 +876,11 @@ def crear_parser() -> argparse.ArgumentParser:
     s.add_argument("--link", help="un link de YouTube; sin él se busca la versión oficial")
     s.add_argument("--personaje", help="el paquete de personaje a cargar (por defecto el primero)")
     s.set_defaults(f=cmd_cocina_probar)
+    s = coc.add_parser("medir-letra", help="mide la letra de internet con canciones ya cocinadas (solo imprime números)")
+    s.add_argument("--config", required=True)
+    s.add_argument("--lista", help="archivo con «kid<TAB>título<TAB>artista» por línea; sin él, dice qué kid hay")
+    s.add_argument("--salida", help="además, guarda el informe (solo números) en este archivo")
+    s.set_defaults(f=cmd_cocina_medir_letra)
     s = coc.add_parser("revisar", help="revisa la PC, el token y la búsqueda antes de cocinar de verdad")
     s.add_argument("--config", required=True)
     s.add_argument("--token-archivo", help=_AYUDA_TOKEN_COCINA)

@@ -59,7 +59,7 @@ balanceo:
 # con el cursor de la propia mezcla: un solo reloj, así que no hay latencia aparte que compensar. Antes la guía se
 # tocaba aparte con un adelanto fijado a oído por 7r5, el «−0.63 s» del canto en vivo (la boca abre por umbral y
 # los ataques cruzan tarde; dos reproducciones arrancan con latencias distintas).
-boca_adelanto_ms: 0             # ajuste fino de la envolvente (p. ej. retardo del códec): se calibra escuchando
+boca_adelanto_ms: 0             # ajuste fino de la envolvente (p. ej. retardo del códec): calibrado a oído por el manager (#20, 2026-12-21): se queda en 0
 # Solo para canciones SIN envolvente (la guía se toca aparte, como en el sistema actual): la guía va 630 ms antes.
 guia_adelanto_ms: 630
 fin_sostenido_ms: 2000          # «terminó» tiene que sostenerse 2 s (antirrebote del fin)
