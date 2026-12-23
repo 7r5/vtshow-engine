@@ -147,6 +147,7 @@ class Adaptador:
         self.procesos_vivos = procesos_vivos or self._cocinas_vivas
         self._fin_propio = 0.0                        # hora (epoch) en que esta instancia terminó su último trabajo
         self.parar = threading.Event()
+        self.sigue: Callable[[], bool] = lambda: True     # ¿sigo sirviendo? (el vigilante, si lo hay: `vigilante.py`)
         self.actual: Latidor | None = None            # el latidor del trabajo en curso (para diagnóstico y pruebas)
         self._dicho: dict[str, float] = {}
 
@@ -160,9 +161,9 @@ class Adaptador:
             log.warning(mensaje, *args)
 
     def servir(self, una_vez: bool = False) -> int:
-        """Corre hasta `parar`. `una_vez`: sale después del primer trabajo cocinado. Regresa los trabajos cocinados."""
+        """Corre hasta `parar` (o hasta que `sigue` diga que no). `una_vez`: sale después del primer trabajo cocinado. Regresa los trabajos cocinados."""
         cocinados, espera = 0, self.cfg.espera_s
-        while not self.parar.is_set():
+        while not self.parar.is_set() and self.sigue():
             try:
                 hizo = self.ciclo()
                 espera = self.cfg.espera_s

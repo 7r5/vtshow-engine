@@ -347,9 +347,21 @@ def _log_a_archivo(cfg, nombre: str):
     Regresa el manejador (para quitarlo en las pruebas), o None si no se pudo abrir: el log nunca tumba a la cocina."""
     import logging
     from logging.handlers import RotatingFileHandler
+
+    tope = 1_000_000
+
+    class _Rotativo(RotatingFileHandler):
+        def doRollover(self):
+            try:
+                super().doRollover()
+                self.maxBytes = tope
+            except OSError:     # Windows no renombra un archivo que otro tiene abierto (el adaptador anterior terminando,
+                self.maxBytes += tope       # alguien siguiéndolo): se sigue en el mismo y se reintenta más adelante;
+                self.stream = self.stream or self._open()   # sin esto el registro se queda mudo desde ahí
+
     try:
         cfg.estado.mkdir(parents=True, exist_ok=True)
-        h = RotatingFileHandler(cfg.estado / nombre, maxBytes=1_000_000, backupCount=3, encoding="utf-8")
+        h = _Rotativo(cfg.estado / nombre, maxBytes=tope, backupCount=3, encoding="utf-8")
     except OSError as e:
         logging.getLogger("vtshow.cocina").warning("no puedo escribir el log en %s: %s", cfg.estado, e)
         return None
@@ -365,25 +377,55 @@ def _letras(cfg, siempre: bool = False):
     return LetrasLRCLIB(contacto=cfg.contacto) if (cfg.letra_por_internet or siempre) else None
 
 
+def _vigilar_cocina(args) -> int:
+    """El proceso de la tarea: lanza el adaptador y lo vuelve a levantar si se cae (ver `cocina/vigilante.py`)."""
+    from .cocina import vigilante
+    from .cocina.pc import ConfigPC
+    _log_a_archivo(ConfigPC.desde_yaml(Path(args.config)), "vigilante.log")
+    try:
+        return vigilante.vigilar(vigilante.orden(args.config, args.token_archivo))
+    except KeyboardInterrupt:
+        print("detenido; si había una cocina en marcha sigue viva y la retomo al volver a arrancar")
+        return 0
+
+
 def cmd_cocina_servir(args) -> int:
     import logging
+    from .cocina import vigilante
     from .cocina.adaptador import Adaptador
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    if args.vigilado_por is None and not args.una_vez:
+        return _vigilar_cocina(args)
+    log = logging.getLogger("vtshow.cocina")
     cfg, cliente, metadatos = _cocina_pc(args)
     _log_a_archivo(cfg, "adaptador.log")
     if cliente is None or metadatos is None:
         from .cocina.token import del_config
         problema = del_config(cfg, archivo_cli=args.token_archivo).problema         # nunca el valor del token
+        log.error("no arranco: %s", problema or "falta yt_dlp en la configuración")
         print(f"✗ {problema or 'falta yt_dlp en la configuración'}; corre `vtshow cocina revisar`")
         return 2
     from .cocina.pc import Interruptor
     adaptador = Adaptador(cfg, cliente, metadatos, generos=_generos(cfg), letras=_letras(cfg, siempre=True),
                           letras_activas=Interruptor(Path(args.config), "letra_por_internet", True, cfg.letra_por_internet))
-    try:
+    if args.vigilado_por is not None:
+        vigilante.caja_negra(cfg.estado)            # queda abierta mientras viva el proceso
+        adaptador.sigue = vigilante.sigue_vivo(args.vigilado_por)
+    log.info("adaptador en marcha (pid %s)", os.getpid())
+    try:                                            # salga por donde salga, el motivo queda escrito (#191)
         adaptador.servir(una_vez=args.una_vez)
     except KeyboardInterrupt:
         adaptador.parar.set()
+        log.info("interrumpido")
         print("detenido; si había una cocina en marcha sigue viva y la retomo al volver a arrancar")
+    except SystemExit as e:                         # a propósito (token rechazado, Núcleo viejo): insistir no sirve
+        log.error("el adaptador se detiene: %s", e)
+        return vigilante.NO_LEVANTAR
+    except BaseException:
+        log.critical("el adaptador se cae", exc_info=True)
+        raise
+    else:
+        log.info("el adaptador terminó")
     return 0
 
 
@@ -881,6 +923,7 @@ def crear_parser() -> argparse.ArgumentParser:
     s.add_argument("--config", required=True, help="cocina-pc.yaml (ver despliegue/cocina-pc.ejemplo.yaml)")
     s.add_argument("--token-archivo", help=_AYUDA_TOKEN_COCINA)
     s.add_argument("--una-vez", action="store_true", help="cocina un trabajo y sale (la primera prueba)")
+    s.add_argument("--vigilado-por", type=int, help=argparse.SUPPRESS)   # lo pone el vigilante al lanzar el adaptador
     s.set_defaults(f=cmd_cocina_servir)
     s = coc.add_parser("probar", help="cocina UNA canción de verdad con un Núcleo efímero en esta PC (sin el NAS)")
     s.add_argument("--config", required=True)

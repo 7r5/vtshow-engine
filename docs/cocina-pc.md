@@ -168,6 +168,23 @@ Sin `--una-vez` se queda sirviendo (ponlo como tarea programada al iniciar sesi�
 corre OBS, para compartir el mutex). Si lo detienes (Ctrl+C) con una cocina en marcha, esa cocina sigue viva y la
 retoma al volver a arrancar.
 
+## Si el adaptador se cae (#191)
+
+El 22 dic el adaptador murió a media canción sin dejar una sola línea, y el pedido se quedó sin entregar. Por eso
+`servir` (sin `--una-vez`) son dos procesos: el **vigilante**, que es lo que arranca la tarea, y el **adaptador**, su hijo.
+
+- Si el adaptador se cae, el vigilante lo vuelve a levantar (a los 5, 15, 60 y luego 120 s) y el adaptador **retoma o
+  entrega** el trabajo que tenía en el diario. La cocina en marcha no se toca.
+- No lo levanta si se detuvo por algo que arregla una persona: falta configuración (código 2), o token rechazado o
+  Núcleo de una versión anterior (código 3). Con 5 caídas en 30 minutos tampoco insiste más (código 1): el pedido
+  se atora y el manager lo ve.
+- En `estado\` queda qué pasó: `vigilante.log` (arranques y códigos de salida), `adaptador.log` (lo de siempre, y
+  ahora también por qué se detuvo) y `adaptador-caida.log` (la pila de Python, si muere por una falla de bajo nivel).
+- **Actualizar o reiniciar:** detén la tarea y vuelve a arrancarla. Si el adaptador viejo estaba cocinando, termina y
+  entrega esa canción y se cierra solo; el nuevo espera el candado. Así no hay dos cocinas a la vez.
+- Lo que esto no cubre: si algo cierra a los dos procesos a la vez (apagar la PC, cerrar la sesión de Windows, matar
+  todos los `python`), no queda quién lo levante; eso es de la tarea programada.
+
 ## La letra
 
 **El texto que se ve es el de internet; si no se puede comprobar, la canción sale sin letra** (decisión del manager,
