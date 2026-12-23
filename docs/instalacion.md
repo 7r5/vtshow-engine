@@ -362,6 +362,13 @@ Dos piezas de la PC que `revisar` comprueba y conviene dejar listas antes: **Nod
 visible en el mismo PATH que verá la cocina programada, y **`yt-dlp-ejs` instalado junto al
 yt-dlp real** que usa `cocina_completa.py` (sin eso, YouTube responde 403 al bajar).
 
+**Si YouTube pide iniciar sesión** («Sign in to confirm you're not a bot»), ese yt-dlp necesita las cookies de un
+navegador. Inicia sesión en YouTube en **Firefox** en la PC y añade a la configuración de usuario de yt-dlp
+(`%APPDATA%\yt-dlp\config`) la línea `--cookies-from-browser firefox`. Con Chrome no funcionó (no deja leer sus
+cookies desde otro programa). Si usas un archivo exportado con `--cookies`, escribe la ruta con diagonales normales
+(`C:/…/cookies-yt.txt`): con `\` el archivo de configuración se las come y las cookies no se cargan. Las cookies son
+una sesión abierta de Google: no salen de la PC.
+
 **Comprobar:** `vtshow cocina revisar --config <carpeta de la cocina>\vtshow\cocina-pc.yaml
 --buscar "Amor eterno" --artista "Rocío Dúrcal"` con todo ✓ — rutas, yt-dlp y sus desafíos JS,
 el candado libre, que la API del NAS reconoce el token y qué versión elegiría de esa canción —
@@ -491,4 +498,6 @@ pasos 3 a 6 y el simulado del 13 volvieron a pasar (`setup` terminó sin ningún
 tropiezo del paso 4 con la plantilla, ya anotado ahí. Los pasos del NAS se comprobaron contra el
 despliegue real que corre en el NAS (no contra uno nuevo): el `.env`, los datasets, los secretos
 y el `VTSHOW_MCP_BIND` coinciden con lo que la guía describe, con las diferencias anotadas en los
-pasos 2, 7 y 8; la ingesta del paso 9 aún no está desplegada y no se pudo validar.
+pasos 2, 7 y 8. El 22 se repitieron también los pasos 10 a 12 en la PC desde un clon nuevo (la descarga de la
+cocina chocó con el bot-check de YouTube hasta usar las cookies de Firefox, ver el paso 10) y se desplegó la ingesta
+del paso 9 en el NAS, validada con un mensaje real de Twitch que llegó al Núcleo.
