@@ -1005,7 +1005,7 @@ def crear_parser() -> argparse.ArgumentParser:
     s.add_argument("--audio", help="carpeta de audio que sirve la página del avatar (por defecto datos/personajes/<slug>)")
     s.add_argument("--escenas-url", default="http://127.0.0.1:8773", help="el servidor de las escenas del pod")
     s.add_argument("--avatar-url", default="http://127.0.0.1:8772", help="el servidor del avatar del pod")
-    s.add_argument("--espera-canto-ms", type=int, default=5000,
+    s.add_argument("--espera-canto-ms", type=int, default=3000,
                    help="cuánto se espera a que una canción arranque tras precargarla (la página baja la mezcla y verifica su SHA-256)")
     s.add_argument("--registro-esperas", metavar="ARCHIVO",
                    help="anota en este archivo (una línea JSON por canción) cuánto tarda en arrancar cada una, para medir "

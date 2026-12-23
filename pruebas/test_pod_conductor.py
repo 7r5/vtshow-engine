@@ -344,7 +344,7 @@ def test_punta_a_punta_con_un_nucleo_de_mentira(tmp_path):
     conductor = armar("http://nucleo.test", "pixela", "token-de-mentira", tmp_path / "audio",
                       reloj=reloj, url_avatar="http://avatar.test", url_escenas="http://escena.test",
                       transporte=transporte)
-    assert isinstance(conductor, Conductor) and conductor.espera_canto_ms == 5000
+    assert isinstance(conductor, Conductor) and conductor.espera_canto_ms == 3000
 
     tarea = conductor.ejecutar_una()
     assert tarea["id"] == 1 and nucleo.terminadas == [1], "la receta entera se verificó y la tarea terminó"

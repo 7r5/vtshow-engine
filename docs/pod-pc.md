@@ -324,8 +324,8 @@ vtshow conductor --api <URL del Núcleo> --personaje <slug> --token-archivo /run
   Conductor). Su registro va en `/run/vtshow/logs/conductor.log`.
 - **Al cantar, primero precarga:** el Conductor manda `precargar` al tomar la tarea, por cada paso
   `cantar` (la página baja la mezcla y verifica su SHA-256 mientras suena la presentación) y espera el
-  arranque de la canción hasta 5 s (`--espera-canto-ms`), no los 3 s de un cambio de escena. Esos 5 s salen de la prueba del
-  avatar, no de la red real: para medirlos (#133) ver «Medir cuánto tarda en arrancar cada canción».
+  arranque de la canción hasta 3 s (`--espera-canto-ms`). Medido con la red real (#133, 22 dic, pod en la PC y Núcleo en
+  el NAS): 14 arranques, mediana 512 ms y máximo 763 ms. Para volver a medirlo ver «Medir cuánto tarda en arrancar cada canción».
 - **Variables:** `VTSHOW_POD_CONDUCTOR` (0 por defecto: un pod de medición sin NAS no lo puede alimentar),
   `VTSHOW_API_URL`, `VTSHOW_VOZ_HOST` (la carpeta de los WAV de voz; por defecto `./voz-del-pod` junto al
   compose) y `VTSHOW_POD_CONDUCTOR_MAX_REINICIOS`.

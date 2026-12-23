@@ -66,7 +66,7 @@ class Conductor:
         # El arranque de una canción no es un cambio de escena: la página baja la mezcla y verifica su
         # SHA-256 antes de sonar. Por eso `cantar` se precarga en cuanto el paso empieza, y quien lo
         # quiera puede esperar su arranque más que un cambio de escena (`espera_canto_ms`: el servicio
-        # del pod lo pone en 5 s, el valor con el que la prueba del avatar lo medía). Sin él, manda la
+        # del pod lo pone en 3 s, medido con la red real en #133). Sin él, manda la
         # espera de escena: la precarga es lo que quita el arranque en frío, no la espera más larga.
         self.espera_canto_ms = espera_canto_ms
         # Cuánto tarda cada canción en arrancar (#133): una línea por canción, para medir `espera_canto_ms` con la red real.
