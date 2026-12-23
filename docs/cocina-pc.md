@@ -164,9 +164,8 @@ en la PC
 vtshow cocina servir --config <carpeta de la cocina>\vtshow\cocina-pc.yaml --una-vez     # espera un trabajo, lo cocina y sale
 ```
 
-Sin `--una-vez` se queda sirviendo (ponlo como tarea programada al iniciar sesión, en la misma sesión donde
-corre OBS, para compartir el mutex). Si lo detienes (Ctrl+C) con una cocina en marcha, esa cocina sigue viva y la
-retoma al volver a arrancar.
+Sin `--una-vez` se queda sirviendo (ponlo como tarea programada al iniciar sesión, **sin ventana**: ver «Sin
+ventanas»). Si lo detienes (Ctrl+C) con una cocina en marcha, esa cocina sigue viva y la retoma al volver a arrancar.
 
 ## Si el adaptador se cae (#191)
 
@@ -268,9 +267,22 @@ transcripción de esa canción no era fiable (`small` y `medium` casi no coincid
 
 Todo programa que el adaptador lanza en Windows (la cocina, yt-dlp, ffprobe) va con `CREATE_NO_WINDOW`: no abre ni
 parpadea una consola, y lo que ellos lancen la hereda sin ventana. Una prueba recorre todo `vtshow/cocina/` y falla
-si aparece un `subprocess` nuevo sin decidir lo de la ventana. Lo que no depende del adaptador (tu propio lanzador, la
-ventana del `vtshow cocina servir` si lo abres en una terminal) sigue siendo tuyo: para que `servir` no tenga
-ventana, ponlo como tarea programada «ejecutar tanto si el usuario inició sesión como si no» o con `pythonw`.
+si aparece un `subprocess` nuevo sin decidir lo de la ventana.
+
+**Lo que arranca solo** (la tarea de `servir`) usa `vtshoww`, el mismo comando que `vtshow` pero sin consola: no hay
+ventana que ver ni que cerrar. No lo envuelvas en `powershell` ni en `cmd`, que abren la suya; en Windows 11
+`-WindowStyle Hidden` no siempre la esconde. Cerrar esa ventana tumba la cocina (#191). La tarea se registra así
+(`pip install -e ".[pc]"` crea `vtshoww.exe` junto a `vtshow.exe`):
+
+```powershell
+$accion = New-ScheduledTaskAction -Execute (Get-Command vtshoww).Source -Argument 'cocina servir --config "<carpeta de la cocina>\vtshow\cocina-pc.yaml"'
+$disparo = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+$ajustes = New-ScheduledTaskSettingsSet -ExecutionTimeLimit 0 -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+Register-ScheduledTask -TaskName "vtshow cocina" -Action $accion -Trigger $disparo -Settings $ajustes
+```
+
+Sin `-ExecutionTimeLimit 0`, Windows detiene la tarea a los 3 días. No hace falta guardar la salida: todo queda en
+`estado\`. Lo que abras tú en una terminal (`revisar`, `probar`) sigue en esa terminal.
 
 ## La boca y el reloj
 

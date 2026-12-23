@@ -26,6 +26,9 @@ dev = ["pytest>=8", "pytest-xdist>=3.6", "psutil>=5.9", "playwright>=1.45", "fon
 [project.scripts]
 vtshow = "vtshow.cli:main"
 
+[project.gui-scripts]
+vtshoww = "vtshow.cli:main"          # el mismo comando sin consola (Windows): para lo que arranca solo, sin ventana
+
 [tool.setuptools.packages.find]
 include = ["vtshow*"]
 
