@@ -146,6 +146,8 @@ eso). v2 hace lo mismo en `vtshow/nucleo/pedidos.py`.
 | `borrar_cancion` | Descarta todas las entradas de ese título (y artista, si se da): no se cocina lo pendiente, no suena lo que esperaba, se corta la que suena y el chat no la revive; una orden nueva del manager sí | Una borrada volvió a sonar sola por su duplicado |
 | Cantar o generar (#177) | `pedir_cancion` responde qué hizo: `camino` es `cantar`, `generar` o `ya_se_genera`, con la frase en `detalle` (sin stream abierto no promete que ya suena) | El manager no tiene que saber de antemano cuál de las dos toca |
 | `tocar_cancion` (#177) | Solo canta una que está «lista»; si no lo está, la rechaza diciendo por qué y no manda nada a la cocina | Para volver a poner una canción hubo que insertar el pedido a mano en la base |
+| «de» en el título (#174) | El chat busca en el catálogo la frase entera y cada corte en «de»/«by»; solo una canción nueva se parte por el primero | «cántame antes de ti» buscaba «antes», de «ti», y volvía a generar la que ya estaba |
+| Vetar (#174) | `borrar_cancion` de una que no está la anota como descartada; para borrar y vetar no cuenta lo que va entre paréntesis en el título | Unas filas borradas a mano dejaron sin veto a la que el manager prohibió, y «waka waka» debe vetar «Waka Waka (Esto es África)» |
 | Sin aprobación | Como se decidió para v2: el pedido va directo a la cocina | El Director pedía clic del manager; v2 es automático |
 
 ## Canto (2026-12-16)
@@ -201,7 +203,7 @@ sincronía). Todo se probó con un modelo sintético de 40 estados (`pruebas/mod
 | La guía, de respaldo | Si el plan no trae envolvente (`boca_por = «guia»`), la guía se baja, se verifica su SHA-256, se decodifica solo para sacar un RMS (ventanas de 10 ms) y se descarta; se lee en `cursor + guia_adelanto_ms` (el 630 ms). Nunca hay un nodo suyo conectado a la salida; `guia_al_aire` se reporta de lo que está conectado de verdad | Una guía al aire suena a dos voces: que sea estructuralmente imposible, no solo vigilada. Sin guía, la boca sigue la mezcla |
 | La boca, binaria | Abre al cruzar el umbral, cierra bajo `umbral − histeresis` y no cambia más seguido que `suavizado_ms`. Dos juegos de umbrales en `avatar.yaml`: `umbral_envolvente` 0.06 / `histeresis_envolvente` 0.02 (la envolvente es relativa a la voz más fuerte; el par salió del veredicto a oído del manager en el #20, 2026-12-21: el más sensible de los medidos en el PR #113) y `umbral` 0.08 / `histeresis` 0.02 (volumen absoluto: la voz que habla y la guía de respaldo) | La cocina ya pone en 0 lo que está −26 dB bajo la voz fuerte; `avatar.yaml` manda sobre los `sensibilidad`/`retardo` del Remix, que se guardan pero no se usan |
 | Balanceo | `x = rampa·amplitud·sen(2πφ)`, `y = −rampa·rebote·\|sen(πφ)\|`, `φ = (t − desfase)/(tiempo/golpes)`; rampa de 2 tiempos al entrar y al salir. La cara sin perfil usa el `por_defecto` del plan y, si no, el de `avatar.yaml` | El perfil por cara es de `canto.yaml`; sin rampa el avatar salta al empezar y al cerrar. Un perfil roto no hace desaparecer al avatar (había un NaN: ya se atrapa) |
-| Movimiento del modelo | Cada estado trae `movimiento{callada,hablando}`; «Wobble» es un seno por eje (amplitud y frecuencia en Hz). Un tipo que no conocemos se dibuja como Wobble y sale como aviso | Mejor mover que congelar, pero que se note |
+| Movimiento del modelo | Cada estado trae `movimiento{callada,hablando}`; «Wobble» es un seno por eje (amplitud y frecuencia en Hz); «Float» es un vaivén lento con números del paquete (`flotar`, #21). Un tipo que no conocemos se dibuja como Wobble y sale como aviso | Mejor mover que congelar, pero que se note |
 | Memoria | Los PNG se decodifican ya al tamaño de pantalla y se guardan con un presupuesto en bytes (LRU, lo fijado nunca se suelta). Lo fijado es la base, la cara actual y las dos que siguen; la que sigue se precarga 4 s antes. Si lo fijado solo no cabe, se queda y se avisa | El modelo real pesa 130 MB y la RAM del pod es finita |
 | Una imagen que falta | El estado nuevo no se muestra hasta tener todas sus capas: se queda la cara anterior, el error se reporta y el avatar nunca se pinta a medias | Mejor la cara de antes que una cara rota en el aire |
 | Una canción no vuelve a empezar | La página recuerda las claves que ya empezaron a sonar (aunque se cierren) e ignora duplicados y reintentos; una carga fallida sí se puede reintentar | Mismo principio que el Conductor: repetir media canción es peor que cortarla |
@@ -257,9 +259,12 @@ estaba por arrancar en la misma máquina y esta foto no la necesitaba.
   los mismos 630 ms sobre la mezcla. Invertir el signo la atrasaría 630 ms, lo contrario de lo afinado.
   Queda la mirada final con una canción sin envolvente.
 - **«Wobble» y el único «Float»:** los 40 estados traen movimiento propio; 79 de las 80 fases son
-  «Wobble» y una sola es «Float» (en callada, amplitud vertical de 80.7 px a 10 Hz). La web la dibuja
-  como Wobble con esos mismos números y deja el aviso, como está decidido. Es el estado a comparar
-  contra el Remix cuando el manager mire.
+  «Wobble» y una sola es «Float» (en callada, amplitud vertical de 80.7 px a 10 Hz). Se dibujaba como
+  Wobble con esos mismos números y el manager, mirando el clip del #21 (2026-12-22), dijo «se ve que
+  tiembla mucho». Desde entonces «Float» es un **vaivén lento**: 16 px como máximo (nunca más que lo
+  que trae el modelo) y 4 s por vaivén, ajustable en `avatar.yaml` (`flotar: {amplitud_px,
+  periodo_ms}`). La frecuencia del modelo no se usa. No es la fórmula del Remix (no la tenemos): son
+  números propios que el manager confirma con un clip nuevo.
 - **Sincronía:** el paquete real no redefine `sincronia.ajuste_ms` (default 0). Con la página real el
   pod midió un desfase final de −25 ms el 2026-12-17 (umbral < 100 ms): no hay corrección que meter por
   ahora; la calibración fina sigue en el issue #20 y la remedición en el #19.
@@ -269,6 +274,12 @@ estaba por arrancar en la misma máquina y esta foto no la necesitaba.
   carpeta no existe todavía en la PC ni hay `.env` del pod con escenas: nace con la primera entrega real
   de la cocina del sistema nuevo o al armar el pod del primer stream. En el NAS, el `datos/personajes/`
   del Núcleo v2 solo trae la base: tampoco hay `canciones/` aún.
+
+## La memoria de la página al cantar (issue #183) (2026-12-22)
+
+La medición de 30 min en CANTO no aprobó por memoria (+143.9 MB/h de Chromium). La causa: la página guardaba, sin soltarla nunca, la mezcla decodificada de **cada** canción cargada; son unos 69 MB por cada 3 minutos de estéreo.
+Ahora al cargar una canción suelta las anteriores, menos la que está sonando. Medido en el sandbox con 8 canciones de 3 min (con el personaje de ejemplo, renderer de Chromium): antes 226 → 781 MB, sin parar; después 223 → 307 MB con la primera y +7 MB por cada una de las siguientes.
+Lo que no se sabe: si esos +7 MB por canción se estabilizan, y si la re-medición en la PC cumple ≤ 5 %/h con el arte real.
 
 ## Cocina: una a la vez, y una atorada no se reintenta sola (2026-12-16)
 

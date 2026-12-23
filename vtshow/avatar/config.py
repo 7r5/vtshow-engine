@@ -67,6 +67,7 @@ def construir(avatar: AvatarYaml, canto: CantoYaml) -> dict:
         "base": avatar.base,
         "estados": avatar.estados,
         "respiracion": avatar.respiracion.model_dump(),
+        "flotar": avatar.flotar.model_dump(),
         "boca": avatar.boca.model_dump(),
         "balanceo": avatar.balanceo.model_dump(),
         # lo más que se puede mover en una canción: el encuadre deja ese lugar y el avatar no cambia de tamaño entre canciones

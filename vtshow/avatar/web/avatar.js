@@ -256,6 +256,7 @@ class Pagina {
    */
   cargarCancion(clave, plan) {
     if (!this.cargas.has(clave)) {
+      this.soltarCargas();
       const p = (async () => {
         const [mezcla, guia] = await Promise.all([
           this.bajarAudio(plan.mezcla, plan.mezcla_sha256),
@@ -269,10 +270,18 @@ class Pagina {
         const env = M.envolvente(Array.from({ length: fuente.numberOfChannels }, (_, i) => fuente.getChannelData(i)), fuente.sampleRate, VENTANA_MS);
         return { mezcla, env, boca: null };
       })();
-      p.catch(() => this.cargas.delete(clave)); // una carga fallida se puede reintentar
+      p.catch(() => { if (this.cargas.get(clave) === p) this.cargas.delete(clave); }); // una carga fallida se puede reintentar
       this.cargas.set(clave, p);
     }
     return this.cargas.get(clave);
+  }
+
+  /**
+   * Cada mezcla decodificada pesa unos 90 MB (3–4 min): al cargar otra se sueltan las anteriores, menos la del canto
+   * en curso. Sin esto la página crecía una canción tras otra sin devolver nada (#183).
+   */
+  soltarCargas() {
+    for (const clave of [...this.cargas.keys()]) if (clave !== this.canto?.clave) this.cargas.delete(clave);
   }
 
   async precargar(clave, plan) {
@@ -441,7 +450,7 @@ class Pagina {
     if (!e) return;
     const bal = c?.plan.balanceo;
     const pose = M.pose({
-      estado: e, msEnEstado: ahora - this.entroEn, bocaAbierta: this.boca.abierta, ahoraMs: ahora, respiracion: this.config.respiracion,
+      estado: e, msEnEstado: ahora - this.entroEn, bocaAbierta: this.boca.abierta, ahoraMs: ahora, respiracion: this.config.respiracion, flotar: this.config.flotar,
       canto: cantando && bal ? { cursorMs: cursor, bal, perfil: M.perfilDe(bal, e.nombre, this.config.balanceo), duracionMs: c.plan.duracion_ms } : null,
     });
     this.ultimaPose = pose;
