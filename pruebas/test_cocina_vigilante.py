@@ -2,8 +2,10 @@
 deja escrito su motivo."""
 import logging
 import os
+import shutil
 import subprocess
 import sys
+import sysconfig
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -196,6 +198,39 @@ def test_de_punta_a_punta_desde_la_carpeta_de_la_cocina(tmp_path):
     vigila = (tmp_path / "estado" / "vigilante.log").read_text(encoding="utf-8")
     assert "código 3" in vigila and "lo levanto" not in vigila
     assert "--- arranque " in (tmp_path / "estado" / "adaptador-caida.log").read_text(encoding="utf-8")
+
+
+def _sin_token(tmp_path) -> tuple[str, dict]:
+    return _config(tmp_path), {k: v for k, v in os.environ.items() if k != "VTSHOW_TOKEN_COCINA"}
+
+
+def _dejo_registro(tmp_path):
+    assert "código 2" in (tmp_path / "estado" / "vigilante.log").read_text(encoding="utf-8")
+    assert "no arranco: no existe el archivo del token" in _registro(tmp_path)
+
+
+def test_sin_consola_no_hay_stdout_y_aun_asi_vigila_y_registra(tmp_path):
+    """Lo que ve un programa sin consola (`pythonw`, `vtshoww`): `sys.stdout` y `sys.stderr` son None."""
+    ruta, entorno = _sin_token(tmp_path)
+    codigo = ("import sys; sys.stdout = sys.stderr = None; from vtshow.cli import main; "
+              "raise SystemExit(main(sys.argv[1:]))")
+    r = subprocess.run([sys.executable, "-c", codigo, "cocina", "servir", "--config", ruta], env=entorno, timeout=120)
+    assert r.returncode == 2
+    _dejo_registro(tmp_path)
+
+
+def test_vtshoww_no_abre_consola(tmp_path):
+    """El comando que usa la tarea: en Windows es un ejecutable sin consola, espera a que termine y da su código."""
+    exe = shutil.which("vtshoww", path=sysconfig.get_path("scripts"))
+    assert exe, "no está instalado: pip install -e ."
+    if sys.platform == "win32":
+        datos = Path(exe).read_bytes()
+        pe = int.from_bytes(datos[0x3C:0x40], "little")
+        assert int.from_bytes(datos[pe + 92:pe + 94], "little") == 2, "es un ejecutable de consola"    # 2: sin consola
+    ruta, entorno = _sin_token(tmp_path)
+    r = subprocess.run([exe, "cocina", "servir", "--config", ruta], env=entorno, timeout=120)
+    assert r.returncode == 2
+    _dejo_registro(tmp_path)
 
 
 def _servir_vigilado(tmp_path, monkeypatch, al_servir):

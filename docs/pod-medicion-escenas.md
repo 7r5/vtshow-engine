@@ -8,8 +8,8 @@ y `<slug>` el nombre del personaje. Es una guía para la PC con Docker Desktop y
 
 ## Reglas duras
 
-- Todo oculto: ninguna ventana (ni VLC ni ffplay). Lo que se lance en segundo plano va con `Start-Process -WindowStyle Hidden` y se guarda el PID de cada uno:
-  al final se detienen solo esos.
+- Todo oculto: ninguna ventana (ni VLC ni ffplay). Lo de `vtshow` en segundo plano se lanza con `vtshoww` (el mismo comando, sin consola); lo demás con
+  `Start-Process -WindowStyle Hidden`, comprobando que no quede ventana (Windows 11 no siempre la esconde). Se guarda el PID de cada uno y al final se detienen solo esos.
 - No reiniciar nada durante la corrida (la PC, `wsl --shutdown`, Docker Desktop, el contenedor): un reinicio la descalifica; si pasa, se reporta, no se rearma en silencio.
   Tampoco mandar `escenas ir` mientras corre `medir`.
 - No cambiar umbrales, duración ni calentamiento después de ver datos. No transmitir a Twitch. No hacer commits desde la PC.
@@ -79,7 +79,7 @@ docker @esc exec pod vtshow escenas ir "EN VIVO"        # por si algo la cambió
 ```
 
 1. Registro de la PC (oculto):
-   `Start-Process -WindowStyle Hidden -WorkingDirectory <repo> -FilePath vtshow -ArgumentList "pod","anfitrion","--salida","despliegue\pod\medicion\$carpeta\anfitrion.csv","--cocina-patron","cocina_completa"`.
+   `Start-Process -WorkingDirectory <repo> -FilePath vtshoww -ArgumentList "pod","anfitrion","--salida","despliegue\pod\medicion\$carpeta\anfitrion.csv","--cocina-patron","cocina_completa"`.
 2. La cocina trabajando las 3 h completas, oculta: el bucle de `cocina probar` con `--personaje <slug>` (no `cocina servir`). Confirmar en `anfitrion.csv` que hay CPU de `cocina_completa`.
 3. La medición, dentro del pod:
    ```powershell
