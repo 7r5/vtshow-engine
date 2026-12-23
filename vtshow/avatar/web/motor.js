@@ -15,7 +15,9 @@ export class ErrorPlan extends Error {}
 
 const SE_VE = new Set(["siempre", "callada", "hablando"]);
 const SIN_MOVIMIENTO = new Set(["none", "null", "idle", "ninguno", "static", ""]);
-const CON_FORMULA = new Set(["wobble"]);
+const CON_FORMULA = new Set(["wobble", "float"]);
+// «Float» no se dibuja con la frecuencia del modelo: como un seno a esa frecuencia el avatar tiembla (#21).
+const FLOTAR = { amplitud_px: 16, periodo_ms: 4000 }; // los mismos defaults que `flotar` en avatar.yaml
 
 // ── el modelo ─────────────────────────────────────────────────────
 
@@ -99,11 +101,21 @@ export function cuadroDe(capa, ms) {
 
 // ── movimiento ────────────────────────────────────────────────────
 
-/** El movimiento propio del modelo para el estado, con la boca cerrada o abierta. Frecuencias en Hz. */
-export function movimientoDelModelo(estado, bocaAbierta, ms) {
+/**
+ * El movimiento propio del modelo para el estado, con la boca cerrada o abierta. «Wobble»: un seno por eje,
+ * frecuencias en Hz. «Float»: un vaivén lento (`flotar`, del avatar.yaml); del modelo solo se toma qué ejes se
+ * mueven, hacia qué lado y, como máximo, cuánto.
+ */
+export function movimientoDelModelo(estado, bocaAbierta, ms, flotar = FLOTAR) {
   const m = estado.movimiento[bocaAbierta ? "hablando" : "callada"];
-  if (SIN_MOVIMIENTO.has(m.tipo.toLowerCase())) return { x: 0, y: 0 };
+  const tipo = m.tipo.toLowerCase();
+  if (SIN_MOVIMIENTO.has(tipo)) return { x: 0, y: 0 };
   const s = Math.max(ms, 0) / 1000;
+  if (tipo === "float") {
+    const onda = Math.sin((2 * Math.PI * s * 1000) / flotar.periodo_ms);
+    const eje = (amp, frec) => (frec ? Math.sign(amp) * Math.min(Math.abs(amp), flotar.amplitud_px) * onda : 0);
+    return { x: eje(m.x_amp, m.x_frec), y: eje(m.y_amp, m.y_frec) };
+  }
   return { x: m.x_amp * Math.sin(2 * Math.PI * m.x_frec * s), y: m.y_amp * Math.sin(2 * Math.PI * m.y_frec * s) };
 }
 
@@ -346,8 +358,8 @@ export function calcularEncuadre(limites, ancho, alto, { margen = 0.03, fijo = n
  * Todo lo que se dibuja en un instante: las capas (con su cuadro y su centro ya desplazado) y de dónde salió
  * el desplazamiento. `canto`, si hay canción sonando: {cursorMs, bal, perfil, duracionMs}.
  */
-export function pose({ estado, msEnEstado, bocaAbierta, ahoraMs, respiracion: resp, canto = null }) {
-  const m = movimientoDelModelo(estado, bocaAbierta, msEnEstado);
+export function pose({ estado, msEnEstado, bocaAbierta, ahoraMs, respiracion: resp, flotar, canto = null }) {
+  const m = movimientoDelModelo(estado, bocaAbierta, msEnEstado, flotar);
   const r = respiracion(ahoraMs, resp);
   const b = canto ? balanceo(canto.cursorMs, canto.bal, canto.perfil, canto.duracionMs) : { x: 0, y: 0, fase: 0, rampa: 0 };
   const dx = m.x + b.x;

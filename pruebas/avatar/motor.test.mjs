@@ -78,6 +78,30 @@ test("el movimiento del modelo es un seno por eje, en Hz, y distinto con la boca
   assert.deepEqual(M.movimientoDelModelo(modeloDePrueba().estados.get("bailando"), false, 777), { x: 0, y: 0 }, "None: quieto");
 });
 
+test("«Float» es un vaivén lento y suave, no un seno a la frecuencia del modelo", () => {
+  const capas = capasDePrueba();
+  capas.estados[2].movimiento.callada = { tipo: "Float", x_amp: 7, x_frec: 0, y_amp: 80, y_frec: 10 };
+  const m = M.crearModelo(capas, CONFIG);
+  assert.deepEqual(m.avisos, [], "«Float» ya tiene fórmula");
+  const e = m.estados.get("charro");
+  const flotar = { amplitud_px: 16, periodo_ms: 4000 };
+  const y = (ms, f = flotar) => M.movimientoDelModelo(e, false, ms, f).y;
+  cerca(y(1000), 16); cerca(y(2000), 0); cerca(y(3000), -16);
+  for (let t = 0; t < 8000; t += 33) assert.ok(Math.abs(y(t + 33) - y(t)) < 1, `salta en ${t} ms`);
+  assert.equal(M.movimientoDelModelo(e, false, 1000, flotar).x, 0, "un eje sin frecuencia no se mueve");
+  cerca(y(1000, { amplitud_px: 200, periodo_ms: 4000 }), 80, 1e-9, "nunca más que lo que trae el modelo");
+  cerca(M.movimientoDelModelo(e, false, 1000).y, 16, 1e-9, "sin configuración, los defaults");
+  const p = M.pose({ estado: e, msEnEstado: 500, bocaAbierta: false, ahoraMs: 0, respiracion: { amplitud_px: 0, periodo_ms: 1000 }, flotar: { amplitud_px: 8, periodo_ms: 2000 } });
+  cerca(p.componentes.modelo.y, 8, 1e-9, "la pose usa lo que dice el paquete");
+});
+
+test("«Float» hacia el otro lado y en los dos ejes", () => {
+  const capas = capasDePrueba();
+  capas.estados[2].movimiento.callada = { tipo: "float", x_amp: 5, x_frec: 2, y_amp: -30, y_frec: 2 };
+  const m = M.movimientoDelModelo(M.crearModelo(capas, CONFIG).estados.get("charro"), false, 1000, { amplitud_px: 16, periodo_ms: 4000 });
+  cerca(m.x, 5); cerca(m.y, -16);
+});
+
 test("la respiración es un seno del periodo dado", () => {
   const r = { amplitud_px: 4, periodo_ms: 4000 };
   cerca(M.respiracion(1000, r), 4); cerca(M.respiracion(0, r), 0); cerca(M.respiracion(3000, r), -4);

@@ -590,6 +590,14 @@ class RespiracionYaml(_Estricto):
     periodo_ms: int = Field(3800, ge=500, le=30000)
 
 
+class FlotarYaml(_Estricto):
+    """El movimiento «Float» del modelo: un vaivén lento. El modelo trae una amplitud y una frecuencia, pero
+    dibujarlas como «Wobble» hace temblar al avatar (#21): de ahí solo se toma qué ejes se mueven, hacia qué
+    lado y, como máximo, cuánto."""
+    amplitud_px: float = Field(16, ge=0, le=200)     # lo más que se aleja de su sitio (nunca más que el modelo)
+    periodo_ms: int = Field(4000, ge=1000, le=30000)  # cuánto tarda en subir, bajar y volver
+
+
 class BocaYaml(_Estricto):
     """Boca binaria (abierta/cerrada). Al cantar sigue la ENVOLVENTE que mide la cocina (0 a 1, relativo a la voz más
     fuerte de la canción: `umbral_envolvente`); la voz que habla (y una canción sin envolvente) sigue el volumen RMS
@@ -641,6 +649,7 @@ class AvatarYaml(BaseModel):
     estados: list[str] = Field(min_length=1)
     emociones: dict[str, str] = {}
     respiracion: RespiracionYaml = RespiracionYaml()
+    flotar: FlotarYaml = FlotarYaml()
     boca: BocaYaml = BocaYaml()
     balanceo: BalanceoAvatarYaml = BalanceoAvatarYaml()
     encuadre: EncuadreYaml | None = None

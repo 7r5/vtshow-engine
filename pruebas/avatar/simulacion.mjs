@@ -128,7 +128,7 @@ for (let t = 0; t <= total + 1000; t = (++frames) * DT) {
 
   // la pose: movimiento del modelo + respiración + balanceo
   const perfil = M.perfilDe(bal, cara, avatar.balanceo);
-  const p = M.pose({ estado: modelo.estados.get(cara), msEnEstado: t - entroEn, bocaAbierta: abierta, ahoraMs: t, respiracion: avatar.respiracion,
+  const p = M.pose({ estado: modelo.estados.get(cara), msEnEstado: t - entroEn, bocaAbierta: abierta, ahoraMs: t, respiracion: avatar.respiracion, flotar: avatar.flotar,
     canto: { cursorMs: t, bal, perfil, duracionMs: total } });
   if (![p.dx, p.dy, p.componentes.balanceo.x, p.componentes.balanceo.y].every(Number.isFinite)) mal(t, "la pose trae un valor que no es número");
   peorDx = Math.max(peorDx, Math.abs(p.dx));
